@@ -1,4 +1,4 @@
-import { IsOptional, IsObject } from 'class-validator';
+import { IsOptional, IsObject, IsString, MaxLength } from 'class-validator';
 
 export class InvokeAgentDto {
   @IsOptional()
@@ -12,4 +12,13 @@ export class InvokeAgentDto {
   @IsOptional()
   @IsObject()
   metadata?: Record<string, any>;
+
+  /**
+   * A URL the run's result is POSTed to when it ends (run-callback.service.ts).
+   * Checked against the outbound URL rules by the controller.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  callbackUrl?: string;
 }

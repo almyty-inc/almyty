@@ -267,11 +267,12 @@ export function notDone() {
 
 /**
  * Claim a finished run's result for handing on (a schedule's channel or
- * webhook, the always-on thread's owner): `deliveredAt` is set once, so a
+ * webhook, the always-on thread's owner, the callback URL an API caller
+ * gave): `deliveredAt` is set once, so a
  * step processed twice cannot post twice. The claim is on the run's log.
  * True when this caller won it.
  */
-export async function claimDelivery(runs: Repository<AgentRun>, runId: string, via: 'schedule' | 'always_on'): Promise<boolean> {
+export async function claimDelivery(runs: Repository<AgentRun>, runId: string, via: 'schedule' | 'always_on' | 'callback'): Promise<boolean> {
   const claimed = await writeRun(runs, { id: runId, deliveredAt: IsNull() }, { deliveredAt: new Date() }, [
     { type: 'delivery_claimed', step: null, payload: { via } },
   ]);

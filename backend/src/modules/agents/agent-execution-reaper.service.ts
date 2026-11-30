@@ -3,10 +3,12 @@ import {
   Logger,
   OnModuleInit,
   OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan, In } from 'typeorm';
 import { AgentExecution, AgentExecutionStatus } from '../../entities/agent-execution.entity';
+import { RunCallbackService } from './run-callback.service';
 
 /**
  * Reaps stuck workflow executions.
@@ -50,6 +52,9 @@ export class AgentExecutionReaperService implements OnModuleInit, OnModuleDestro
   constructor(
     @InjectRepository(AgentExecution)
     private readonly executionRepository: Repository<AgentExecution>,
+    // Posts a reaped run's result to the callback URL its caller gave.
+    @Optional()
+    private readonly callbacks?: RunCallbackService,
   ) {}
 
   onModuleInit(): void {
@@ -102,6 +107,10 @@ export class AgentExecutionReaperService implements OnModuleInit, OnModuleDestro
     );
 
     const reaped = result.affected ?? ids.length;
+    // Their callers' callback URLs hear the runs ended. A run that was not
+    // reaped (it finished meanwhile) was handed on by whoever finished it,
+    // and the claim keeps this from posting it again.
+    for (const id of ids) void this.callbacks?.deliverExecution(id);
     this.logger.warn(`Reaped ${reaped} stuck execution(s) to TIMEOUT`);
     return reaped;
   }

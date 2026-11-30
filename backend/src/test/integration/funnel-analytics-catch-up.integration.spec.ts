@@ -16,8 +16,8 @@ import { User } from '../../entities/user.entity';
 import { Agent } from '../../entities/agent.entity';
 import { Organization } from '../../entities/organization.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
-import { AgentRun, AgentRunStatus, AgentMode } from '../../entities/agent-run.entity';
-import { AgentExecution, AgentExecutionStatus } from '../../entities/agent-execution.entity';
+import { AgentRunStatus, AgentMode } from '../../entities/agent-run.entity';
+import { AgentExecutionStatus } from '../../entities/agent-execution.entity';
 import {
   FIRST_RUN_SUCCEEDED_EVENT,
   ProductAnalyticsService,
@@ -115,31 +115,25 @@ describeIfDb('funnel analytics catch-up after the backfill rollout (real Postgre
     return saved;
   }
 
+  /**
+   * Inserted with SQL, not through the entity: the schema here stops at an
+   * older migration, and an insert through the entity names every column it
+   * has now.
+   */
   async function run(a: Agent, userId: string | null, at: Date): Promise<string> {
-    const saved = await ds.getRepository(AgentRun).save(
-      ds.getRepository(AgentRun).create({
-        agentId: a.id,
-        organizationId: org.id,
-        userId: userId as any,
-        mode: AgentMode.AUTONOMOUS,
-        status: AgentRunStatus.COMPLETED,
-      }),
+    const [{ id }] = await ds.query(
+      `INSERT INTO "agent_runs" ("agentId", "organizationId", "userId", "mode", "status", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6) RETURNING "id"`,
+      [a.id, org.id, userId, AgentMode.AUTONOMOUS, AgentRunStatus.COMPLETED, at],
     );
-    await ds.query(`UPDATE "agent_runs" SET "updatedAt" = $1 WHERE "id" = $2`, [at, saved.id]);
-    return saved.id;
+    return id;
   }
 
   async function execution(a: Agent, userId: string | null, at: Date): Promise<void> {
-    const saved = await ds.getRepository(AgentExecution).save(
-      ds.getRepository(AgentExecution).create({
-        agentId: a.id,
-        organizationId: org.id,
-        userId: userId as any,
-        status: AgentExecutionStatus.COMPLETED,
-      }),
-    );
     // timestamp without zone, written as UTC wall time.
-    await ds.query(`UPDATE "agent_executions" SET "updatedAt" = $1 WHERE "id" = $2`, [at.toISOString(), saved.id]);
+    await ds.query(
+      `INSERT INTO "agent_executions" ("agentId", "organizationId", "userId", "status", "updatedAt") VALUES ($1, $2, $3, $4, $5)`,
+      [a.id, org.id, userId, AgentExecutionStatus.COMPLETED, at.toISOString()],
+    );
   }
 
   const row = (key: string) => ds.getRepository(User).findOneByOrFail({ id: people[key].id });
