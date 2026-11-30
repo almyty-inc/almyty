@@ -44,6 +44,7 @@ import { CompatAgentInvoker } from './compat-agent-invoker.service';
 import { AgentNodeExecutor } from './agent-node-executor';
 import { AgentTemplateResolver } from './agent-template-resolver';
 import { AgentWebhookService } from './agent-webhook.service';
+import { RunCallbackService } from './run-callback.service';
 import { AgentSchedulerService } from './agent-scheduler.service';
 import { agentScheduleSyncProvider } from './agent-schedule-sync.provider';
 import { AgentAuditService } from './agent-audit.service';
@@ -161,6 +162,8 @@ import { BudgetsModule } from '../budgets/budgets.module';
     AgentRunDeletionService,
     // Carries a workflow run on once the change sets its Code steps wait on are decided.
     WorkflowApprovalResumeService,
+    // A run's result POSTed to the callback URL its API caller gave (the n8n node's Wait node).
+    RunCallbackService,
     // Personal data hidden in the traces runs store.
     RunTracePrivacyService,
     // Durable runs step 2: every run write compared with its event log (RUN_PROJECTION_CHECK).

@@ -31,6 +31,11 @@ export interface ExecuteAgentOptions {
   variables?: Record<string, any>;
   metadata?: Record<string, any>;
   /**
+   * A URL the run's result is POSTed to when it ends (RunCallbackService),
+   * already accepted by acceptCallbackUrl. Only an API caller gives one.
+   */
+  callbackUrl?: string;
+  /**
    * Cooperative cancellation signal. When this fires (e.g. the HTTP
    * client that kicked off the run disconnected, or a parent agent
    * run was cancelled) the engine:
@@ -122,6 +127,7 @@ import {
 } from './workflow-approval';
 import { runWithRequestContext, updateRequestContext } from '../../common/request-context';
 import { agentEnvironmentId, agentRunnerId } from './agent-capabilities';
+import { RunCallbackService } from './run-callback.service';
 import {
   classifiedError,
   classifyNodeError,
@@ -187,6 +193,10 @@ export class AgentExecutionEngine {
     @Optional()
     @InjectRepository(Workspace)
     private readonly workspaceRepository?: Repository<Workspace>,
+    // Posts a finished run's result to the callback URL its caller gave.
+    // @Optional() for the positional harnesses; without it there is none.
+    @Optional()
+    private readonly callbacks?: RunCallbackService,
   ) {}
 
   /**
@@ -271,6 +281,7 @@ export class AgentExecutionEngine {
         status: AgentExecutionStatus.RUNNING,
         input: options.input || {},
         metadata: options.metadata || {},
+        ...(options.callbackUrl ? { callbackUrl: options.callbackUrl } : {}),
       });
       await this.agentExecutionRepository.save(execution);
     }
@@ -1437,7 +1448,12 @@ export class AgentExecutionEngine {
         metadata: execution.metadata,
       },
     );
-    if ((result.affected ?? 0) > 0) return true;
+    if ((result.affected ?? 0) > 0) {
+      // The run has ended: its caller's callback URL, if it gave one, hears
+      // so. Never awaited; it retries on its own and never throws.
+      void this.callbacks?.deliverExecution(execution.id);
+      return true;
+    }
 
     // Lost the race. Answer with the row, not with our own intent.
     const live = await this.agentExecutionRepository.findOne({ where: { id: execution.id } });

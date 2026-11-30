@@ -101,6 +101,20 @@ export class AgentExecution {
   @Column({ type: 'json', nullable: true })
   metadata: Record<string, any>;
 
+  /**
+   * Where the run's result is POSTed when it ends (completed, failed,
+   * cancelled, timed out), given by whoever started it through the API
+   * (`callbackUrl` on POST /agents/:id/invoke; run-callback.service.ts).
+   * Not selected by default: the URL may carry the receiver's own token
+   * (n8n's resume URL does), so it is not read back with the run.
+   */
+  @Column({ type: 'text', nullable: true, select: false })
+  callbackUrl?: string | null;
+
+  /** When the result was handed to `callbackUrl`: claimed before the post, so it goes once. */
+  @Column({ type: 'timestamptz', nullable: true })
+  callbackSentAt?: Date | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

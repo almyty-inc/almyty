@@ -115,6 +115,12 @@ export class Almyty implements INodeType {
 						description:
 							'The step keeps checking the run while someone approves or answers in almyty, and returns the answer once the run completes. If Max Wait runs out first, you get the waiting status and the link.',
 					},
+					{
+						name: 'Resume a Wait Node',
+						value: 'resumeWaitNode',
+						description:
+							'The step returns at once with the run ID, and almyty sends the result to this execution when the run ends, however long a person takes. Put a Wait node set to On Webhook Call, with HTTP method POST, right after this step: it carries the workflow on with the result.',
+					},
 				],
 				default: 'returnStatus',
 				description:
@@ -164,6 +170,18 @@ export class Almyty implements INodeType {
 				// Read with waiting off too: it is the time limit on a workflow
 				// agent's one /invoke call either way.
 				const maxWaitSeconds = this.getNodeParameter('maxWaitSeconds', i, DEFAULT_MAX_WAIT_MS / 1000) as number;
+				// A Wait node is carried on once per execution, by whichever run
+				// reports first: a second item's run would have nowhere to go.
+				const resumesWaitNode = ifRunNeedsPerson === 'resumeWaitNode';
+				if (resumesWaitNode && items.length > 1) {
+					throw new NodeOperationError(
+						this.getNode(),
+						`Resume a Wait Node runs the agent for one item at a time, and this step got ${items.length}. Pass one item, or run this step in a sub-workflow per item (Execute Workflow node).`,
+						{ itemIndex: i },
+					);
+				}
+				// This execution's own resume URL, read the way n8n's Wait node reads it.
+				const resumeUrl = resumesWaitNode ? String(this.evaluateExpression('{{ $execution.resumeUrl }}', i) ?? '') : undefined;
 
 				const result = await runAgent(request, {
 					baseUrl: String(credentials.baseUrl),
@@ -173,6 +191,7 @@ export class Almyty implements INodeType {
 					waitForResult,
 					ifRunNeedsPerson,
 					maxWaitMs: maxWaitSeconds * 1000,
+					...(resumesWaitNode ? { resumeUrl } : {}),
 					sleep,
 				});
 				returnData.push({ json: result, pairedItem: { item: i } });

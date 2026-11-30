@@ -21,6 +21,7 @@ import { AgentExecutionEngine, StreamEvent } from './agent-execution.engine';
 import { AgentRuntimeService } from './agent-runtime.service';
 import { AgentNotActive, agentIsTryable, runsOnAutonomousRuntime } from './agent-invocation';
 import { InvokeAgentDto } from './dto/invoke-agent.dto';
+import { callbackUrlOf } from './run-callback.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { PrivateAgentGuard } from '../../common/authorization/private-resource.guard';
@@ -61,6 +62,7 @@ export class AgentExecutionController {
     @Body(ValidationPipe) invokeDto: InvokeAgentDto,
     @Request() req: any,
   ) {
+    const callbackUrl = callbackUrlOf(invokeDto);
     try {
       const organizationId = req.user.currentOrganizationId;
       if (!organizationId) {
@@ -99,7 +101,7 @@ export class AgentExecutionController {
           organizationId,
           userId,
           invokeDto.input,
-          { principal },
+          { principal, ...(callbackUrl ? { callbackUrl } : {}) },
         );
         return {
           success: true,
@@ -116,6 +118,7 @@ export class AgentExecutionController {
           input: invokeDto.input,
           variables: invokeDto.variables,
           metadata: invokeDto.metadata,
+          ...(callbackUrl ? { callbackUrl } : {}),
           principal,
         },
       );
