@@ -153,6 +153,34 @@ describe('Almyty node execute', () => {
 		expect(items[0].json).toMatchObject({ status: 'completed', output: 'Approved answer', runId: 'run-1' });
 		expect(http).toHaveBeenCalledTimes(5);
 	});
+
+	const RESUME = 'https://n8n.example.test/webhook-waiting/77?signature=tok';
+
+	it('Resume a Wait Node hands this execution’s resume URL to almyty and returns at once', async () => {
+		const { ctx, http } = executeContext({ ...PARAMS, ifRunNeedsPerson: 'resumeWaitNode' }, approvedLater());
+		const evaluate = vi.fn(() => RESUME);
+		Object.assign(ctx, { evaluateExpression: evaluate });
+		const [items] = await new Almyty().execute.call(ctx);
+		expect(evaluate).toHaveBeenCalledWith('{{ $execution.resumeUrl }}', 0);
+		expect(http.mock.calls[1][1]).toMatchObject({ method: 'POST', body: { input: 'What is 6 x 7?', callbackUrl: RESUME } });
+		expect(http).toHaveBeenCalledTimes(2);
+		expect(items[0].json).toMatchObject({ runId: 'run-1', status: 'running' });
+	});
+
+	it('Resume a Wait Node refuses more than one item: one Wait node can be carried on once', async () => {
+		const { ctx, http } = executeContext({ ...PARAMS, ifRunNeedsPerson: 'resumeWaitNode' }, approvedLater());
+		Object.assign(ctx, { evaluateExpression: () => RESUME, getInputData: () => [{ json: {} }, { json: {} }] });
+		await expect(new Almyty().execute.call(ctx)).rejects.toThrow('one item at a time');
+		expect(http).not.toHaveBeenCalled();
+	});
+
+	it('the other choices do not read the resume URL', async () => {
+		const { ctx } = executeContext({ ...PARAMS, ifRunNeedsPerson: 'keepWaiting' }, approvedLater());
+		const evaluate = vi.fn(() => RESUME);
+		Object.assign(ctx, { evaluateExpression: evaluate });
+		await new Almyty().execute.call(ctx);
+		expect(evaluate).not.toHaveBeenCalled();
+	});
 });
 
 describe('Almyty node description', () => {
@@ -162,7 +190,7 @@ describe('Almyty node description', () => {
 		const option = properties.find((p) => p.name === 'ifRunNeedsPerson');
 		expect(option?.displayName).toBe('If the Run Needs a Person');
 		expect(option?.default).toBe('returnStatus');
-		expect(option?.options?.map((o) => ('value' in o ? o.value : undefined))).toEqual(['returnStatus', 'keepWaiting']);
+		expect(option?.options?.map((o) => ('value' in o ? o.value : undefined))).toEqual(['returnStatus', 'keepWaiting', 'resumeWaitNode']);
 		expect(option?.displayOptions?.show?.waitForResult).toEqual([true]);
 	});
 

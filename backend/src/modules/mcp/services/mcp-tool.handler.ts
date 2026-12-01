@@ -41,6 +41,7 @@ import { CodeModeService } from '../../code-mode/code-mode.service';
 import { GATEWAY_META_NAMES, GatewayExposure, effectiveExposure, gatewayMetaTools } from '../../code-mode/code-exposure';
 import { CALL_TOOL, GET_TOOL, RUN_CODE, SEARCH_TOOLS } from '../../tool-discovery/meta-tools';
 import { type MachineProblem, machineProblemText } from '../../runner/hosted-dispatch';
+import { mcpToolsListKey } from '../../mcp-events/tool-list-cache-keys';
 
 /** Errors this handler raised for an unknown tool: rethrown as protocol errors, never folded into isError. */
 const UNKNOWN_TOOL_ERRORS = new WeakSet<object>();
@@ -231,7 +232,7 @@ export class McpToolHandler {
     // a change to it is not served from the old listing.
     const exposure: GatewayExposure = gatewayId ? (await this.exposureOf(gatewayId, organizationId)).exposure : 'tools';
     const cacheKey = gatewayId
-      ? `mcp:tools:${organizationId}:${gatewayId}:${exposure}:cursor:${cursor}`
+      ? mcpToolsListKey(organizationId, gatewayId, exposure, cursor)
       : `mcp:tools:${organizationId}:user:${caller?.id ?? 'none'}:cursor:${cursor}`;
     try {
       const cached = await this.redis.get(cacheKey);

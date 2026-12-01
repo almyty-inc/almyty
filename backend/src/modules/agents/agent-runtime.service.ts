@@ -294,6 +294,11 @@ export class AgentRuntimeService implements OnModuleInit {
        * maxSteps / maxCostCents / maxDurationMs and their defaults.
        */
       agentLimits?: boolean;
+      /**
+       * A URL the run's result is POSTed to when it ends (RunCallbackService),
+       * already accepted by acceptCallbackUrl. Only an API caller gives one.
+       */
+      callbackUrl?: string;
     },
 
   ): Promise<AgentRun> {
@@ -478,6 +483,9 @@ export class AgentRuntimeService implements OnModuleInit {
       // Due at once: a worker claims it by lease (run-lease.ts), and the
       // wake sweep nudges it should its first job never run.
       nextWakeAt: new Date(),
+      // Where its result is POSTed when it ends (run-callback.service.ts),
+      // checked by the caller (acceptCallbackUrl) and again when it is sent.
+      ...(options?.callbackUrl ? { callbackUrl: options.callbackUrl } : {}),
       ...(options?.metadata ? { metadata: { ...options.metadata } } : {}),
     });
 

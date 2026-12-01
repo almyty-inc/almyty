@@ -41,7 +41,7 @@ The node has one action, **Run agent**.
 | Agent                     | The agent to run, picked from your organization's agents. |
 | Input                     | What you ask the agent to do. Use an expression to pass data from earlier steps. |
 | Wait for result           | On (the default): wait for the agent's answer. Off: start the agent and carry on straight away. Workflow agents always answer in one call; this applies to autonomous agents. |
-| If the run needs a person | Shown while Wait for result is on. What the step does when an autonomous agent stops for an approval or for more input. **Return the status now** (the default) ends the step at once with the waiting status and a link to the run. **Keep waiting** keeps checking the run while someone approves or answers in almyty, and returns the answer once the run completes. |
+| If the run needs a person | Shown while Wait for result is on. What the step does when an autonomous agent stops for an approval or for more input. **Return the status now** (the default) ends the step at once with the waiting status and a link to the run. **Keep waiting** keeps checking the run while someone approves or answers in almyty, and returns the answer once the run completes. **Resume a Wait Node** ends the step at once and has almyty send the result to a Wait node after it when the run ends, so the workflow pauses in n8n meanwhile; see [Pause the workflow with a Wait node](#pause-the-workflow-with-a-wait-node). |
 | Max wait                  | How long this step waits for the answer, in seconds (default 300, at most 86400, which is 24 hours). For a workflow agent, the time limit on its one call. The limit only stops the waiting: the run may carry on in almyty, and running the node again starts a new run. |
 
 ### What comes out
@@ -86,14 +86,82 @@ moment (`running`, or `sleeping` while, say, its hosted machine starts). The
 agent keeps working in almyty.
 
 `waiting_approval`, `waiting_input` and `running` are status results, not
-pauses. The n8n execution does not pause and resume with the run: it goes on
-to the next step with that status. Running the node again starts a new run;
-it does not pick up the old one.
+pauses. With the first two choices the n8n execution does not pause and
+resume with the run: it goes on to the next step with that status. Running
+the node again starts a new run; it does not pick up the old one. To pause
+the workflow until the run ends, use **Resume a Wait Node**, below.
 
 **Failed:** the step fails with the run's own error message. This holds for
 `failed`, `cancelled` and `timeout`, and with Wait for result off too. With
 n8n's **On Error → Continue** setting, the item goes on instead, carrying
 `status`, `error`, `runId` and `runUrl`.
+
+### Pause the workflow with a Wait node
+
+When a person may take hours or days to approve or answer, keeping an n8n
+execution running all that time is wasteful, and n8n may time it out. With
+**If the run needs a person** set to **Resume a Wait Node**, the workflow
+pauses in n8n instead and carries on when the run ends:
+
+1. In the almyty node, set **If the run needs a person** to
+   **Resume a Wait Node**.
+2. Right after it, add n8n's **Wait** node and set:
+   - **Resume**: On Webhook Call
+   - **HTTP Method**: POST
+   - **Authentication**: None. almyty sends no credentials; in recent n8n
+     versions the address it calls carries n8n's own token for the execution.
+   - **Respond**: Immediately (the default). almyty waits only a few
+     seconds for the answer.
+   - **Limit Wait Time**: on, set to how long a person may take. Without it,
+     a result that never arrives leaves the execution waiting for good.
+3. Use the Wait node's output in the steps after it.
+
+There is nothing to copy: the almyty step reads this execution's resume
+address itself (the one n8n calls `$execution.resumeUrl`) and gives it to
+almyty when it starts the run. The step then ends at once with the run ID,
+the status `running` and `runUrl`, and the execution waits in the Wait node
+without running.
+
+When the run ends, almyty sends the result to the Wait node, which outputs
+it under `body`:
+
+```json
+{
+  "body": {
+    "runId": "38561140-581b-4024-936b-8feec08ba9c7",
+    "agentId": "9d0c1b8e-5f0a-4c41-a7f3-2f6d1c3e8a10",
+    "status": "completed",
+    "output": "Refund of $120 approved and sent.",
+    "cost": 0.001438,
+    "durationMs": 764,
+    "error": null,
+    "runUrl": "https://app.almyty.com/agents/9d0c1b8e-5f0a-4c41-a7f3-2f6d1c3e8a10/runs/38561140-581b-4024-936b-8feec08ba9c7"
+  }
+}
+```
+
+A run that fails, is cancelled (a person rejected the approval, say) or
+times out also carries the Wait node on, with its `status` and its `error`.
+The Wait node does not fail on it, so check `body.status` with an **If**
+node when the next steps need a completed run.
+
+Things to know:
+
+- almyty has to be able to reach your n8n. It sends results only to public
+  addresses, never to `localhost` or a private network, so a self-hosted n8n
+  needs a public address, set as its `WEBHOOK_URL`. An address like
+  `localhost` or `192.168.…` makes the step fail straight away; a name that
+  only leads to a private network is refused when the result is sent, and
+  the Wait node is not carried on.
+- If n8n does not take the result (the execution has not reached the Wait
+  node yet, or n8n is briefly down), almyty tries again three more times
+  over about two and a half minutes, then stops. The result stays in almyty,
+  at `runUrl`.
+- The step runs one item at a time with this choice, since one Wait node is
+  carried on once. To run the agent for several items, call a sub-workflow
+  per item with n8n's **Execute Workflow** node.
+- Max wait still limits a workflow agent's one call; an autonomous agent's
+  step does not wait at all.
 
 ### Workflow agents and autonomous agents
 

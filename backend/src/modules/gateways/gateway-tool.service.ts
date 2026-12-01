@@ -16,6 +16,7 @@ import { GatewayToolQueriesHelper } from './gateway-tool-queries.helper';
 import { assertToolAttachable, gatewayServableTo } from './private-gateway';
 import { ExecutionAccessService } from '../../common/authorization/execution-access.service';
 import { McpChangeBus } from '../mcp-events/mcp-change-bus.service';
+import { utcpManualKeys } from '../mcp-events/tool-list-cache-keys';
 
 export interface CreateGatewayToolDto {
   toolId: string;
@@ -158,18 +159,18 @@ export class GatewayToolService {
   ) {}
 
   /**
-   * Drop the cached UTCP manual for a gateway. UtcpService caches
-   * the gateway-scoped manual at `utcp:manual:gw:<id>` for 5 minutes;
-   * any tool assignment / dissociation / activation change has to
-   * bust that key or the manual will lie about the gateway's tools
-   * for up to 5 min after the change.
+   * Drop the cached UTCP manual for a gateway. UtcpService caches the
+   * gateway-scoped manual per exposure (`utcp:manual:gw:<id>:<exposure>`)
+   * for 5 minutes; any tool assignment / dissociation / activation change
+   * has to bust every one of them or the manual will lie about the
+   * gateway's tools for up to 5 min after the change.
    *
    * Best-effort — Redis being temporarily unreachable is non-fatal
    * (the cached entry will TTL out).
    */
   private async invalidateUtcpManualCache(gatewayId: string): Promise<void> {
     try {
-      await this.redis.del(`utcp:manual:gw:${gatewayId}`);
+      await this.redis.del(...utcpManualKeys(gatewayId));
     } catch (err: any) {
       this.logger.warn(`Failed to invalidate UTCP manual cache for gw=${gatewayId}: ${err.message}`);
     }

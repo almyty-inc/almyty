@@ -151,18 +151,6 @@ export const AGENT_STEP_COLUMNS = {
  */
 export const AGENT_STEP_COLUMNS_OMITTED = ['pipeline', 'metadata', 'branding', 'visitorRules', 'apiGatewayId', 'apiAccessScope', 'apiAccessTeamId'] as const;
 
-/**
- * How long a resolved tool set stays usable across steps of a run.
- *
- * The same `IN (toolIds)` query ran on every step. A tool definition only
- * feeds the model's prompt here — ToolExecutorService re-loads the row by id
- * before it runs anything — so a short window of staleness cannot change what
- * executes, only how the next prompt describes it.
- */
-const TOOL_CACHE_TTL_MS = 60_000;
-/** Cap on distinct (org, toolIds) keys held at once. */
-const TOOL_CACHE_MAX_ENTRIES = 200;
-
 /** The call a run's recorded final step describes. */
 type FinalCall = {
   cost: number;
@@ -272,15 +260,6 @@ export class AgentStepProcessor {
 
   /** search_tools and get_tool for discover mode; keyword-only when embeddings are not wired. */
   private readonly discovery: ToolDiscoveryService;
-
-  /**
-   * Tool sets resolved for (organizationId, toolIds), with the capped payload
-   * of each step memoized alongside. Bounded and TTL'd; see the constants.
-   */
-  private readonly toolCache = new Map<
-    string,
-    { at: number; tools: Awaited<ReturnType<AgentStepProcessor['loadTools']>> }
-  >();
 
   /**
    * Per-step-object memo of the capped payload written to Postgres.
@@ -2138,32 +2117,19 @@ export class AgentStepProcessor {
   }
 
   /**
-   * The agent's tools for this step, served from a short-lived cache.
+   * The agent's tools for this step, read fresh every step.
    *
-   * The identical query ran on every step of every run. The result only
-   * shapes the prompt — ToolExecutorService re-loads the tool row by id
-   * before executing anything — so a stale entry cannot change what runs.
+   * They were held per process for a minute, keyed by the tool ids, and
+   * nothing invalidated the entry: a tool renamed, re-described, given a new
+   * schema, or (an API's) deactivated or deleted was still put in front of
+   * the model as it was, on every replica that had resolved it in that
+   * minute. Saving one indexed query a step, next to a model call, is not
+   * worth that.
    */
   private async resolveTools(agent: Agent) {
     const apiIds = agentApiIds(agent);
     if (!agent.toolIds?.length && !apiIds.length) return [];
-    const key = `${agent.organizationId}:${[...(agent.toolIds ?? [])].sort().join(',')}|${[...apiIds].sort().join(',')}`;
-    const now = Date.now();
-    const hit = this.toolCache.get(key);
-    if (hit && now - hit.at < TOOL_CACHE_TTL_MS) {
-      // Refresh recency for the LRU eviction below.
-      this.toolCache.delete(key);
-      this.toolCache.set(key, hit);
-      return hit.tools;
-    }
-    const tools = await this.loadTools(agent);
-    this.toolCache.set(key, { at: now, tools });
-    while (this.toolCache.size > TOOL_CACHE_MAX_ENTRIES) {
-      const oldest = this.toolCache.keys().next().value;
-      if (oldest === undefined) break;
-      this.toolCache.delete(oldest);
-    }
-    return tools;
+    return this.loadTools(agent);
   }
 
   /**

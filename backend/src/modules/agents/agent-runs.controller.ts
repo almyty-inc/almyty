@@ -36,6 +36,7 @@ import { AgentRunDeletionService } from './agent-run-deletion.service';
 import { resumeSeqOf, streamPosOf } from './run-stream-position';
 import { writeRunStream } from './run-stream-writer';
 import { openEventStream } from '../../common/utils/event-stream';
+import { callbackUrlOf } from './run-callback.service';
 
 @Controller('agents')
 @ApiTags('Agents')
@@ -112,13 +113,14 @@ export class AgentRunsController {
   @Throttle({ default: { ttl: 60000, limit: 20 } })
   @ApiOperation({ summary: 'Start a new autonomous agent run' })
   @ApiParam({ name: 'id', description: 'Agent ID' })
-  @ApiBody({ description: 'Run input and optional limits' })
+  @ApiBody({ description: 'Run input, optional limits, and an optional callbackUrl the result is POSTed to when the run ends' })
   @ApiResponse({ status: 201, description: 'Run started, returns runId' })
   async startRun(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { input: any; maxSteps?: number; maxCostCents?: number; maxDurationMs?: number; conversationId?: string },
+    @Body() body: { input: any; maxSteps?: number; maxCostCents?: number; maxDurationMs?: number; conversationId?: string; callbackUrl?: string },
     @Request() req: any,
   ) {
+    const callbackUrl = callbackUrlOf(body);
     try {
       const organizationId = req.user.currentOrganizationId;
       if (!organizationId) {
@@ -134,6 +136,7 @@ export class AgentRunsController {
         maxCostCents: body.maxCostCents,
         maxDurationMs: body.maxDurationMs,
         conversationId: body.conversationId,
+        ...(callbackUrl ? { callbackUrl } : {}),
         principal: userPrincipal(userId),
       });
 

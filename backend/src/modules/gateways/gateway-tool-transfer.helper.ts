@@ -17,15 +17,18 @@ import { AuditAction, AuditResource } from '../../entities/audit-log.entity';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { gatewayServableTo, resourceServableThroughGateway } from './private-gateway';
 import { ExecutionAccessService, userPrincipal } from '../../common/authorization/execution-access.service';
+import { McpChangeBus } from '../mcp-events/mcp-change-bus.service';
+import { utcpManualKeys } from '../mcp-events/tool-list-cache-keys';
 
 /**
  * Copy / remove operations for gateway-tool associations.
  * Split out of GatewayToolService to keep the main service focused
  * on per-association CRUD.
  *
- * Each public method invalidates the gateway-scoped UTCP manual
- * cache (`utcp:manual:gw:<id>`) so a stale snapshot can't keep
- * advertising tools that no longer belong to the gateway.
+ * Each public method invalidates the gateway's UTCP manual (under
+ * every exposure) and, through McpChangeBus, its MCP tools/list pages,
+ * so a stale snapshot can't keep advertising tools that no longer
+ * belong to the gateway.
  */
 @Injectable()
 export class GatewayToolTransferHelper {
@@ -43,6 +46,9 @@ export class GatewayToolTransferHelper {
     // Membership half of the gateway rule for team tools; @Optional() only
     // to keep positional spec harnesses' order.
     @Optional() private readonly executionAccess?: ExecutionAccessService,
+    // Tells MCP (cached tools/list pages, listen streams) the gateway's tool
+    // set changed. Optional for the positional spec harnesses.
+    @Optional() private readonly changeBus?: McpChangeBus,
   ) {}
 
   async copyToolsFromGateway(
@@ -225,9 +231,11 @@ export class GatewayToolTransferHelper {
 
   private async invalidateUtcpManualCache(gatewayId: string): Promise<void> {
     try {
-      await this.redis.del(`utcp:manual:gw:${gatewayId}`);
+      await this.redis.del(...utcpManualKeys(gatewayId));
     } catch (err: any) {
       this.logger.warn(`Failed to invalidate UTCP manual cache for gw=${gatewayId}: ${err.message}`);
     }
+    // MCP's cached tools/list pages and listen streams, on any pod.
+    await this.changeBus?.gatewayToolsChanged(gatewayId);
   }
 }
