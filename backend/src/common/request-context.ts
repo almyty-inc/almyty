@@ -50,6 +50,12 @@ export interface RequestContextStore {
    * scope carry it, so a client's trace can be followed into almyty.
    */
   trace?: { traceparent: string; tracestate?: string; baggage?: string } | null;
+  /**
+   * What this scope's model calls cost in currencies other than USD
+   * (CostLedgerService), so a run can hold its cap against them before
+   * anything is saved. USD is not here; it is in the run's own totals.
+   */
+  nonUsdCost?: Record<string, number>;
 }
 
 export const requestContext = new AsyncLocalStorage<RequestContextStore>();

@@ -33,7 +33,10 @@ export interface AgentRun {
   input?: Record<string, any>
   output?: any
   error?: string
+  /** USD only. */
   totalCost: number
+  /** Spend in other currencies than USD, per currency; never added to totalCost. */
+  nonUsdCost?: Record<string, number>
   totalTokens: number
   executionTime: number
   metadata?: Record<string, any>

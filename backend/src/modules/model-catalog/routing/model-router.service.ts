@@ -149,7 +149,7 @@ export class ModelRouterService {
     policy: RoutingPolicy = {},
     principal?: ActingAs,
   ): Promise<{
-    candidates: Array<{ modelId: string; name: string; vendorModelId: string; providerType: string | null; rationale: string; blendedPricePerMTok: number | null; privacyTier: string; region: string | null }>;
+    candidates: Array<{ modelId: string; name: string; vendorModelId: string; providerType: string | null; rationale: string; blendedPricePerMTok: number | null; blendedPriceCurrency: string | null; privacyTier: string; region: string | null }>;
     rejected: Array<{ modelId: string; reason: string }>;
   }> {
     const plan = await this.plan(organizationId, policy, principal);
@@ -161,6 +161,8 @@ export class ModelRouterService {
         providerType: c.card.providerType ?? null,
         rationale: c.rationale,
         blendedPricePerMTok: blendedPrice(c.card),
+        // The currency that price is in; prices in different currencies are not comparable.
+        blendedPriceCurrency: c.card.effectivePricing()?.currency ?? null,
         privacyTier: c.card.privacyTier,
         region: c.card.region ?? null,
       })),

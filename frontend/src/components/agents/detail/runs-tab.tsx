@@ -29,7 +29,7 @@ import { formatDateTime, pluralized } from '@/lib/utils'
 import { runInputPreview, stepInputPreview } from '@/lib/run-input'
 import { agentsApi } from '@/lib/api'
 import { EmptyState } from '@/components/ui/empty-state'
-import { costTitle, formatCost, formatDuration } from '@/lib/format'
+import { costTitle, formatCost, formatDuration, formatSpend } from '@/lib/format'
 import { RunStatusBadge } from './run-status-badge'
 import { RunApproval } from '@/components/approvals/approval-inspector'
 import type { AgentExecution, AgentRun } from '@/types'
@@ -323,7 +323,7 @@ function RunRow({ run, onOpen }: { run: AgentRun; onOpen: () => void }) {
         {run.currentStep}/{run.maxSteps}
       </TableCell>
       <TableCell className="text-sm" title={costTitle(run.totalCost)}>
-        {formatCost(run.totalCost)}
+        {formatSpend(run.totalCost, run.nonUsdCost)}
       </TableCell>
       <TableCell className="text-sm">
         {run.totalTokens > 0 ? run.totalTokens.toLocaleString() : '--'}
@@ -353,7 +353,7 @@ function ExecutionRow({ exec, onOpen }: { exec: AgentExecution; onOpen: () => vo
       </TableCell>
       <TableCell className="text-sm">{steps.length}</TableCell>
       <TableCell className="text-sm" title={costTitle(exec.totalCost)}>
-        {formatCost(exec.totalCost)}
+        {formatSpend(exec.totalCost, exec.nonUsdCost)}
       </TableCell>
       <TableCell className="text-sm">
         {exec.totalTokens > 0 ? exec.totalTokens.toLocaleString() : '--'}
@@ -461,7 +461,7 @@ function OpenedRun({
         }
         facts={[
           ['Steps', `${run.currentStep}/${run.maxSteps}`],
-          ['Cost', formatCost(run.totalCost), costTitle(run.totalCost)],
+          ['Cost', formatSpend(run.totalCost, run.nonUsdCost), costTitle(run.totalCost)],
           ['Tokens', run.totalTokens > 0 ? run.totalTokens.toLocaleString() : '--'],
           ['Duration', formatDuration(run.executionTime)],
         ]}
@@ -598,7 +598,7 @@ function OpenedExecution({ exec, agentId, onClose }: { exec: AgentExecution; age
         }
         facts={[
           ['Steps', String(steps.length)],
-          ['Cost', formatCost(exec.totalCost), costTitle(exec.totalCost)],
+          ['Cost', formatSpend(exec.totalCost, exec.nonUsdCost), costTitle(exec.totalCost)],
           ['Tokens', exec.totalTokens > 0 ? exec.totalTokens.toLocaleString() : '--'],
           ['Duration', formatDuration(exec.executionTime)],
         ]}

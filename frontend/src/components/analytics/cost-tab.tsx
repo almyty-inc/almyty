@@ -12,22 +12,28 @@ import { getApiErrorMessage } from '@/lib/api-error'
 
 import { TABLE_HEAD_CLASS as TH } from './constants'
 import { formatDate } from '@/lib/utils'
-import { formatCostCents } from '@/lib/format'
+import { formatCostCents, formatSpend } from '@/lib/format'
+
+/** Cents per currency other than USD. Shown beside the dollars, never added to them. */
+type OtherCents = Record<string, number>
 
 interface SpendBucket {
   periodStart: string
   spentCents: number
   runCount: number
+  otherCurrencyCents?: OtherCents
 }
 interface SpendByAgent {
   agentId: string
   spentCents: number
   runCount: number
+  otherCurrencyCents?: OtherCents
 }
 interface SpendSummary {
   period: 'day' | 'month'
   from: string
   totalCents: number
+  otherCurrencyCents?: OtherCents
   timeseries: SpendBucket[]
   byAgent: SpendByAgent[]
 }
@@ -47,6 +53,8 @@ interface ReconciliationRow {
 }
 
 const usd = (cents: number) => formatCostCents(cents, { empty: '$0.00' })
+/** USD and every other currency, each in its own; never one summed number. */
+const spend = (cents: number, other?: OtherCents) => formatSpend(cents, other, { cents: true, empty: '$0.00' })
 
 export function CostTab() {
   const { currentOrganization } = useOrganizationStore()
@@ -82,7 +90,7 @@ export function CostTab() {
   )
 
   const hasData =
-    !!summary && (summary.totalCents > 0 || (summary.timeseries?.length ?? 0) > 0)
+    !!summary && (summary.totalCents > 0 || Object.keys(summary.otherCurrencyCents ?? {}).length > 0 || (summary.timeseries?.length ?? 0) > 0)
 
   return (
     <div>
@@ -129,7 +137,7 @@ export function CostTab() {
               Total spend ({period === 'day' ? 'today' : 'this month'})
             </p>
             <p className="text-3xl font-heading font-extrabold mt-1">
-              {usd(summary!.totalCents)}
+              {spend(summary!.totalCents, summary!.otherCurrencyCents)}
             </p>
           </div>
 
@@ -149,8 +157,8 @@ export function CostTab() {
                         style={{ width: `${(b.spentCents / maxBucket) * 100}%` }}
                       />
                     </div>
-                    <span className="w-16 shrink-0 text-right font-medium">
-                      {usd(b.spentCents)}
+                    <span className="w-28 shrink-0 text-right font-medium">
+                      {spend(b.spentCents, b.otherCurrencyCents)}
                     </span>
                   </div>
                 ))}
@@ -180,7 +188,7 @@ export function CostTab() {
                       {agentNameMap[a.agentId] || a.agentId.slice(0, 8)}
                     </td>
                     <td className="px-4 py-3 text-right">{a.runCount.toLocaleString()}</td>
-                    <td className="px-4 py-3 text-right font-medium">{usd(a.spentCents)}</td>
+                    <td className="px-4 py-3 text-right font-medium">{spend(a.spentCents, a.otherCurrencyCents)}</td>
                   </tr>
                 ))}
               </tbody>

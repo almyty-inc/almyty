@@ -53,6 +53,48 @@ export function structuralFieldsFor(type: string | undefined | null) {
   return (type && STRUCTURAL_FIELDS[type]) || []
 }
 
+
+/**
+ * A value connecting a provider asks for, as the provider's profile on the
+ * server describes it (GET /llm-providers/provider-types `fields`): an
+ * account's product id, a deployment's id and zone, a proxy address. The
+ * form renders these as given, so a new provider needs no form code.
+ */
+export interface ProviderConfigField {
+  /** Where the value goes in the configuration, dotted ('infomaniak.productId'), or 'apiUrl'. */
+  path: string
+  label: string
+  placeholder?: string
+  hint?: string
+  required: boolean
+  options?: Array<{ value: string; label: string }>
+}
+
+/** The fields' values as configuration: dotted paths nested, blanks left out. */
+export function configFromFields(values: Record<string, string | undefined>): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const [path, raw] of Object.entries(values)) {
+    const value = typeof raw === 'string' ? raw.trim() : ''
+    if (!value) continue
+    const parts = path.split('.')
+    let at = out
+    parts.slice(0, -1).forEach((p) => {
+      at[p] = at[p] && typeof at[p] === 'object' ? at[p] : {}
+      at = at[p]
+    })
+    at[parts[parts.length - 1]] = value
+  }
+  return out
+}
+
+/** The required profile fields with nothing in them, as form errors keyed by path. */
+export function missingProfileFields(fields: ProviderConfigField[], values: Record<string, string | undefined>): Record<string, string> {
+  const errors: Record<string, string> = {}
+  for (const f of fields) {
+    if (f.required && !values[f.path]?.trim()) errors[f.path] = `${f.label} is required`
+  }
+  return errors
+}
 /** Shown under every Base URL field: the server refuses private hosts unless told otherwise. */
 export const BASE_URL_PRIVATE_HOST_HINT =
   'Private or LAN hosts (10.x, 192.168.x, .internal, localhost) need LLM_ALLOW_PRIVATE_URLS=true on the almyty server.'
@@ -166,6 +208,8 @@ function pastedKey(value: unknown): string | undefined {
 type ProviderCreateInput = CreateProviderFormData & {
   visibility?: 'private' | 'team' | 'org'
   teamId?: string | null
+  /** Values for the provider's profile fields, already nested (configFromFields). */
+  profileConfig?: Record<string, any>
 }
 
 export function buildProviderCreateBody(data: ProviderCreateInput): Record<string, any> {
@@ -202,6 +246,8 @@ export function buildProviderCreateBody(data: ProviderCreateInput): Record<strin
       ...(azure && { azure }),
       ...(vertex && { vertex }),
       ...(runpod && { runpod }),
+      // What the provider's profile asked for (configFromFields), nested.
+      ...(data.profileConfig ?? {}),
     },
   }
 }
@@ -288,6 +334,10 @@ export type LlmProviderType =
   | 'digitalocean'
   | 'runpod'
   | 'modal'
+  | 'hetzner'
+  | 'infomaniak'
+  | 'exoscale'
+  | 'privatemode'
   | 'custom'
 
 export type LlmProviderStatus = 'active' | 'inactive' | 'error' | 'configuring'

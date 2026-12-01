@@ -108,6 +108,57 @@ template filled from the configuration.
 
 None of those is a reason to exclude a vendor.
 
+More quirks that are fields on the row rather than code:
+
+- `fields`: what connecting the vendor asks for besides the key, rendered
+  by the connect form as given. Infomaniak's base carries the account's
+  AI product id (`infomaniak.productId`); Exoscale's base is the shared
+  on-demand host or a dedicated deployment's own host
+  (`exoscale.kind` / `exoscale.deploymentId` / `exoscale.zone`, through
+  `bases` / `basesField`); Privatemode's is the public proxyless host or
+  the address of the privatemode-proxy the customer runs (`apiUrl`). A
+  field a template base needs with no default is checked when the
+  provider is saved (`missingBaseFields`).
+- `inlineImagesOnly`: the vendor refuses an image given as a link
+  (Hetzner's GLM-5.3-Flash). A linked image is said in text instead of
+  being sent and refused.
+- `unknownModelStatus: 401`: the vendor answers a model it does not serve
+  with a 401, like a refused key (Hetzner). On such a 401 the runner asks
+  for the model list once: a key that still lists models, without this
+  one, refused the model, which becomes `MODEL_NOT_FOUND`.
+- `prices`: the vendor's own price list (see Pricing).
+- An `embeddings` binding with a `defaultModel` lets memory use the
+  vendor for embeddings with nobody choosing a model (Hetzner's
+  `BAAI/bge-m3`, 1024 dimensions), after OpenAI and Mistral and before
+  Ollama.
+
+### Privatemode and its proxy
+
+Privatemode runs open models on confidential-computing hardware. By
+default almyty calls its proxyless API
+(`https://proxyless-api.privatemode.ai/v1`) with the key as a bearer
+token: prompts are processed in encrypted memory, but almyty does not
+check the hardware attestation itself. To have the attestation checked
+and prompts encrypted before they leave your network, run
+`privatemode-proxy` next to almyty and set its address as the provider's
+proxy address. The proxy passes almyty's key through to Privatemode, so
+the provider is still connected with the key:
+
+```yaml
+# docker-compose.yml, next to the backend
+privatemode-proxy:
+  image: ghcr.io/edgelesssys/privatemode/privatemode-proxy:latest   # pin a digest in production
+  command: ["--api-key", "${PRIVATEMODE_API_KEY}"]
+  expose: ["8080"]
+```
+
+On Kubernetes the same container runs as a sidecar in the backend pod
+(address `http://localhost:8080/v1`) or as its own Service
+(`http://privatemode-proxy:8080/v1`). Either address is private, so the
+backend needs `LLM_ALLOW_PRIVATE_URLS=true` (which, as for your own
+server, allows a private address the customer typed in) or the host on
+the organization's egress allowlist.
+
 ### Inbound, and native first
 
 The same protocol implementation serves inbound clients and calls outbound
@@ -253,7 +304,22 @@ Every register, validate, price change and route is an audit row (`model_registe
 
 ## Pricing
 
-Automatic. The daily job (`MODEL_PRICE_FEED_CRON`, default 04:00) loads the LiteLLM cost map and cross-checks OpenRouter; a disagreement above 25% is kept on the card in `metadata.pricingDisagreement`. Cards are priced at registration from the cached feed and refreshed by the job; a replica that boots with an empty or day-old cache refreshes at once, and a sync that creates cards the feed cannot price refreshes a stale feed and prices the org's cards in the background (`PriceFeedService.ensureFresh`). A card with no price reads "Price unknown", never $0; only an Ollama server you run is priced free (`native`), since Ollama Cloud bills by plan and is in neither feed. Context length comes from the feed with the price and is left blank when unknown. So do the inputs a model takes besides text: `vision` from LiteLLM's `supports_vision` or an OpenRouter `image` input modality, `pdfInput` from `supports_pdf_input` or a `file` modality. The feed only ever sets these to true, and only on a card that has no value of its own, so an operator's setting stands; they decide whether a file someone sent reaches the model as an image or a document or as text (see `docs/channels.md`, files people send). `pricingSource` says where a number came from: `feed:litellm`, `feed:openrouter`, `native` (provider-reported), `adapter` (a deployment's cost snapshot), `manual` (an override), or `unpriced`. The hand-maintained table in `llm-models.helper.ts` is an offline seed only.
+Automatic. The daily job (`MODEL_PRICE_FEED_CRON`, default 04:00) loads the LiteLLM cost map and cross-checks OpenRouter; a disagreement above 25% is kept on the card in `metadata.pricingDisagreement`. Cards are priced at registration from the cached feed and refreshed by the job; a replica that boots with an empty or day-old cache refreshes at once, and a sync that creates cards the feed cannot price refreshes a stale feed and prices the org's cards in the background (`PriceFeedService.ensureFresh`). A card with no price reads "Price unknown", never $0; only an Ollama server you run is priced free (`native`), since Ollama Cloud bills by plan and is in neither feed. Context length comes from the feed with the price and is left blank when unknown. So do the inputs a model takes besides text: `vision` from LiteLLM's `supports_vision` or an OpenRouter `image` input modality, `pdfInput` from `supports_pdf_input` or a `file` modality. The feed only ever sets these to true, and only on a card that has no value of its own, so an operator's setting stands; they decide whether a file someone sent reaches the model as an image or a document or as text (see `docs/channels.md`, files people send). `pricingSource` says where a number came from: `feed:litellm`, `feed:openrouter`, `native` (provider-reported), `adapter` (a deployment's cost snapshot), `manual` (an override), `vendor_list` (the vendor's own published list, below), or `unpriced`. The hand-maintained table in `llm-models.helper.ts` is an offline seed only.
+
+### A vendor's own price list
+
+A vendor neither feed carries, and that publishes per-token prices, has them on its provider profile (`prices`: the currency it bills in, the source URL, the date checked, and a price per model id as its `/models` lists it). The feed's lookup falls back to that list, and a card priced from it says `vendor_list` ("Provider's price list"). Hetzner (EUR), Infomaniak (CHF) and Privatemode (EUR) are priced this way; Exoscale is not, because a dedicated deployment is billed per GPU-hour and its per-token on-demand prices are still marked tentative. A model the list does not name stays unpriced rather than borrowing another vendor's number. Cached-input prices are not modelled.
+
+### Currencies
+
+Nothing converts between currencies. A price stays in the currency the vendor bills in, and so does what a call costs (`common/money.ts`):
+
+- Every existing cost column (`agent_runs.totalCost`, `agent_executions.totalCost`, `conversations.totalCost`, `llm_providers.totalCost`, `hosted_model_calls.totalCost`, a message's `cost`) is US dollars, as before. A call priced in another currency adds nothing to it.
+- That call's price is recorded beside it, per currency, in `nonUsdCost` (`{ "EUR": 1.24 }`, whole units), as one atomic increment by `CostLedgerService`; a message keeps the call's full price in `charge`. The column is never written by an entity save, so an older row in memory cannot overwrite it.
+- Every total that is shown or added up (a run, an agent's runs, the Cost and Chargeback tabs, the LLM and overview analytics) reads per currency: dollars in their field, each other currency in `otherCurrencyCents` / `nonUsdCost`. The dashboard shows them side by side ("$1.20 + €0.40"), never as one number. The spend forecast is USD only.
+- A spend budget has a `currency` (USD unless set) and counts spend in that currency only. Spend in another currency neither fills it nor trips it; to cap EUR spend, add a EUR budget.
+- A run's own cost ceiling (`maxCostCents`, an agent's `budgetLimit`) holds each currency on its own: a 50-cent ceiling stops the run at 0.50 USD or at 0.50 EUR, whichever comes first.
+- Routing by price (`cheapest`) compares prices only within one currency: USD-priced models first by price, then each other currency's by price, then unpriced ones; the rationale says the currency.
 
 ## Routing
 

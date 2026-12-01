@@ -14,7 +14,7 @@ import { WhoCanUse } from '@/components/connect/who-can-use'
 import { llmProvidersApi } from '@/lib/api'
 import type { Connection } from '@/types/connections'
 import type { ModelCard } from '@/types/models'
-import { buildProviderCreateBody, createProviderSchema, structuralFieldsFor } from './schema'
+import { buildProviderCreateBody, configFromFields, createProviderSchema, missingProfileFields, structuralFieldsFor } from './schema'
 import { keyUrlFor, needsModelName, providerTileLabel, readConnectFailure, takesBaseUrl, type ConnectFailure, type ProviderTypeInfo } from './provider-catalog'
 
 /** What POST /llm-providers/connect answers with once the key works. */
@@ -72,6 +72,7 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
   const [ollamaMode, setOllamaMode] = useState<OllamaMode>('cloud')
   const [model, setModel] = useState('')
   const [structural, setStructural] = useState<Structural>({})
+  const [profileValues, setProfileValues] = useState<Record<string, string>>({})
   const [account, setAccount] = useState<Connection | null>(null)
   // Paste a key (the default), or pick one already in Credentials.
   const [useSaved, setUseSaved] = useState(false)
@@ -96,6 +97,8 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
     staleTime: 10 * 60_000,
     retry: false,
   })
+  // What this provider asks for besides the key, read off its profile on the server.
+  const profileFields = typesQuery.data?.find((t) => t.type === type)?.fields ?? []
   // A refusal for a missing model belongs to the model field; anything
   // else to the key.
   const modelFailure = failure?.code === 'MODEL_REQUIRED' ? failure : null
@@ -146,6 +149,7 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
     if (useSaved && !account) next.apiKey = 'Pick a saved key, or paste one instead'
     if (ollama && !ollamaCloud && !isHttpUrl(apiUrl)) next.apiUrl = 'Enter the server URL, starting with http:// or https://'
     if (needsModel && !model.trim() && !next.model) next.model = 'Enter the model you want to use'
+    Object.assign(next, missingProfileFields(profileFields, profileValues))
     setErrors(next)
     if (!trimmedName) onNameMissing?.()
     if (Object.keys(next).length > 0 || !trimmedName) return
@@ -158,6 +162,7 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
       credentialId: account?.id,
       model: needsModel ? model : undefined,
       ...structural,
+      profileConfig: configFromFields(profileValues),
       visibility: visibility.visibility,
       teamId: visibility.teamId,
     })
@@ -215,6 +220,32 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
       {fields.map((field) => (
         <Field key={field.name} id={id(field.name)} label={`${field.label}${field.required ? '' : ' (optional)'}`} hint={field.hint} error={errors[field.name]}>
           <Input value={structural[field.name] ?? ''} onChange={(e) => setStructural((prev) => ({ ...prev, [field.name]: e.target.value }))} placeholder={field.placeholder} />
+        </Field>
+      ))}
+
+      {profileFields.map((field) => (
+        <Field key={field.path} id={id(field.path)} label={`${field.label}${field.required ? '' : ' (optional)'}`} hint={field.hint} error={errors[field.path]}>
+          {field.options ? (
+            <Select
+              value={profileValues[field.path] ?? ''}
+              onValueChange={(v) => setProfileValues((prev) => ({ ...prev, [field.path]: v }))}
+            >
+              <SelectTrigger id={id(field.path)} aria-label={field.label} data-testid={id(field.path)}>
+                <SelectValue placeholder={field.options[0]?.label} />
+              </SelectTrigger>
+              <SelectContent>
+                {field.options.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <Input
+              value={profileValues[field.path] ?? ''}
+              onChange={(e) => setProfileValues((prev) => ({ ...prev, [field.path]: e.target.value }))}
+              placeholder={field.placeholder}
+            />
+          )}
         </Field>
       ))}
 

@@ -136,6 +136,12 @@ export interface ProtocolBinding {
    * the surface documents none. Absent is the normal answer today.
    */
   scoring?: ScoringBinding;
+  /**
+   * The model a call on this binding uses when the provider names none.
+   * Set on an embeddings binding, where the vendor serves one model that
+   * memory can use without anyone choosing it.
+   */
+  defaultModel?: string;
 }
 
 export interface ProviderProfile {
@@ -160,6 +166,54 @@ export interface ProviderProfile {
   docsUrl: string;
   /** The date this vendor's surface was last checked against its docs. */
   verified: string;
+  /**
+   * The vendor refuses an image given as a link and takes only inline
+   * (base64 data URL) images. A linked image is then described in text
+   * rather than sent and refused.
+   */
+  inlineImagesOnly?: boolean;
+  /**
+   * The status the vendor answers a model it does not serve (or the key may
+   * not use) with, when that is not a 404. Hetzner answers 401, the same as
+   * a refused key, so on such a 401 the runner asks for the model list to
+   * tell the two apart (llm-chat-runner refusedTheModelNotTheKey).
+   */
+  unknownModelStatus?: 401;
+  /**
+   * The vendor's own published price list, for a vendor neither price feed
+   * carries. Prices stay in the currency the vendor charges in; nothing
+   * converts them. Cards it prices carry pricingSource 'vendor_list'.
+   */
+  prices?: VendorPriceList;
+  /**
+   * What connecting this vendor asks for besides the key: the values its
+   * base template reads (`path` is where the value goes in the
+   * configuration), or `apiUrl` for an address that replaces the base.
+   * The connect form renders these as they are.
+   */
+  fields?: ProviderConfigField[];
+}
+
+/** One value the connect form asks for, as the profile describes it. */
+export interface ProviderConfigField {
+  path: string;
+  label: string;
+  placeholder?: string;
+  hint?: string;
+  required: boolean;
+  /** A fixed choice, shown as a select. */
+  options?: Array<{ value: string; label: string }>;
+}
+
+/** A vendor's published per-token prices, in the currency it bills in. */
+export interface VendorPriceList {
+  /** ISO 4217 code, e.g. 'EUR', 'CHF'. */
+  currency: string;
+  /** Where the numbers were read, and when. */
+  source: string;
+  checked: string;
+  /** Per million tokens, keyed by the model id the vendor's /models lists. */
+  models: Record<string, { inPerMTok: number; outPerMTok: number }>;
 }
 
 const BEARER: ProviderAuth = { scheme: 'bearer' };
@@ -581,6 +635,217 @@ export const PROVIDER_PROFILES: ProviderProfile[] = [
     verified: '2026-09-09',
   },
   {
+    key: LlmProviderType.HETZNER,
+    displayName: 'Hetzner',
+    blurb: 'Open models run in Germany, prompts not stored',
+    protocols: [
+      {
+        protocol: 'chat_completions',
+        preferred: true,
+        // One host for every model; GET /models answers {data:[{id,
+        // max_model_len}]}. An unknown or unauthorised model id answers
+        // 401 rather than 404 (see model-errors.ts).
+        baseUrl: 'https://inference.hetzner.com/v1',
+        auth: BEARER,
+        path: '/chat/completions',
+        listingPath: '/models',
+      },
+      {
+        // Anthropic Messages on the same token. Bearer only: the host
+        // refuses x-api-key.
+        protocol: 'anthropic_messages',
+        baseUrl: 'https://inference.hetzner.com',
+        auth: BEARER,
+        path: '/v1/messages',
+        listingPath: '/v1/models',
+      },
+      {
+        protocol: 'embeddings',
+        baseUrl: 'https://inference.hetzner.com/v1',
+        auth: BEARER,
+        path: '/embeddings',
+        listingPath: '/models',
+        defaultModel: 'BAAI/bge-m3',
+      },
+    ],
+    pricing: null,
+    prices: {
+      currency: 'EUR',
+      source: 'https://docs.hetzner.com/ai/inference-api/',
+      checked: '2026-12-01',
+      models: {
+        'zai-org/GLM-5.3': { inPerMTok: 0.63, outPerMTok: 2.52 },
+        'zai-org/GLM-5.3-Flash': { inPerMTok: 0.1, outPerMTok: 0.4 },
+        'Aleph-Alpha/Kolibri-1': { inPerMTok: 0.07, outPerMTok: 0.28 },
+        'BAAI/bge-m3': { inPerMTok: 0.01, outPerMTok: 0 },
+      },
+    },
+    capabilities: ['Tool Use', 'Streaming', 'Vision', 'Embeddings'],
+    // GLM-5.3-Flash refuses an image given as a link (400); it takes
+    // base64 data URLs only.
+    inlineImagesOnly: true,
+    unknownModelStatus: 401,
+    keyUrl: 'https://console.hetzner.com/create/inference-token',
+    docsUrl: 'https://docs.hetzner.com/ai/inference-api/',
+    verified: '2026-12-01',
+  },
+  {
+    key: LlmProviderType.INFOMANIAK,
+    displayName: 'Infomaniak',
+    blurb: 'Open models run in Switzerland',
+    fields: [
+      {
+        path: 'infomaniak.productId',
+        label: 'AI product ID',
+        placeholder: '104857',
+        required: true,
+        hint: 'The number of your AI Tools product, shown in the Infomaniak Manager under AI Tools.',
+      },
+    ],
+    protocols: [
+      {
+        protocol: 'chat_completions',
+        preferred: true,
+        // The v2 surface. Its base always carries the account's AI product
+        // id, an integer GET https://api.infomaniak.com/1/ai returns; there
+        // is no shared base without one.
+        baseUrl: 'https://api.infomaniak.com/2/ai/{infomaniak.productId}/openai/v1',
+        auth: BEARER,
+        path: '/chat/completions',
+        listingPath: '/models',
+      },
+    ],
+    pricing: null,
+    // Keyed by the ids the models page names. Where /models answers other
+    // ids, those models stay unpriced rather than guessed.
+    prices: {
+      currency: 'CHF',
+      source: 'https://www.infomaniak.com/en/hosting/ai-services/prices',
+      checked: '2026-12-01',
+      models: {
+        'moonshotai/Kimi-K2.6': { inPerMTok: 0.6, outPerMTok: 3 },
+        'Qwen/Qwen3.5-397B-A17B-FP8': { inPerMTok: 0.8, outPerMTok: 3.6 },
+        'Qwen/Qwen3.8-27B-FP8': { inPerMTok: 0.4, outPerMTok: 3 },
+        'mistralai/Mistral-Small-4-119B-2603': { inPerMTok: 0.2, outPerMTok: 0.75 },
+        'swiss-ai/Apertus-v1.5-70B': { inPerMTok: 0.7, outPerMTok: 2.5 },
+        'google/gemma-4-31B-it': { inPerMTok: 0.2, outPerMTok: 0.4 },
+        'mistralai/Ministral-3-14B-Instruct-2512': { inPerMTok: 0.3, outPerMTok: 0.4 },
+        'Qwen/Qwen3-Embedding-8B': { inPerMTok: 0.07, outPerMTok: 0 },
+      },
+    },
+    capabilities: ['Tool Use', 'Streaming', 'Vision'],
+    keyUrl: 'https://manager.infomaniak.com/v3/ng/profile/user/token/list',
+    docsUrl: 'https://developer.infomaniak.com/docs/api/post/2/ai/%7Bproduct_id%7D/openai/v1/chat/completions',
+    verified: '2026-12-01',
+  },
+  {
+    key: LlmProviderType.EXOSCALE,
+    displayName: 'Exoscale',
+    blurb: 'Your dedicated inference deployments, or the shared on-demand endpoint',
+    fields: [
+      {
+        path: 'exoscale.kind',
+        label: 'Endpoint',
+        required: false,
+        options: [
+          { value: 'on_demand', label: 'On-demand inference (shared)' },
+          { value: 'dedicated', label: 'A dedicated deployment' },
+        ],
+      },
+      {
+        path: 'exoscale.deploymentId',
+        label: 'Deployment ID',
+        placeholder: '3f2a9c1e-...',
+        required: false,
+        hint: 'For a dedicated deployment: the first part of its address, https://<id>.inference.<zone>.exoscale-cloud.com/v1',
+      },
+      {
+        path: 'exoscale.zone',
+        label: 'Zone',
+        placeholder: 'de-fra-1',
+        required: false,
+        hint: 'Where the deployment runs. On-demand inference is in at-vie-2.',
+      },
+    ],
+    protocols: [
+      {
+        protocol: 'chat_completions',
+        preferred: true,
+        // Two products on one key type (an AI API key, as a bearer), both
+        // vLLM. On-demand is one shared host per zone (preview, at-vie-2
+        // only today); a dedicated deployment has a host of its own in the
+        // zone it runs in. Its model id is the Hugging Face repo it serves.
+        baseUrl: 'https://inference.{exoscale.zone||at-vie-2}.exoscale-cloud.com/v1',
+        bases: {
+          on_demand: 'https://inference.{exoscale.zone||at-vie-2}.exoscale-cloud.com/v1',
+          dedicated: 'https://{exoscale.deploymentId}.inference.{exoscale.zone}.exoscale-cloud.com/v1',
+        },
+        basesField: 'exoscale.kind',
+        auth: BEARER,
+        path: '/chat/completions',
+        listingPath: '/models',
+      },
+    ],
+    // A dedicated deployment is billed per GPU-hour, not per token, and
+    // on-demand prices are still marked tentative, so no price list yet.
+    pricing: null,
+    capabilities: ['Tool Use', 'Streaming'],
+    keyUrl: 'https://portal.exoscale.com',
+    docsUrl: 'https://community.exoscale.com/product/concrete-ai/dedicated-inference/quick-start/',
+    verified: '2026-12-01',
+  },
+  {
+    key: LlmProviderType.PRIVATEMODE,
+    displayName: 'Privatemode',
+    blurb: 'Open models on confidential-computing hardware',
+    fields: [
+      {
+        path: 'apiUrl',
+        label: 'Proxy address',
+        placeholder: 'http://privatemode-proxy:8080/v1',
+        required: false,
+        hint:
+          "Leave empty to use Privatemode's proxyless API: your prompts are processed in encrypted memory, " +
+          'but almyty does not check the hardware attestation itself. To have it checked and your prompts ' +
+          'encrypted before they leave your network, run privatemode-proxy next to almyty and enter its address.',
+      },
+    ],
+    protocols: [
+      {
+        protocol: 'chat_completions',
+        preferred: true,
+        // The proxyless API: prompts are processed in encrypted memory,
+        // but nothing on our side checks the hardware's attestation. That
+        // check is what privatemode-proxy does; a customer who runs it
+        // next to almyty sets its address as the base, and the proxy
+        // passes our bearer key through unchanged.
+        baseUrl: 'https://proxyless-api.privatemode.ai/v1',
+        auth: BEARER,
+        path: '/chat/completions',
+        listingPath: '/models',
+      },
+    ],
+    pricing: null,
+    prices: {
+      currency: 'EUR',
+      source: 'https://docs.privatemode.ai/pricing/',
+      checked: '2026-12-01',
+      models: {
+        'glm-5.3': { inPerMTok: 1.55, outPerMTok: 5.74 },
+        'glm-latest': { inPerMTok: 1.55, outPerMTok: 5.74 },
+        'glm-5.3-flash': { inPerMTok: 0.2, outPerMTok: 0.65 },
+        'glm-flash-latest': { inPerMTok: 0.2, outPerMTok: 0.65 },
+        'gpt-oss-120b': { inPerMTok: 0.2, outPerMTok: 0.65 },
+        'deepseek-ocr-2': { inPerMTok: 0.77, outPerMTok: 1.27 },
+        'qwen3-embedding-4b': { inPerMTok: 0.13, outPerMTok: 0 },
+      },
+    },
+    capabilities: ['Tool Use', 'Streaming', 'Vision'],
+    keyUrl: 'https://portal.privatemode.ai',
+    docsUrl: 'https://docs.privatemode.ai/api/proxyless-api/',
+    verified: '2026-12-01',
+  },
+  {
     key: LlmProviderType.OPENAI,
     displayName: 'OpenAI',
     blurb: 'GPT-5 and the o-series',
@@ -980,4 +1245,51 @@ export function profileAuthHeaders(
   configuration: Record<string, any> = {},
 ): Record<string, string> {
   return bindingAuthHeaders(preferredBinding(profile), apiKey, configuration);
+}
+
+/**
+ * The configuration fields the preferred base still needs: placeholders
+ * in the selected template with no `||` default and nothing configured.
+ * Empty when a stored apiUrl supplies the whole base. This is how a
+ * template base (an account's product id, a deployment's host) is
+ * validated without a case per vendor.
+ */
+export function missingBaseFields(profile: ProviderProfile, configuration: Record<string, any> = {}): string[] {
+  if (typeof configuration.apiUrl === 'string' && configuration.apiUrl.length > 0) return [];
+  const binding = preferredBinding(profile);
+  let template = binding.baseUrl;
+  if (binding.bases && binding.basesField) {
+    const selected = at(configuration, binding.basesField);
+    if (selected && binding.bases[selected]) template = binding.bases[selected];
+  }
+  const missing: string[] = [];
+  for (const match of template.matchAll(/\{([^{}]+)\}/g)) {
+    const [dotted, fallback] = match[1].split('||');
+    if (fallback !== undefined) continue;
+    const value = at(configuration, dotted.trim());
+    if (!value || !value.trim()) missing.push(dotted.trim());
+  }
+  return missing;
+}
+
+/** A model's price from its vendor's published list, in that list's currency. */
+export interface VendorListPrice {
+  inPerMTok: number;
+  outPerMTok: number;
+  currency: string;
+  source: string;
+  checked: string;
+}
+
+/**
+ * The vendor's own price for a model, when its profile carries a price
+ * list and the list names the model (ids compared case-insensitively).
+ */
+export function vendorListPrice(type: string, vendorModelId: string): VendorListPrice | null {
+  const prices = BY_KEY.get(type as LlmProviderType)?.prices;
+  if (!prices || !vendorModelId) return null;
+  const wanted = vendorModelId.toLowerCase();
+  const hit = Object.entries(prices.models).find(([id]) => id.toLowerCase() === wanted);
+  if (!hit) return null;
+  return { ...hit[1], currency: prices.currency, source: prices.source, checked: prices.checked };
 }

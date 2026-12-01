@@ -564,6 +564,10 @@ export enum LlmProviderType {
   DIGITALOCEAN = 'digitalocean',
   RUNPOD = 'runpod',
   MODAL = 'modal',
+  HETZNER = 'hetzner',
+  INFOMANIAK = 'infomaniak',
+  EXOSCALE = 'exoscale',
+  PRIVATEMODE = 'privatemode',
   CUSTOM = 'custom',
 }
 

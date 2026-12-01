@@ -11,7 +11,10 @@ import { startOfPeriod } from '../../../src/modules/budgets/spend-period.util';
 
 export interface ChargebackReport {
   window: { period: 'day' | 'month'; from: string; to: string | null };
+  /** USD cents. */
   totalCents: number;
+  /** Spend in other currencies, cents of each; never added to totalCents. The forecast is USD. */
+  otherCurrencyCents: Record<string, number>;
   byTeam: SpendByTeam[];
   byAgent: SpendByAgent[];
   timeseries: SpendBucket[];
@@ -65,6 +68,7 @@ export class ChargebackService {
     return {
       window: { period, from: from.toISOString(), to: opts.to ? opts.to.toISOString() : null },
       totalCents: summary.totalCents,
+      otherCurrencyCents: summary.otherCurrencyCents,
       byTeam,
       byAgent: summary.byAgent,
       timeseries: summary.timeseries,

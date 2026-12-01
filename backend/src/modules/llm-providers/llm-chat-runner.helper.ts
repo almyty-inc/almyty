@@ -18,9 +18,14 @@ import { ToolCall } from '../../entities/message.entity';
 import { ToolExecutorService, ToolExecutionOptions } from '../tools/tool-executor.service';
 import { ChatRequest, ChatResponse } from './dto/llm-providers.dto';
 import { safeErrorBody, safeErrorMessage } from './llm-providers.service';
-import { LlmModelsHelper } from './llm-models.helper';
+import { LlmModelsHelper, priceWith } from './llm-models.helper';
 import { DefaultModelResolver } from './default-model.resolver';
-import { ModelNotFoundError, ProviderOutOfCreditsError, isModelNotFoundResponse, isOutOfCredits, isOutOfCreditsResponse, vendorMessage } from './model-errors';
+import { ModelNotFoundError, ProviderOutOfCreditsError, isModelNotFoundResponse, isOutOfCredits, isOutOfCreditsResponse, retryAfterMs, vendorMessage } from './model-errors';
+import { CostLedgerService } from './cost-ledger.service';
+import { Charge, usdPart } from '../../common/money';
+
+/** The longest a vendor's Retry-After may ask a call to wait before it is retried, rather than failed. */
+export const MAX_RETRY_AFTER_MS = 20_000;
 import { batchAsync } from '../../common/utils/batch-async';
 
 /**
@@ -39,7 +44,7 @@ import {
 import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
 import { LlmProviderSecretsHelper } from './llm-provider-secrets.helper';
 import { assertModelAllowed } from './allowed-models';
-import { preferredBinding, providerProfile } from './provider-profile';
+import { missingBaseFields, preferredBinding, providerProfile } from './provider-profile';
 import { MessageAttachmentResolver } from './message-attachments.resolver';
 import { OutputLimitResolver } from './output-limit';
 import { type ActingAs, type ExecutionPrincipal, asPrincipal, userPrincipal } from '../../common/authorization/execution-access.service';
@@ -69,6 +74,8 @@ export class LlmChatRunnerHelper {
     // The model card's output limit for a call that names none. Optional
     // for hand-built specs; the module wires it.
     @Optional() private readonly outputLimits?: OutputLimitResolver,
+    // Where a charge in another currency than USD is recorded.
+    @Optional() private readonly costLedger?: CostLedgerService,
   ) {}
 
   /**
@@ -286,8 +293,14 @@ export class LlmChatRunnerHelper {
         // A retired or mistyped model id is not transient: surface it as
         // a typed error the scheduler and UI can act on, forget any
         // cached default so the next call re-asks the vendor, and mark
-        // the model unavailable so no list offers it again.
-        if (isModelNotFoundResponse(statusCode, error.response?.data || error.response?.body)) {
+        // the model unavailable so no list offers it again. A vendor whose
+        // profile says it answers an unknown model with a 401 is asked for
+        // its list once: a key that can list models, in a list without
+        // this one, refused the model and not the key.
+        if (
+          isModelNotFoundResponse(statusCode, error.response?.data || error.response?.body) ||
+          (await this.refusedTheModelNotTheKey(provider, request.model, statusCode))
+        ) {
           this.defaultModels.invalidate(provider.id);
           const notFound = new ModelNotFoundError(
             request.model ?? provider.configuration?.model ?? 'unknown',
@@ -323,7 +336,12 @@ export class LlmChatRunnerHelper {
           error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT';
 
         if (isRetryable && attempt < maxRetries) {
-          const delay = backoffDelays[attempt] || 3000;
+          // The vendor's own Retry-After wins over our backoff. One that
+          // asks for longer than a call may wait is not retried here: the
+          // caller gets the 429 now rather than a timeout later.
+          const asked = [429, 503].includes(statusCode) ? retryAfterMs(error.response?.headers) : undefined;
+          if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) throw error;
+          const delay = asked ?? backoffDelays[attempt] ?? 3000;
           this.logger.warn(`Retrying LLM call after ${delay}ms (attempt ${attempt + 2}/${maxRetries + 1})`);
           await this.sleep(delay);
           continue;
@@ -338,8 +356,17 @@ export class LlmChatRunnerHelper {
     throw lastError;
   }
 
+  /** Record a call's charge per currency (a USD one, or none, is a no-op). For paths that bypass dispatchProviderCall, such as streaming. */
+  async recordCharge(charge: Charge | undefined, provider: LlmProvider, session?: Conversation | null): Promise<void> {
+    await this.costLedger?.record(charge, { providerId: provider.id, conversationId: session?.id });
+  }
   /**
    * Dispatch call to the appropriate provider-specific method.
+   *
+   * The call is priced in the currency its price is in (priceCall). The
+   * response's `cost` is the USD part, which is what every cost column
+   * adds up; `charge` is the full price; a charge in another currency is
+   * recorded per currency by the cost ledger, never added to a USD total.
    */
   async dispatchProviderCall(
     provider: LlmProvider,
@@ -348,12 +375,31 @@ export class LlmChatRunnerHelper {
     tools: Tool[],
     startTime: number,
   ): Promise<ChatResponse> {
+    let charge: Charge | undefined;
     // Price the call on the model that actually goes on the wire
     // (requireModel: request.model wins over the provider's configured
     // one), not on whatever the provider row is configured with. A routed
     // call and an llm_call node both name their own model here.
-    const costFn = (p: LlmProvider, inputTokens: number, outputTokens: number) =>
-      this.modelsHelper.calculateProviderCost(p, inputTokens, outputTokens, request.model);
+    const costFn = (p: LlmProvider, inputTokens: number, outputTokens: number) => {
+      charge = priceWith(this.modelsHelper, p, inputTokens, outputTokens, request.model);
+      return usdPart(charge);
+    };
+    const response = await this.dispatchPriced(provider, request, session, tools, startTime, costFn);
+    if (charge) {
+      response.charge = charge;
+      await this.costLedger?.record(charge, { providerId: provider.id, conversationId: session?.id });
+    }
+    return response;
+  }
+
+  private async dispatchPriced(
+    provider: LlmProvider,
+    request: ChatRequest,
+    session: Conversation,
+    tools: Tool[],
+    startTime: number,
+    costFn: (p: LlmProvider, inputTokens: number, outputTokens: number) => number,
+  ): Promise<ChatResponse> {
     // One implementation per protocol, shared by every vendor that speaks
     // it. This replaced a list of twenty-odd case labels that had to be
     // edited by hand for each new vendor, which is how AWS_BEDROCK ended
@@ -395,6 +441,27 @@ export class LlmChatRunnerHelper {
         return callCustomProvider(provider, request, session, tools, startTime);
       default:
         throw new BadRequestException(`Unsupported LLM provider type: ${provider.type}`);
+    }
+  }
+
+  /**
+   * For a vendor whose profile says it answers an unknown model with a 401
+   * (`unknownModelStatus`), whether this 401 refused the model rather than
+   * the key: the key still lists models, and the model is not among them.
+   * One listing call, made only on such a 401.
+   */
+  async refusedTheModelNotTheKey(provider: LlmProvider, model: string | undefined, statusCode: number): Promise<boolean> {
+    if (!model || statusCode !== 401) return false;
+    if (providerProfile(provider.type)?.unknownModelStatus !== 401) return false;
+    try {
+      // fetchModelsFromProvider answers an empty list when the key is
+      // refused, so an empty list says nothing about the model.
+      const listed = await this.modelsHelper.fetchModelsFromProvider(provider);
+      if (listed.length === 0) return false;
+      const wanted = model.toLowerCase();
+      return !listed.some((m) => m.id.toLowerCase() === wanted);
+    } catch {
+      return false;
     }
   }
 
@@ -662,6 +729,23 @@ export class LlmChatRunnerHelper {
           throw new BadRequestException('Custom provider requires API URL');
         }
         break;
+
+      default: {
+        // Every other vendor is a profile row: it needs a key, and every
+        // field its base template names without a default (an account's
+        // product id, a deployment's id and zone). Read off the row, so a
+        // new vendor needs no case here.
+        const profile = providerProfile(type);
+        if (!profile) break;
+        if (!config.apiKey) {
+          throw new BadRequestException(`${profile.displayName} provider requires an API key`);
+        }
+        const missing = missingBaseFields(profile, config as Record<string, any>);
+        if (missing.length > 0) {
+          throw new BadRequestException(`${profile.displayName} provider requires ${missing.join(', ')}`);
+        }
+        break;
+      }
     }
   }
 }

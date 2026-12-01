@@ -13,7 +13,7 @@ import { useTeamLookup } from '@/components/ui/team-filter'
 import { useOrganizationStore } from '@/store/organization'
 import { agentsQuery } from '@/lib/list-queries'
 import { pluralized } from '@/lib/utils'
-import { formatCostCents } from '@/lib/format'
+import { formatCostCents, formatSpend } from '@/lib/format'
 
 /**
  * Who spent what: cost per team and per agent, plus a projection.
@@ -27,11 +27,14 @@ import { formatCostCents } from '@/lib/format'
 interface SpendRow {
   spentCents: number
   runCount: number
+  /** Cents per currency other than USD; shown beside the dollars, never added to them. */
+  otherCurrencyCents?: Record<string, number>
 }
 
 interface ChargebackReport {
   window: { period: 'day' | 'month'; from: string; to: string | null }
   totalCents: number
+  otherCurrencyCents?: Record<string, number>
   byTeam: Array<SpendRow & { teamId: string | null }>
   byAgent: Array<SpendRow & { agentId: string }>
   timeseries: Array<{ periodStart: string; spentCents: number; runCount: number }>
@@ -39,6 +42,7 @@ interface ChargebackReport {
 }
 
 const money = (cents: number) => formatCostCents(cents, { empty: '$0.00' })
+const spend = (cents: number, other?: Record<string, number>) => formatSpend(cents, other, { cents: true, empty: '$0.00' })
 
 const CHARGEBACK_FEATURE = 'chargeback'
 
@@ -113,7 +117,7 @@ function ChargebackReportView({
 
   if (isError) return <QueryError error={error} onRetry={() => refetch()} title="Couldn't load the chargeback report" />
 
-  if (!data || data.totalCents === 0) {
+  if (!data || (data.totalCents === 0 && Object.keys(data.otherCurrencyCents ?? {}).length === 0)) {
     return (
       <EmptyState
         icon={Receipt}
@@ -139,7 +143,7 @@ function ChargebackReportView({
               <div className="text-xs text-muted-foreground">{pluralized(row.runCount, 'run')}</div>
             </div>
             <div className="shrink-0 text-right">
-              <div className="text-sm font-semibold text-foreground">{money(row.spentCents)}</div>
+              <div className="text-sm font-semibold text-foreground">{spend(row.spentCents, row.otherCurrencyCents)}</div>
               <div className="text-[11px] text-muted-foreground">{share.toFixed(1)}%</div>
             </div>
           </div>
@@ -150,7 +154,7 @@ function ChargebackReportView({
     <div className="space-y-4" data-testid="chargeback">
       <Card>
         <CardHeader>
-          <CardTitle data-testid="chargeback-total">{money(data.totalCents)} this {data.window.period}</CardTitle>
+          <CardTitle data-testid="chargeback-total">{spend(data.totalCents, data.otherCurrencyCents)} this {data.window.period}</CardTitle>
           <CardDescription>
             {data.forecast.basis === 'insufficient-data' ? (
               // Named rather than shown as zero: "no projection yet" and

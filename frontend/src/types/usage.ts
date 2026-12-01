@@ -124,6 +124,7 @@ export interface LlmSession {
   inputTokens: number
   outputTokens: number
   totalCost: number
+  nonUsdCost?: Record<string, number>
   toolCalls: number
   messageCount: number
   status: string
@@ -240,6 +241,8 @@ export interface AgentRunStats {
   averageRunTimeMs: number
   /** Dollars. */
   totalCost: number
+  /** What the runs cost in other currencies, per currency. Never added to totalCost. */
+  nonUsdCost?: Record<string, number>
 }
 
 export interface Agent {
@@ -399,6 +402,8 @@ export interface AgentExecution {
   }>
   executionTime: number
   totalCost: number
+  /** Spend in other currencies than USD, per currency; never added to totalCost (USD). */
+  nonUsdCost?: Record<string, number>
   totalTokens: number
   error?: string
   metadata?: Record<string, any>
@@ -474,6 +479,8 @@ export interface LlmUsageEntry {
   totalOutputTokens: number
   totalToolCalls: number
   totalCostCents: number
+  /** Spend in other currencies than USD, cents of each; never added to totalCostCents. */
+  otherCurrencyCents?: Record<string, number>
 }
 
 // Timeline data point

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { mergeCosts } from '../../common/money';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -221,10 +222,32 @@ export class AnalyticsSummariesHelper {
         .catch(() => []),
     ]);
 
+    // Spend in other currencies than USD, per currency, never added to the
+    // dollar figures above (common/money.ts). Only the runs that have any.
+    const foreign: Array<{ agentId: string; nonUsdCost: Record<string, number> | string | null }> = await this.agentRunRepository
+      .createQueryBuilder('run')
+      .select('run.agentId', 'agentId')
+      .addSelect('run.nonUsdCost', 'nonUsdCost')
+      .where('run.organizationId = :orgId', { orgId: organizationId })
+      .andWhere(AGENT_RUN_IN_VIEWER_SCOPE, { privateViewerId: callerId ?? null })
+      .andWhere('run.createdAt >= :since', { since: last7d })
+      .andWhere(`run."nonUsdCost" <> '{}'::jsonb`)
+      .getRawMany()
+      .catch(() => []);
+    let otherCurrencyCost: Record<string, number> = {};
+    const otherByAgent = new Map<string, Record<string, number>>();
+    for (const row of foreign) {
+      const map = typeof row.nonUsdCost === 'string' ? JSON.parse(row.nonUsdCost) : row.nonUsdCost ?? {};
+      otherCurrencyCost = mergeCosts(otherCurrencyCost, map);
+      otherByAgent.set(row.agentId, mergeCosts(otherByAgent.get(row.agentId), map));
+    }
+
     return {
       totals: runTotals,
       avgDuration,
+      // USD only; otherCurrencyCost holds the rest, per currency.
       totalCost: Math.round(totalCost * 10000) / 10000,
+      otherCurrencyCost,
       byAgent: runsByAgent.map(r => ({
         agentId: r.agentId,
         count: parseInt(r.count, 10),
@@ -232,6 +255,7 @@ export class AnalyticsSummariesHelper {
         failed: parseInt(r.failed, 10),
         avgDuration: Math.round(parseFloat(r.avgDuration || '0')),
         cost: parseFloat(r.cost || '0'),
+        ...(otherByAgent.has(r.agentId) ? { otherCurrencyCost: otherByAgent.get(r.agentId) } : {}),
       })),
       timeline: runsTimeline.map(r => ({
         timestamp: r.bucket,

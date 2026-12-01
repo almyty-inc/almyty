@@ -9,6 +9,7 @@ export type ModelPricingSource =
   | 'feed:litellm'
   | 'feed:openrouter'
   | 'native'
+  | 'vendor_list'
   | 'adapter'
   | 'manual'
   | 'unpriced'

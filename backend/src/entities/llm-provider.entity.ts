@@ -337,6 +337,15 @@ export class LlmProvider {
   @Column({ type: 'float', default: 0 })
   totalCost: number; // in cents
 
+  /**
+   * Spend in currencies other than USD, in whole units ({ EUR: 1.24 }),
+   * which totalCost (USD only) never includes. Written only by
+   * CostLedgerService as one atomic increment, so a save of this row never
+   * writes it back (common/money.ts).
+   */
+  @Column({ type: 'jsonb', default: () => "'{}'", insert: false, update: false })
+  nonUsdCost: Record<string, number>;
+
   @Column({ nullable: true })
   lastRequestAt: Date;
 

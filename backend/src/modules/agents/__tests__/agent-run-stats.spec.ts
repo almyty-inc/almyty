@@ -85,8 +85,9 @@ describe('loadAgentRunStats', () => {
     expect(stats.get('a')).toEqual({ runs: 2, completed: 1, checked: 0, checksPassed: 0, averageRunTimeMs: 2000, totalCost: expect.closeTo(0.3, 6) });
     expect(stats.get('b')).toEqual({ runs: 1, completed: 1, checked: 0, checksPassed: 0, averageRunTimeMs: 500, totalCost: 0.05 });
     expect(stats.get('c')?.runs).toBe(0);
-    // One grouped query per table for the whole page, ids de-duplicated.
-    expect(manager.query).toHaveBeenCalledTimes(2);
+    // One grouped query per table for the whole page, ids de-duplicated,
+    // and one per table for what the runs cost in other currencies.
+    expect(manager.query).toHaveBeenCalledTimes(4);
     expect(manager.query.mock.calls[0][1][0]).toEqual(['a', 'b', 'c']);
   });
 

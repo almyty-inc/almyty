@@ -1,4 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { CostLedgerService } from './cost-ledger.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { LlmProvider } from '../../entities/llm-provider.entity';
@@ -54,8 +55,8 @@ import { AuthorizationModule } from '../../common/authorization/authorization.mo
     // needs the runner back, hence the forwardRef.
     forwardRef(() => ModelCatalogModule),
   ],
-  providers: [LlmProvidersService, LlmModelsHelper, LlmChatHelper, LlmStatsHelper, LlmChatRunnerHelper, DefaultModelResolver, LlmProviderSecretsHelper, EndpointProviderHelper, MessageAttachmentResolver, OutputLimitResolver, OrganizationTimeZoneService],
+  providers: [LlmProvidersService, LlmModelsHelper, LlmChatHelper, LlmStatsHelper, LlmChatRunnerHelper, DefaultModelResolver, LlmProviderSecretsHelper, EndpointProviderHelper, MessageAttachmentResolver, OutputLimitResolver, OrganizationTimeZoneService, CostLedgerService],
   controllers: [LlmProvidersController, LlmSessionsController],
-  exports: [LlmProvidersService, LlmModelsHelper, LlmChatRunnerHelper, LlmProviderSecretsHelper, EndpointProviderHelper, OrganizationTimeZoneService],
+  exports: [LlmProvidersService, LlmModelsHelper, LlmChatRunnerHelper, LlmProviderSecretsHelper, EndpointProviderHelper, OrganizationTimeZoneService, CostLedgerService],
 })
 export class LlmProvidersModule {}

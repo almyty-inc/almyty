@@ -69,5 +69,14 @@ export enum LlmProviderType {
   DIGITALOCEAN = 'digitalocean',
   RUNPOD = 'runpod',
   MODAL = 'modal',
+  // European inference services. Hetzner and Infomaniak are fixed hosts
+  // (Infomaniak's base carries the account's AI product id); Exoscale
+  // serves a shared on-demand host and one host per dedicated deployment;
+  // Privatemode is a public confidential-computing host or the
+  // privatemode-proxy the customer runs. All four are OpenAI-compatible.
+  HETZNER = 'hetzner',
+  INFOMANIAK = 'infomaniak',
+  EXOSCALE = 'exoscale',
+  PRIVATEMODE = 'privatemode',
   CUSTOM = 'custom',
 }

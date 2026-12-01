@@ -46,9 +46,17 @@ export class SpendBudget {
   @Column({ type: 'varchar', default: 'month' })
   periodType: SpendBudgetPeriod;
 
-  /** Hard ceiling for the period, in integer cents. */
+  /** Hard ceiling for the period, in integer cents of `currency`. */
   @Column({ type: 'integer' })
   limitCents: number;
+
+  /**
+   * ISO 4217. A budget counts spend in its own currency only: nothing is
+   * converted, so spend in another currency neither fills it nor trips it
+   * (common/money.ts). A cap on EUR spend is a EUR budget.
+   */
+  @Column({ type: 'varchar', length: 3, default: 'USD' })
+  currency: string;
 
   /** What to do when period-to-date spend reaches `limitCents`. */
   @Column({ type: 'varchar', default: 'warn_log' })

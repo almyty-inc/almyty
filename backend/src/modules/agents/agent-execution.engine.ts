@@ -125,7 +125,7 @@ import {
   WorkflowWaitState,
   waitingRunText,
 } from './workflow-approval';
-import { runWithRequestContext, updateRequestContext } from '../../common/request-context';
+import { getRequestContext, runWithRequestContext, updateRequestContext } from '../../common/request-context';
 import { agentEnvironmentId, agentRunnerId } from './agent-capabilities';
 import { RunCallbackService } from './run-callback.service';
 import {
@@ -141,6 +141,21 @@ import {
 // callers.
 export { ExecutionErrorType } from './agent-execution-validators.helper';
 
+
+/**
+ * Whether a workflow run is over its cost ceiling, and in which currency.
+ * `totalCost` is the run's USD spend; what it spent in another currency is
+ * in the run scope's map (CostLedgerService). Each currency is held to the
+ * same number on its own and never added to another: a $0.50 ceiling stops
+ * the run at 0.50 USD or at 0.50 EUR, whichever comes first.
+ */
+export function overBudget(totalCost: number, budgetLimit: number): { amount: number; currency: string } | null {
+  if (totalCost > budgetLimit) return { amount: totalCost, currency: 'USD' };
+  for (const [currency, amount] of Object.entries(getRequestContext()?.nonUsdCost ?? {})) {
+    if ((Number(amount) || 0) > budgetLimit) return { amount: Number(amount), currency };
+  }
+  return null;
+}
 @Injectable()
 export class AgentExecutionEngine {
   private readonly logger = new Logger(AgentExecutionEngine.name);
@@ -305,6 +320,9 @@ export class AgentExecutionEngine {
     const workspaceRunId = internalOptions?.workspaceRunId ?? execution.id;
     updateRequestContext({
       runId: execution.id,
+      // This run's own spend in other currencies, which its nodes' scopes
+      // share by reference (CostLedgerService), starting at nothing.
+      nonUsdCost: {},
       agentId: agent.id,
       organizationId,
       workspaceRunId,
@@ -586,9 +604,10 @@ export class AgentExecutionEngine {
         }
 
         // Check budget
-        if (totalCost > budgetLimit) {
+        const over = overBudget(totalCost, budgetLimit);
+        if (over) {
           execution.status = AgentExecutionStatus.FAILED;
-          execution.error = `Budget limit ($${budgetLimit}) exceeded: ${formatCost(totalCost)}`;
+          execution.error = `Budget limit (${formatCost(budgetLimit, { currency: over.currency })}) exceeded: ${formatCost(over.amount, { currency: over.currency })}`;
           execution.executionTime = Date.now() - startTime;
           execution.totalCost = totalCost;
           execution.totalTokens = totalTokens;
@@ -1114,9 +1133,10 @@ export class AgentExecutionEngine {
       // layer, so a last layer that crossed the limit (mid-flight abort or
       // not) is classified here as BUDGET_EXCEEDED instead of falling through
       // to the generic node-failure path below.
-      if (totalCost > budgetLimit) {
+      const over = overBudget(totalCost, budgetLimit);
+      if (over) {
         execution.status = AgentExecutionStatus.FAILED;
-        execution.error = `Budget limit ($${budgetLimit}) exceeded: ${formatCost(totalCost)}`;
+        execution.error = `Budget limit (${formatCost(budgetLimit, { currency: over.currency })}) exceeded: ${formatCost(over.amount, { currency: over.currency })}`;
         execution.executionTime = Date.now() - startTime;
         execution.totalCost = totalCost;
         execution.totalTokens = totalTokens;

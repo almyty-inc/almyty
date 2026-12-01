@@ -1,4 +1,5 @@
 import type { Model, ModelCapabilities, ModelPrivacyTier } from '../../../entities/model.entity';
+import { BASE_CURRENCY, normaliseCurrency } from '../../../common/money';
 
 /**
  * Router tier 1: choose which cards may answer a request, in order.
@@ -76,6 +77,24 @@ function priceScore(card: Model): number | null {
   if (!p) return null;
   // Rough blended cost per million assuming replies are about a third of the prompt.
   return p.inPerMTok * 0.75 + p.outPerMTok * 0.25;
+}
+
+/** Where a card sorts on price: USD first, then other currencies by code, then unpriced. */
+function priceRank(card: Model): { group: number; currency: string; price: number } {
+  const price = priceScore(card);
+  if (price == null) return { group: 2, currency: '', price: Number.POSITIVE_INFINITY };
+  const currency = normaliseCurrency(card.effectivePricing()?.currency);
+  return { group: currency === BASE_CURRENCY ? 0 : 1, currency, price };
+}
+
+/** The blended price as the route's rationale says it, in the card's own currency. */
+function priceWords(card: Model): string {
+  const price = priceScore(card);
+  if (price == null) return 'unpriced';
+  const currency = normaliseCurrency(card.effectivePricing()?.currency);
+  return currency === BASE_CURRENCY
+    ? `$${price.toFixed(2)}/M blended`
+    : `${price.toFixed(2)} ${currency}/M blended, not compared with other currencies`;
 }
 
 function matches(card: Model, key: string): boolean {
@@ -194,7 +213,14 @@ export function selectCandidates(cards: Model[], policy: RoutingPolicy = {}): { 
   if (objective === 'fastest') {
     ranked = [...pool].sort((a, b) => (a.measuredLatencyMs?.p50 ?? Number.POSITIVE_INFINITY) - (b.measuredLatencyMs?.p50 ?? Number.POSITIVE_INFINITY));
   } else {
-    ranked = [...pool].sort((a, b) => (priceScore(a) ?? Number.POSITIVE_INFINITY) - (priceScore(b) ?? Number.POSITIVE_INFINITY));
+    // Prices are compared only within one currency; nothing converts them.
+    // USD-priced cards rank first by price, then each other currency's
+    // cards by price, then the unpriced ones.
+    ranked = [...pool].sort((a, b) => {
+      const ka = priceRank(a);
+      const kb = priceRank(b);
+      return ka.group - kb.group || ka.currency.localeCompare(kb.currency) || ka.price - kb.price;
+    });
   }
   // Preference outranks the objective: cost ranks inside a band, never
   // across one. A cheaper model on an account you did not ask for does
@@ -206,13 +232,12 @@ export function selectCandidates(cards: Model[], policy: RoutingPolicy = {}): { 
   }
 
   const candidates = ranked.map((card, i) => {
-    const price = priceScore(card);
     const why =
       objective === 'pinned' && i === 0 && policy.pinnedModel && matches(card, policy.pinnedModel)
         ? 'pinned'
         : objective === 'fastest'
           ? `fastest (p50 ${card.measuredLatencyMs?.p50 ?? 'unknown'} ms), rank ${i + 1}`
-          : `cheapest (${price == null ? 'unpriced' : `$${price.toFixed(2)}/M blended`}), rank ${i + 1}`;
+          : `cheapest (${priceWords(card)}), rank ${i + 1}`;
     return toCandidate(card, why);
   });
   return applySkip(candidates, rejected, policy);

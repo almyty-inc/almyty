@@ -47,6 +47,10 @@ export const providerTypeLabels: Record<LlmProviderType, string> = {
   [LlmProviderType.DIGITALOCEAN]: 'DigitalOcean Gradient',
   [LlmProviderType.RUNPOD]: 'RunPod',
   [LlmProviderType.MODAL]: 'Modal',
+  [LlmProviderType.HETZNER]: 'Hetzner',
+  [LlmProviderType.INFOMANIAK]: 'Infomaniak',
+  [LlmProviderType.EXOSCALE]: 'Exoscale',
+  [LlmProviderType.PRIVATEMODE]: 'Privatemode',
   [LlmProviderType.OLLAMA]: 'Ollama',
   [LlmProviderType.CUSTOM]: 'Custom',
 }
@@ -124,4 +128,8 @@ export const providerKeyUrls: Record<string, string> = {
   digitalocean: 'https://cloud.digitalocean.com/model-studio/manage-keys',
   runpod: 'https://console.runpod.io/user/settings',
   modal: 'https://modal.com/docs/guide/endpoint-integrations',
+  hetzner: 'https://console.hetzner.com/create/inference-token',
+  infomaniak: 'https://manager.infomaniak.com/v3/ng/profile/user/token/list',
+  exoscale: 'https://portal.exoscale.com',
+  privatemode: 'https://portal.privatemode.ai',
 }

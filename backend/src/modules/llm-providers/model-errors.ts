@@ -166,7 +166,29 @@ const NO_CREDITS_TEXT =
 export function isOutOfCreditsResponse(status: number | undefined, body: unknown): boolean {
   if (status === 402) return true;
   const text = bodyText(body);
-  return !!text && NO_CREDITS_TEXT.test(text);
+  if (!text) return false;
+  if (NO_CREDITS_TEXT.test(text)) return true;
+  // A 429 that is a usage cap rather than a rate limit: Hetzner answers
+  // "ResourceExhausted - token limit exceeded" once the project's monthly
+  // token limit is used up, and "... rate limit exceeded" for a per-minute
+  // limit that clears on its own. Only the first is out of quota.
+  return status === 429 && /\btoken limit exceeded\b/i.test(text) && !/\brate limit\b/i.test(text);
+}
+
+/**
+ * When a call should be tried again after a 429 or 503, from the vendor's
+ * Retry-After header: seconds, or an HTTP date. Undefined when the header
+ * is absent or unreadable.
+ */
+export function retryAfterMs(headers: unknown, now: number = Date.now()): number | undefined {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const h = headers as Record<string, unknown>;
+  const raw = typeof (h as any).get === 'function' ? (h as any).get('retry-after') : (h['retry-after'] ?? h['Retry-After']);
+  if (raw == null) return undefined;
+  const text = String(Array.isArray(raw) ? raw[0] : raw).trim();
+  if (/^\d+(\.\d+)?$/.test(text)) return Math.round(parseFloat(text) * 1000);
+  const at = Date.parse(text);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 
 /**

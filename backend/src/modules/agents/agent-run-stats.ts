@@ -1,3 +1,4 @@
+import { addNonUsd } from '../../common/money';
 /** What the loader needs of an EntityManager or DataSource: raw SQL. */
 type QueryRunnerLike = { query(sql: string, parameters?: any[]): Promise<any> };
 
@@ -28,8 +29,10 @@ export interface AgentRunStats {
   checksPassed: number;
   /** Mean run time of the finished runs, in ms (0 when there are none). */
   averageRunTimeMs: number;
-  /** What the finished runs cost, in dollars. */
+  /** What the finished runs cost, in dollars (USD spend only). */
   totalCost: number;
+  /** What they cost in other currencies, per currency; absent when nothing. Never added to totalCost. */
+  nonUsdCost?: Record<string, number>;
 }
 
 export const EMPTY_RUN_STATS: AgentRunStats = Object.freeze({
@@ -76,6 +79,18 @@ const EXECUTIONS_SQL = `
    WHERE "agentId" = ANY($1::uuid[]) AND "status"::text = ANY($2::text[])
    GROUP BY "agentId"`;
 
+const FOREIGN_RUNS_SQL = `
+  SELECT r."agentId" AS "agentId", e.key AS "currency", SUM(e.value::numeric)::float8 AS "amount"
+    FROM "agent_runs" r CROSS JOIN LATERAL jsonb_each_text(r."nonUsdCost") e
+   WHERE r."agentId" = ANY($1::uuid[]) AND r."status" = ANY($2::text[])
+   GROUP BY r."agentId", e.key`;
+
+const FOREIGN_EXECUTIONS_SQL = `
+  SELECT x."agentId" AS "agentId", e.key AS "currency", SUM(e.value::numeric)::float8 AS "amount"
+    FROM "agent_executions" x CROSS JOIN LATERAL jsonb_each_text(x."nonUsdCost") e
+   WHERE x."agentId" = ANY($1::uuid[]) AND x."status"::text = ANY($2::text[])
+   GROUP BY x."agentId", e.key`;
+
 interface Row {
   agentId: string;
   runs: number | string;
@@ -113,6 +128,22 @@ export async function loadAgentRunStats(
     sums.set(row.agentId, s);
   }
 
+  // What the finished runs cost in other currencies than USD, per currency
+  // (common/money.ts). Read apart from the dollars and never added to them.
+  const other = new Map<string, Record<string, number>>();
+  for (const sql of [FOREIGN_RUNS_SQL, FOREIGN_EXECUTIONS_SQL]) {
+    let rows: Array<{ agentId?: string; currency?: string; amount?: number | string }> = [];
+    try {
+      rows = (await manager.query(sql, [ids, statuses])) ?? [];
+    } catch {
+      rows = [];
+    }
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (!row?.agentId || !row.currency) continue;
+      other.set(row.agentId, addNonUsd(other.get(row.agentId), { currency: row.currency, amount: Number(row.amount) || 0 }));
+    }
+  }
+
   for (const id of ids) {
     const s = sums.get(id);
     out.set(
@@ -125,6 +156,7 @@ export async function loadAgentRunStats(
             checksPassed: s.checksPassed,
             averageRunTimeMs: s.runs > 0 ? Math.round(s.time / s.runs) : 0,
             totalCost: s.cost,
+            ...(other.get(id) && Object.keys(other.get(id)!).length > 0 ? { nonUsdCost: other.get(id) } : {}),
           }
         : { ...EMPTY_RUN_STATS },
     );

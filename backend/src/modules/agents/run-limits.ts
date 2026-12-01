@@ -295,12 +295,19 @@ export function checkRunLimits(
   run: Pick<
     AgentRun,
     'currentStep' | 'totalCost' | 'totalTokens' | 'createdAt'
-  > & { recursionDepth?: number; toolCallCount?: number; workingMemory?: Record<string, any> | null },
+  > & { nonUsdCost?: Record<string, number> | null; recursionDepth?: number; toolCallCount?: number; workingMemory?: Record<string, any> | null },
   limits: ResolvedRunLimits,
   now: number = Date.now(),
 ): RunLimitTrip | null {
   if (stepsSpent(run) >= limits.maxSteps) return describeLimitTrip('MAX_STEPS_EXCEEDED');
   if ((run.totalCost ?? 0) * 100 >= limits.maxCostCents) return describeLimitTrip('BUDGET_EXCEEDED');
+  // Spend in another currency is held to the same number in its own
+  // currency, never added to the dollars (common/money.ts): a 50-cent cap
+  // stops a run at 50 cents of USD or at 50 cents of EUR, whichever comes
+  // first.
+  for (const amount of Object.values(run.nonUsdCost ?? {})) {
+    if ((Number(amount) || 0) * 100 >= limits.maxCostCents) return describeLimitTrip('BUDGET_EXCEEDED');
+  }
   if (run.createdAt && now - new Date(run.createdAt).getTime() > limits.maxDurationMs) {
     return describeLimitTrip('TIMEOUT');
   }

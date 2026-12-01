@@ -1,3 +1,4 @@
+import type { Charge } from '../../../common/money';
 import type { RoutingPolicy } from '../../model-catalog/routing/model-router';
 import type { RouteAttribution } from '../../model-catalog/routing/model-router.service';
 import { LlmProvider, LlmProviderType, LlmProviderStatus, LlmProviderConfig } from '../../../entities/llm-provider.entity';
@@ -172,7 +173,14 @@ export interface ChatResponse {
     outputTokens: number;
     totalTokens: number;
   };
+  /**
+   * The call's cost in US dollars: its price when that is in USD, and 0
+   * when it was priced in another currency (common/money.ts). Every cost
+   * column this is added to is dollars.
+   */
   cost: number;
+  /** The call's full price in the currency it was priced in, when known. */
+  charge?: Charge;
   model: string;
   conversationId: string;
   messageId: string;

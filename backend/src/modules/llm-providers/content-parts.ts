@@ -61,14 +61,27 @@ export function contentAsText(content: Content): string {
     .join('\n\n');
 }
 
-/** OpenAI chat completions: `text`, `image_url` (a data: URL or a link) and `file` parts. */
-export function toOpenAIContent(content: Content): string | Array<Record<string, unknown>> {
+/**
+ * OpenAI chat completions: `text`, `image_url` (a data: URL or a link) and `file` parts.
+ *
+ * `inlineImagesOnly` is for a vendor that refuses an image given as a link
+ * (the profile field of that name): a linked image is then said in text
+ * instead of sent, so the call goes through rather than failing with a 400.
+ */
+export function toOpenAIContent(
+  content: Content,
+  opts: { inlineImagesOnly?: boolean } = {},
+): string | Array<Record<string, unknown>> {
   if (!Array.isArray(content)) return content ?? '';
   if (!hasMediaParts(content)) return contentAsText(content);
   const out: Array<Record<string, unknown>> = [];
   for (const part of content) {
     if (!part) continue;
-    if (part.type === 'image' && (part.data || part.imageUrl)) {
+    const linkedOnly = !part.data && !!part.imageUrl && !/^data:/i.test(part.imageUrl);
+    if (part.type === 'image' && linkedOnly && opts.inlineImagesOnly) {
+      const name = part.name ? oneLine(part.name) : 'An image';
+      out.push({ type: 'text', text: `(${name} was linked rather than attached; this model reads attached images only.)` });
+    } else if (part.type === 'image' && (part.data || part.imageUrl)) {
       out.push({
         type: 'image_url',
         image_url: { url: part.data ? `data:${part.mimeType};base64,${part.data}` : part.imageUrl },

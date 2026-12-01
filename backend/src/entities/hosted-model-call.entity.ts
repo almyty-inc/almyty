@@ -66,6 +66,10 @@ export class HostedModelCall {
   @Column({ type: 'double precision', default: 0 })
   totalCost: number;
 
+  /** Spend in a currency other than USD, in whole units ({ EUR: 0.02 }); totalCost is USD only (common/money.ts). */
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  nonUsdCost: Record<string, number>;
+
   @Column({ type: 'int', default: 0 })
   durationMs: number;
 
