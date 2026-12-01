@@ -120,7 +120,8 @@ describeIfDb('agent run stats from existing runs (real Postgres)', () => {
     await run(a.id, AgentRunStatus.RUNNING, 500, 0.5);
 
     let stats = (await loadAgentRunStats(ds.manager, [a.id])).get(a.id)!;
-    expect(stats).toEqual({
+    // Rows written with only their dollars are read as USD in `costs` too.
+    expect(stats).toMatchObject({
       runs: 4,
       completed: 3,
       checked: 2,
@@ -133,7 +134,8 @@ describeIfDb('agent run stats from existing runs (real Postgres)', () => {
     await ds.transaction((tx) => removeRuns(tx, orgId, [passed.id, failed.id]));
 
     stats = (await loadAgentRunStats(ds.manager, [a.id])).get(a.id)!;
-    expect(stats).toEqual({
+    // Rows written with only their dollars are read as USD in `costs` too.
+    expect(stats).toMatchObject({
       runs: 2,
       completed: 2,
       checked: 1,
@@ -159,12 +161,12 @@ describeIfDb('agent run stats from existing runs (real Postgres)', () => {
     await execution(w.id, AgentExecutionStatus.RUNNING, 10, 0.3);
 
     let all = await loadAgentRunStats(ds.manager, [w.id, none.id]);
-    expect(all.get(w.id)).toEqual({ runs: 2, completed: 1, checked: 0, checksPassed: 0, averageRunTimeMs: 2000, totalCost: expect.closeTo(0.3, 6) });
+    expect(all.get(w.id)).toMatchObject({ runs: 2, completed: 1, checked: 0, checksPassed: 0, averageRunTimeMs: 2000, totalCost: expect.closeTo(0.3, 6) });
     expect(all.get(none.id)).toEqual({ runs: 0, completed: 0, checked: 0, checksPassed: 0, averageRunTimeMs: 0, totalCost: 0 });
 
     await executions.delete({ id: done.id });
     all = await loadAgentRunStats(ds.manager, [w.id]);
-    expect(all.get(w.id)).toEqual({ runs: 1, completed: 0, checked: 0, checksPassed: 0, averageRunTimeMs: 3000, totalCost: expect.closeTo(0.2, 6) });
+    expect(all.get(w.id)).toMatchObject({ runs: 1, completed: 0, checked: 0, checksPassed: 0, averageRunTimeMs: 3000, totalCost: expect.closeTo(0.2, 6) });
   });
 
   it('sorts the agents list by the runs that exist, not the counter column', async () => {

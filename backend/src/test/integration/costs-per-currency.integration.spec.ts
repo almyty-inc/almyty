@@ -94,8 +94,8 @@ describeIfDb('costs per currency (real Postgres)', () => {
     const bootstrap = new DataSource(connection);
     await bootstrap.initialize();
     await bootstrap.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
-    await bootstrap.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
-    await bootstrap.query('CREATE EXTENSION IF NOT EXISTS vector');
+    await bootstrap.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA public');
+    await bootstrap.query('CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public');
     await bootstrap.destroy();
     ds = new DataSource({
       ...connection,
