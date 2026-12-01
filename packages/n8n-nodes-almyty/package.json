@@ -1,7 +1,6 @@
 {
-  "name": "n8n-nodes-almyty",
-  "version": "0.2.0",
-  "private": true,
+  "name": "@almyty/n8n-nodes-almyty",
+  "version": "0.2.1",
   "description": "Run almyty agents from n8n workflows.",
   "keywords": [
     "n8n-community-node-package",
@@ -24,7 +23,8 @@
     "url": "https://github.com/almyty-inc/almyty/issues"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/tsconfig.tsbuildinfo"
   ],
   "scripts": {
     "build": "n8n-node build",

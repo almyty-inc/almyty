@@ -41,6 +41,7 @@ for (const entry of entries) {
   }
 
   if (pkg.private === true) continue; // never published, skip
+  if (!String(pkg.name || '').startsWith('@almyty/') || pkg.n8n) continue; // own version (the n8n node)
 
   publishable.push({
     name: pkg.name || entry.name,

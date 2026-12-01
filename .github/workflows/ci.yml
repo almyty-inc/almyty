@@ -206,9 +206,9 @@ jobs:
   # desktop-shell is excluded (private, no specs — `vitest run` with
   # zero test files exits 1).
   #
-  # n8n-nodes-almyty (the n8n community node) is not an @almyty/* package
-  # and is not published yet, but runs here too: build, tests, and its own
-  # lint step below.
+  # n8n-nodes-almyty (@almyty/n8n-nodes-almyty, the n8n community node) has
+  # its own version and is published on its own (not by a release), but runs here too:
+  # build, tests, and its own lint step below.
   packages-tests:
     name: Packages tests (${{ matrix.package }})
     needs: changes

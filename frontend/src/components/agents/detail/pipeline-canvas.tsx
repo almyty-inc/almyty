@@ -1,6 +1,7 @@
 /**
  * Read-only ReactFlow canvas displaying the agent pipeline.
- * Hidden for autonomous-mode agents.
+ * Hidden for autonomous-mode agents. A tool step whose tool is inactive or
+ * deleted carries the same Inactive badge as on the builder canvas.
  */
 import React from 'react'
 import {
@@ -15,13 +16,16 @@ import '@xyflow/react/dist/style.css'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { nodeTypes } from '@/components/agents/nodes'
+import { CanvasToolsContext } from '@/components/agents/inactive-tool-badge'
 
 interface PipelineCanvasProps {
   flowNodes: Node[]
   flowEdges: Edge[]
+  /** The organization's tools, or undefined until loaded: marks tool steps whose tool is inactive. */
+  tools?: Array<{ id: string; status?: string }>
 }
 
-export function PipelineCanvas({ flowNodes, flowEdges }: PipelineCanvasProps) {
+export function PipelineCanvas({ flowNodes, flowEdges, tools }: PipelineCanvasProps) {
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -41,23 +45,25 @@ export function PipelineCanvas({ flowNodes, flowEdges }: PipelineCanvasProps) {
                 </div>
               }
             >
-              <ReactFlow
-                nodes={flowNodes}
-                edges={flowEdges}
-                nodeTypes={nodeTypes}
-                fitView
-                fitViewOptions={{ padding: 0.3 }}
-                nodesDraggable={false}
-                nodesConnectable={false}
-                elementsSelectable={false}
-                panOnDrag
-                zoomOnScroll
-                className="bg-gradient-to-br from-muted/20 via-muted/5 to-transparent"
-                proOptions={{ hideAttribution: true }}
-              >
-                <Background gap={16} size={1} />
-                <Controls showInteractive={false} />
-              </ReactFlow>
+              <CanvasToolsContext.Provider value={tools}>
+                <ReactFlow
+                  nodes={flowNodes}
+                  edges={flowEdges}
+                  nodeTypes={nodeTypes}
+                  fitView
+                  fitViewOptions={{ padding: 0.3 }}
+                  nodesDraggable={false}
+                  nodesConnectable={false}
+                  elementsSelectable={false}
+                  panOnDrag
+                  zoomOnScroll
+                  className="bg-gradient-to-br from-muted/20 via-muted/5 to-transparent"
+                  proOptions={{ hideAttribution: true }}
+                >
+                  <Background gap={16} size={1} />
+                  <Controls showInteractive={false} />
+                </ReactFlow>
+              </CanvasToolsContext.Provider>
             </ErrorBoundary>
           )}
         </div>

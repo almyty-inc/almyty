@@ -1,0 +1,87 @@
+name: Publish n8n node
+
+# Publishes @almyty/n8n-nodes-almyty (packages/n8n-nodes-almyty) to npm.
+#
+# The n8n community node has its own version and is not part of the
+# @almyty/* release (scripts/release-packages.js leaves it out). To publish
+# a new version:
+#
+#   1. Bump "version" in packages/n8n-nodes-almyty/package.json (and its
+#      package-lock.json) in a PR to development, then let it reach master
+#      through the usual staging -> master release.
+#   2. Tag that master commit n8n-nodes-almyty-v<version> and push the tag,
+#      or run this workflow by hand from master.
+#
+# Authentication is npm trusted publishing (OIDC, id-token: write below)
+# with provenance; no NPM_TOKEN. On npmjs.com the package's Trusted
+# Publisher is GitHub Actions, almyty-inc/almyty, workflow
+# publish-n8n-node.yml, no environment. Requires npm >= 11.5.
+
+on:
+  push:
+    tags: ['n8n-nodes-almyty-v*']
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: publish-n8n-node
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish @almyty/n8n-nodes-almyty
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/n8n-nodes-almyty
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # Published versions come from master's history, like the @almyty/* release.
+      - name: Refuse a commit that is not on master
+        run: |
+          git fetch --no-tags origin master
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master || {
+            echo "::error::$GITHUB_SHA is not on master; the n8n node publishes only from master's history"
+            exit 1
+          }
+
+      - name: Tag matches the package version
+        if: github.event_name == 'push'
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          [ "$GITHUB_REF_NAME" = "n8n-nodes-almyty-v$VERSION" ] || {
+            echo "::error::tag $GITHUB_REF_NAME does not match package version $VERSION (expected n8n-nodes-almyty-v$VERSION)"
+            exit 1
+          }
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: npm with trusted publishing
+        run: npm install -g npm@latest
+
+      - name: Install, build, lint, test
+        run: |
+          npm ci
+          npm run build
+          npm run lint
+          npm test
+
+      - name: Publish (skipped when this version is already on npm)
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm; nothing to publish"
+            exit 0
+          fi
+          npm publish --provenance --access public

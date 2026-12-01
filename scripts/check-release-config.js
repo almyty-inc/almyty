@@ -44,7 +44,9 @@ const publishable = fs
   .readdirSync(path.join(root, 'packages'), { withFileTypes: true })
   .filter((e) => e.isDirectory() && fs.existsSync(path.join(root, 'packages', e.name, 'package.json')))
   .map((e) => ({ dir: e.name, manifest: JSON.parse(read(`packages/${e.name}/package.json`)) }))
-  .filter((p) => p.manifest.private !== true);
+  // Only @almyty/* packages are released together; the n8n community node
+  // has its own version and is published on its own.
+  .filter((p) => p.manifest.private !== true && String(p.manifest.name || '').startsWith('@almyty/') && !p.manifest.n8n);
 const names = publishable.map((p) => p.manifest.name);
 const dirs = publishable.map((p) => p.dir);
 
