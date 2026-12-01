@@ -40,11 +40,6 @@ describe('every tool lookup is scoped to an organization', () => {
       scope: 'organizationId',
     },
     {
-      file: 'modules/gateways/unified-agent.helper.ts',
-      needle: 'In(agent.toolIds)',
-      scope: 'organizationId: agent.organizationId',
-    },
-    {
       file: 'modules/agents/agent-tool-scope.ts',
       needle: 'In(agent.toolIds)',
       scope: 'organizationId: agent.organizationId',
@@ -62,4 +57,13 @@ describe('every tool lookup is scoped to an organization', () => {
       expect(clause).toContain(scope);
     });
   }
+
+  // The agent card a gateway client GETs reads the agent's tools through
+  // loadAgentTools, so the scope above covers it; a lookup of its own
+  // there would need a line in `sites`.
+  it('modules/gateways/unified-agent.helper.ts reads tools through agent-tool-scope', () => {
+    const source = read('modules/gateways/unified-agent.helper.ts');
+    expect(source).toContain('loadAgentTools(');
+    expect(source).not.toContain('In(agent.toolIds)');
+  });
 });
