@@ -43,7 +43,7 @@ const suite = (version = '1.5.8', range = '^1.5.8') => ({
   'auth-cli': { name: '@almyty/auth', version },
   client: { name: '@almyty/client', version },
   'cli-tests': { name: '@almyty/cli-tests', version: '0.0.0', private: true, dependencies: { '@almyty/cli': range } },
-  'n8n-nodes-almyty': { name: 'n8n-nodes-almyty', version: '0.2.0' },
+  'n8n-nodes-almyty': { name: '@almyty/n8n-nodes-almyty', version: '0.2.0', n8n: { nodes: ['dist/nodes/X.node.js'] } },
 });
 
 test('the repository publishes dependencies first: client before its users, almyty-cli last', () => {

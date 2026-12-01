@@ -1,4 +1,4 @@
-# n8n-nodes-almyty
+# @almyty/n8n-nodes-almyty
 
 Run an almyty agent from an n8n workflow. Pass it input from an earlier node, choose the agent, and use its result or current run status in the next step.
 
@@ -7,7 +7,7 @@ Run an almyty agent from an n8n workflow. Pass it input from an earlier node, ch
 In n8n, open **Settings → Community nodes**, choose **Install**, and enter:
 
 ```
-n8n-nodes-almyty
+@almyty/n8n-nodes-almyty
 ```
 
 Self-hosted n8n without the settings page can install it from the n8n user
@@ -15,7 +15,7 @@ folder instead:
 
 ```bash
 cd ~/.n8n/nodes
-npm install n8n-nodes-almyty
+npm install @almyty/n8n-nodes-almyty
 ```
 
 Restart n8n afterwards. The node shows up as **almyty** in the node panel.

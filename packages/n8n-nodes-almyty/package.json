@@ -1,5 +1,5 @@
 {
-  "name": "n8n-nodes-almyty",
+  "name": "@almyty/n8n-nodes-almyty",
   "version": "0.2.0",
   "description": "Run almyty agents from n8n workflows.",
   "keywords": [
