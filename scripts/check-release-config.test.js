@@ -69,6 +69,13 @@ test('a private package is not part of the release', (t) => {
   assert.strictEqual(run(root).code, 0);
 });
 
+test('a package outside @almyty/* is not part of the release', (t) => {
+  const { root } = fixture(t);
+  fs.mkdirSync(path.join(root, 'packages', 'n8n-nodes-example'));
+  fs.writeFileSync(path.join(root, 'packages', 'n8n-nodes-example', 'package.json'), JSON.stringify({ name: 'n8n-nodes-example', version: '0.1.0' }));
+  assert.strictEqual(run(root).code, 0);
+});
+
 test('two fixed groups fail', (t) => {
   const { root, editJson } = fixture(t);
   editJson('.changeset/config.json', (c) => ({ ...c, fixed: [c.fixed[0].slice(1), c.fixed[0].slice(0, 1)] }));
