@@ -125,9 +125,79 @@ export function getAgentRequest(baseUrl: string, agentId: string): IHttpRequestO
 }
 
 /**
- * The request that starts the agent. An autonomous agent takes the text as
- * its task (as `almyty agents run` sends it); a workflow agent takes
- * `{ message }`, which its steps read as `{{input.message}}`.
+ * What the node sends an agent: the text someone wrote, or fields, an object
+ * whose values a workflow agent's steps read one by one.
+ */
+export type AgentInput = string | IDataObject;
+
+/**
+ * Fields as text a model reads: one `name: value` line per field, in the
+ * order they were given. A value that is not text (a number, a list, an
+ * object) is written as JSON.
+ */
+export function fieldsAsText(fields: IDataObject): string {
+	return Object.entries(fields)
+		.map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value ?? null)}`)
+		.join('\n');
+}
+
+/** One row of the node's Fields list. */
+export interface FieldRow {
+	name?: unknown;
+	value?: unknown;
+}
+
+/**
+ * The Fields list as the object the agent gets. A row without a name is
+ * left out (and so is __proto__); a later row with the same name wins. Values stay as n8n
+ * evaluated them, so an expression that gives a number sends a number.
+ */
+export function inputFromFields(rows: FieldRow[] | undefined): IDataObject {
+	const fields: IDataObject = {};
+	for (const row of rows ?? []) {
+		const name = String(row?.name ?? '').trim();
+		// __proto__ would set the object's prototype, not a field.
+		if (name && name !== '__proto__') fields[name] = (row.value ?? '') as IDataObject[string];
+	}
+	return fields;
+}
+
+/**
+ * The JSON field as the object the agent gets. n8n hands it over as text,
+ * or already parsed when an expression gives an object; either way it has
+ * to be one JSON object, whose keys are the fields.
+ */
+export function inputFromJson(value: unknown): IDataObject {
+	let parsed: unknown = value;
+	if (typeof value === 'string') {
+		if (!value.trim()) return {};
+		let valid = true;
+		try {
+			parsed = JSON.parse(value);
+		} catch {
+			valid = false;
+		}
+		if (!valid) throw new Error('The JSON input is not valid JSON. Write one object, like {"amount": 120, "tag": "travel"}.');
+	}
+	if (parsed === null || parsed === undefined) return {};
+	if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+		throw new Error('The JSON input has to be one object, like {"amount": 120, "tag": "travel"}, whose keys are the fields.');
+	}
+	return parsed as IDataObject;
+}
+
+/**
+ * The request that starts the agent.
+ *
+ * Text: an autonomous agent takes it as its task (as `almyty agents run`
+ * sends it); a workflow agent takes `{ message }`, which its steps read as
+ * `{{input.message}}`.
+ *
+ * Fields: a workflow agent takes the object itself as its input, so its
+ * steps read each field, `{{input.amount}}`. An autonomous agent takes them
+ * as text, one `name: value` line each: its model reads the task as text
+ * either way, and text is what its run reads the request window, the
+ * conversation title and the saved conversation from.
  *
  * A workflow agent's /invoke holds the connection until the execution ends,
  * so `timeoutMs` (the node's Max Wait) bounds that one call. An autonomous
@@ -139,19 +209,20 @@ export function getAgentRequest(baseUrl: string, agentId: string): IHttpRequestO
 export function startRequest(
 	baseUrl: string,
 	agent: AgentSummary,
-	input: string,
+	input: AgentInput,
 	timeoutMs?: number,
 	callbackUrl?: string,
 ): IHttpRequestOptions {
 	const base = `${trimBaseUrl(baseUrl)}/agents/${encodeURIComponent(agent.id)}`;
 	const callback = callbackUrl ? { callbackUrl } : {};
+	const isText = typeof input === 'string';
 	if (agent.mode === 'autonomous') {
-		return { method: 'POST', url: `${base}/runs`, body: { input, ...callback }, json: true };
+		return { method: 'POST', url: `${base}/runs`, body: { input: isText ? input : fieldsAsText(input), ...callback }, json: true };
 	}
 	return {
 		method: 'POST',
 		url: `${base}/invoke`,
-		body: { input: { message: input }, ...callback },
+		body: { input: isText ? { message: input } : input, ...callback },
 		json: true,
 		...(timeoutMs && timeoutMs > 0 ? { timeout: timeoutMs } : {}),
 	};
@@ -282,7 +353,8 @@ export interface RunAgentOptions {
 	baseUrl: string;
 	appUrl?: string;
 	agentId: string;
-	input: string;
+	/** Text, or fields (an object) the agent reads one by one. */
+	input: AgentInput;
 	waitForResult: boolean;
 	/** What to do when the run stops for a person. Default: return the status. */
 	ifRunNeedsPerson?: IfRunNeedsPerson;

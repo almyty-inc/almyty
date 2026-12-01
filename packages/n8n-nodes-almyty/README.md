@@ -39,7 +39,9 @@ The node has one action, **Run agent**.
 | Field                     | What it does |
 |---------------------------|--------------|
 | Agent                     | The agent to run, picked from your organization's agents. |
-| Input                     | What you ask the agent to do. Use an expression to pass data from earlier steps. |
+| Input type                | **Text** (the default): one text, what you ask the agent to do. **Fields** or **JSON**: named values the agent's steps can read one by one; see [Send fields instead of text](#send-fields-instead-of-text). |
+| Input                     | Shown for Text. What you ask the agent to do. Use an expression to pass data from earlier steps. |
+| Fields / JSON             | Shown for Fields or JSON. A list of names and values, or one JSON object whose keys are the names. |
 | Wait for result           | On (the default): wait for the agent's answer. Off: start the agent and carry on straight away. Workflow agents always answer in one call; this applies to autonomous agents. |
 | If the run needs a person | Shown while Wait for result is on. What the step does when an autonomous agent stops for an approval or for more input. **Return the status now** (the default) ends the step at once with the waiting status and a link to the run. **Keep waiting** keeps checking the run while someone approves or answers in almyty, and returns the answer once the run completes. **Resume a Wait Node** ends the step at once and has almyty send the result to a Wait node after it when the run ends, so the workflow pauses in n8n meanwhile; see [Pause the workflow with a Wait node](#pause-the-workflow-with-a-wait-node). |
 | Max wait                  | How long this step waits for the answer, in seconds (default 300, at most 86400, which is 24 hours). For a workflow agent, the time limit on its one call. The limit only stops the waiting: the run may carry on in almyty, and running the node again starts a new run. |
@@ -167,15 +169,51 @@ Things to know:
   per item with n8n's **Execute Workflow** node.
 - Max wait still limits a workflow agent's one call; an autonomous agent's
   step does not wait at all.
-
 ### Workflow agents and autonomous agents
 
-An autonomous agent gets your input as its task. A workflow agent gets it as
-`input.message`, which its steps read as `{{input.message}}`.
+With **Input type** set to **Text**, an autonomous agent gets your input as
+its task. A workflow agent gets it as `input.message`, which its steps read
+as `{{input.message}}`.
 
 Workflow agents always answer in one call, so Wait for result applies to
 autonomous agents only: a workflow agent's result comes back whole even with
 it off. Max wait is the time limit on that one call; if the workflow agent
+has not answered by then, the step fails.
+
+### Send fields instead of text
+
+When the agent's steps need separate values, an amount and a tag, say, set
+**Input type** to **Fields** and add one row per value: a name and its value,
+usually an expression from an earlier step. **JSON** does the same with one
+JSON object, which is handy for passing a whole item along, like
+`{{ $json }}`.
+
+A workflow agent gets the fields as its input, so each step reads them by
+name. With these fields:
+
+| Name   | Value                  |
+|--------|------------------------|
+| amount | `{{ $json.total }}`    |
+| tag    | `{{ $json.category }}` |
+
+an LLM step in the agent can say:
+
+```
+File an expense of {{input.amount}} under {{input.tag}}.
+```
+
+and a condition step can check `{{input.amount}}` on its own. There is no
+`input.message` in this case; add a field named `message` if a step reads it.
+
+An autonomous agent reads its task as text, so it gets the fields as one
+line each, `name: value`:
+
+```
+amount: 120
+tag: travel
+```
+
+A value that is a list or an object is written out as JSON on its line.
 has not answered by then, the step fails.
 
 ## Development
