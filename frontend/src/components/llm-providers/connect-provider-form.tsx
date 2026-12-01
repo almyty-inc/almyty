@@ -14,7 +14,7 @@ import { WhoCanUse } from '@/components/connect/who-can-use'
 import { llmProvidersApi } from '@/lib/api'
 import type { Connection } from '@/types/connections'
 import type { ModelCard } from '@/types/models'
-import { buildProviderCreateBody, configFromFields, createProviderSchema, missingProfileFields, structuralFieldsFor } from './schema'
+import { buildProviderCreateBody, configFromFields, createProviderSchema, profileFieldErrors } from './schema'
 import { keyUrlFor, needsModelName, providerTileLabel, readConnectFailure, takesBaseUrl, type ConnectFailure, type ProviderTypeInfo } from './provider-catalog'
 
 /** What POST /llm-providers/connect answers with once the key works. */
@@ -23,8 +23,6 @@ export interface ConnectResult {
   models: ModelCard[]
   check?: { ok: boolean; responseTime?: number }
 }
-
-type Structural = Partial<Record<'region' | 'resourceName' | 'deploymentName' | 'projectId' | 'location' | 'endpointId', string>>
 
 /** Ollama's own hosted API. Its models are listed at /api/tags and it answers only with a key. */
 export const OLLAMA_CLOUD_URL = 'https://ollama.com'
@@ -71,7 +69,6 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
   const [apiUrl, setApiUrl] = useState('')
   const [ollamaMode, setOllamaMode] = useState<OllamaMode>('cloud')
   const [model, setModel] = useState('')
-  const [structural, setStructural] = useState<Structural>({})
   const [profileValues, setProfileValues] = useState<Record<string, string>>({})
   const [account, setAccount] = useState<Connection | null>(null)
   // Paste a key (the default), or pick one already in Credentials.
@@ -87,7 +84,6 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
   // A server URL is asked for your own server, and for Ollama run on your own machine.
   const ownServer = takesBaseUrl(type) && !ollamaCloud
   const keyOptional = ownServer
-  const fields = structuralFieldsFor(type)
   const typesQuery = useQuery({
     queryKey: ['llm-provider-types'],
     queryFn: async () => {
@@ -137,7 +133,6 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
       apiUrl: url,
       credentialId: account?.id,
       model: needsModel ? model : undefined,
-      ...structural,
     })
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
@@ -149,7 +144,7 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
     if (useSaved && !account) next.apiKey = 'Pick a saved key, or paste one instead'
     if (ollama && !ollamaCloud && !isHttpUrl(apiUrl)) next.apiUrl = 'Enter the server URL, starting with http:// or https://'
     if (needsModel && !model.trim() && !next.model) next.model = 'Enter the model you want to use'
-    Object.assign(next, missingProfileFields(profileFields, profileValues))
+    Object.assign(next, profileFieldErrors(profileFields, profileValues))
     setErrors(next)
     if (!trimmedName) onNameMissing?.()
     if (Object.keys(next).length > 0 || !trimmedName) return
@@ -161,7 +156,6 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
       apiUrl: url,
       credentialId: account?.id,
       model: needsModel ? model : undefined,
-      ...structural,
       profileConfig: configFromFields(profileValues),
       visibility: visibility.visibility,
       teamId: visibility.teamId,
@@ -216,12 +210,6 @@ export function ConnectProviderForm({ type, name, onNameMissing, onConnected, on
           <Input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder={type === 'custom' ? 'https://llm.example.com/v1' : 'http://localhost:11434'} />
         </Field>
       )}
-
-      {fields.map((field) => (
-        <Field key={field.name} id={id(field.name)} label={`${field.label}${field.required ? '' : ' (optional)'}`} hint={field.hint} error={errors[field.name]}>
-          <Input value={structural[field.name] ?? ''} onChange={(e) => setStructural((prev) => ({ ...prev, [field.name]: e.target.value }))} placeholder={field.placeholder} />
-        </Field>
-      ))}
 
       {profileFields.map((field) => (
         <Field key={field.path} id={id(field.path)} label={`${field.label}${field.required ? '' : ' (optional)'}`} hint={field.hint} error={errors[field.path]}>

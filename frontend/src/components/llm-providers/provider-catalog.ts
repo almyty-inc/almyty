@@ -127,6 +127,8 @@ export interface ProviderTypeInfo {
   listsModels?: boolean
   /** What connecting it asks for besides the key, from its profile on the server. */
   fields?: ProviderConfigField[]
+  /** Set when the vendor's own price list is old: the date it was last checked. */
+  priceListChecked?: string | null
 }
 
 /** Whether connecting this type needs the model named up front. */

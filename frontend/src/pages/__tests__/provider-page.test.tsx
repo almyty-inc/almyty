@@ -16,7 +16,7 @@ import { hfAdapter, makeDeployment } from '@/components/models/hosting/__tests__
 
 vi.mock('react-router-dom', async () => vi.importActual('react-router-dom'))
 vi.mock('@/lib/api', () => ({
-  llmProvidersApi: { getById: vi.fn(), getAll: vi.fn(), update: vi.fn(), test: vi.fn(), delete: vi.fn(), agents: vi.fn() },
+  llmProvidersApi: { getById: vi.fn(), getAll: vi.fn(), update: vi.fn(), test: vi.fn(), delete: vi.fn(), agents: vi.fn(), providerTypes: vi.fn().mockResolvedValue([]) },
   organizationsApi: { getTeams: vi.fn() },
   budgetsApi: { list: vi.fn().mockResolvedValue([]) },
   environmentsApi: { list: vi.fn().mockResolvedValue({ success: true, data: [], enabled: false }) },
@@ -394,5 +394,108 @@ describe('ProviderPage', () => {
       expect(panels[0]).toHaveTextContent('Qwen/Qwen3-0.6B')
       expect(within(panels[0]).getByRole('button', { name: /Stop/ })).toBeInTheDocument()
     })
+  })
+})
+
+/**
+ * What a provider asked for when it was connected stays editable on its
+ * page: the same fields the server sends the connect form (GET
+ * /llm-providers/provider-types `fields`), filled with what is stored.
+ */
+describe('ProviderPage connection fields', () => {
+  const INFOMANIAK_FIELDS = [
+    { path: 'infomaniak.productId', label: 'AI product ID', required: true, pattern: '^\\d+$', missingMessage: 'Add your Infomaniak AI product ID. You find it in the Infomaniak Manager under AI Tools.', invalidMessage: 'The Infomaniak AI product ID is a number. You find it in the Infomaniak Manager under AI Tools.' },
+  ]
+  const PRIVATEMODE_FIELDS = [{ path: 'apiUrl', label: 'Proxy address', required: false }]
+  const EXOSCALE_FIELDS = [
+    { path: 'exoscale.kind', label: 'Endpoint', required: false, options: [{ value: 'on_demand', label: 'On-demand inference (shared)' }, { value: 'dedicated', label: 'A dedicated deployment' }] },
+    { path: 'exoscale.deploymentId', label: 'Deployment ID', required: false, pattern: '^[a-z0-9-]+$', invalidMessage: 'A deployment ID has only lowercase letters, digits and dashes.' },
+    { path: 'exoscale.zone', label: 'Zone', required: false, pattern: '^[a-z0-9-]+$', invalidMessage: 'A zone has only lowercase letters, digits and dashes, such as de-fra-1.' },
+  ]
+
+  const withType = (provider: Record<string, any>, info: Record<string, any>) => {
+    vi.mocked(llmProvidersApi.getById).mockResolvedValue({ id: 'p1', status: 'active', visibility: 'org', teamId: null, keyChecked: true, ...provider } as any)
+    vi.mocked(llmProvidersApi.providerTypes).mockResolvedValue([{ type: provider.type, listsModels: true, ...info }] as any)
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = vi.fn()
+    vi.mocked(organizationsApi.getTeams).mockResolvedValue([])
+    vi.mocked(modelsApi.list).mockResolvedValue([])
+    vi.mocked(modelAdaptersApi.list).mockResolvedValue([])
+    vi.mocked(modelDeploymentsApi.list).mockResolvedValue([])
+    vi.mocked(llmProvidersApi.update).mockResolvedValue({} as any)
+  })
+
+  it('edits an Infomaniak product ID after connecting, checked the way the server checks it', async () => {
+    withType({ name: 'Infomaniak', type: 'infomaniak', configuration: { apiKey: '***masked***', infomaniak: { productId: '104857' } } }, { fields: INFOMANIAK_FIELDS })
+    at('settings')
+    const form = await screen.findByTestId('provider-connection-settings')
+    const input = within(form).getByLabelText('AI product ID')
+    expect(input).toHaveValue('104857')
+    fireEvent.change(input, { target: { value: 'evil.example/x' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save connection settings' }))
+    expect(await within(form).findByText(/AI product ID is a number/)).toBeInTheDocument()
+    expect(llmProvidersApi.update).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save connection settings' }))
+    expect(await within(form).findByText(/Add your Infomaniak AI product ID/)).toBeInTheDocument()
+    fireEvent.change(input, { target: { value: '200001' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save connection settings' }))
+    await waitFor(() => expect(llmProvidersApi.update).toHaveBeenCalled())
+    expect(vi.mocked(llmProvidersApi.update).mock.calls[0]).toEqual(['p1', expect.objectContaining({ name: 'Infomaniak', configuration: expect.objectContaining({ infomaniak: { productId: '200001' } }) })])
+  })
+
+  it('edits and clears a Privatemode proxy address', async () => {
+    withType({ name: 'Privatemode', type: 'privatemode', configuration: { apiKey: '***masked***', apiUrl: 'http://privatemode-proxy:8080/v1' } }, { fields: PRIVATEMODE_FIELDS })
+    at('settings')
+    const input = await screen.findByLabelText('Proxy address (optional)')
+    expect(input).toHaveValue('http://privatemode-proxy:8080/v1')
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection settings' }))
+    await waitFor(() => expect(llmProvidersApi.update).toHaveBeenCalled())
+    // Empty goes back to Privatemode's own API rather than keeping the old proxy.
+    expect(vi.mocked(llmProvidersApi.update).mock.calls[0][1].configuration).toMatchObject({ apiUrl: '' })
+  })
+
+  it('edits an Exoscale deployment and refuses a value that would change the host', async () => {
+    withType(
+      { name: 'Exoscale', type: 'exoscale', configuration: { apiKey: '***masked***', exoscale: { kind: 'dedicated', deploymentId: 'd-1', zone: 'de-fra-1' } } },
+      { fields: EXOSCALE_FIELDS },
+    )
+    at('settings')
+    const zone = await screen.findByLabelText('Zone (optional)')
+    expect(zone).toHaveValue('de-fra-1')
+    expect(screen.getByLabelText('Deployment ID (optional)')).toHaveValue('d-1')
+    fireEvent.change(zone, { target: { value: 'evil.example#' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection settings' }))
+    expect(await screen.findByText(/A zone has only lowercase letters/)).toBeInTheDocument()
+    fireEvent.change(zone, { target: { value: 'ch-gva-2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection settings' }))
+    await waitFor(() => expect(llmProvidersApi.update).toHaveBeenCalled())
+    expect(vi.mocked(llmProvidersApi.update).mock.calls[0][1].configuration).toMatchObject({
+      exoscale: { kind: 'dedicated', deploymentId: 'd-1', zone: 'ch-gva-2' },
+    })
+  })
+
+  it('shows no connection section for a provider that needs only a key', async () => {
+    withType({ name: 'OpenAI', type: 'openai', configuration: { apiKey: '***masked***' } }, { fields: [] })
+    at('settings')
+    await screen.findByTestId('default-model-picker')
+    expect(screen.queryByTestId('provider-connection-settings')).not.toBeInTheDocument()
+  })
+
+  it('says when the vendor price list behind its models was last checked, once it is old', async () => {
+    withType({ name: 'Hetzner', type: 'hetzner', configuration: { apiKey: '***masked***' } }, { fields: [], priceListChecked: '2026-12-01' })
+    at()
+    expect(await screen.findByTestId('price-list-checked')).toHaveTextContent('checked 2026-12-01')
+  })
+
+  it('says nothing about a price list that is current', async () => {
+    withType({ name: 'Hetzner', type: 'hetzner', configuration: { apiKey: '***masked***' } }, { fields: [], priceListChecked: null })
+    at()
+    await screen.findByRole('heading', { name: 'Hetzner' })
+    expect(screen.queryByTestId('price-list-checked')).not.toBeInTheDocument()
   })
 })

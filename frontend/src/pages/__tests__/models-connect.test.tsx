@@ -172,6 +172,28 @@ describe('ConnectProviderPage', () => {
     expect(llmProvidersApi.connect).not.toHaveBeenCalled()
   })
 
+  // What GET /llm-providers/provider-types sends for these types (the
+  // server's connectFields; eu-profile-review.spec.ts pins the same paths,
+  // labels and required flags there). The form renders them as given.
+  const azure = (resource: string, model: string) => [
+    { path: 'azure.resourceName', label: 'Resource name', placeholder: resource, required: true, missingMessage: 'Add the name of your Azure resource.' },
+    { path: 'azure.deploymentName', label: 'Model name in Azure', placeholder: model, required: true, missingMessage: 'Add the name you gave the model when you set it up in Azure.' },
+  ]
+  const SERVER_FIELDS: Record<string, any[]> = {
+    aws_bedrock: [{ path: 'bedrock.region', label: 'AWS region', placeholder: 'us-east-1', required: true, missingMessage: 'Add the AWS region your Bedrock models are in, such as us-east-1.' }],
+    azure_openai: azure('my-openai-resource', 'gpt-4o'),
+    azure_ai_foundry: azure('my-foundry-resource', 'deepseek-v3'),
+    vertex_ai: [
+      { path: 'vertex.projectId', label: 'Google Cloud project ID', required: true, missingMessage: 'Add your Google Cloud project ID.' },
+      { path: 'vertex.location', label: 'Location', required: false },
+    ],
+    runpod: [{ path: 'runpod.endpointId', label: 'Endpoint', required: true, missingMessage: 'Add the RunPod endpoint.' }],
+  }
+  const serveFields = () =>
+    vi.mocked(llmProvidersApi.providerTypes).mockResolvedValue(
+      Object.entries(SERVER_FIELDS).map(([type, fields]) => ({ type, listsModels: type !== 'vertex_ai', fields })) as any,
+    )
+
   it.each([
     ['aws_bedrock', ['AWS region']],
     ['azure_openai', ['Resource name', 'Model name in Azure']],
@@ -179,12 +201,32 @@ describe('ConnectProviderPage', () => {
     ['vertex_ai', ['Google Cloud project ID', 'Location (optional)', 'Model']],
     ['runpod', ['Endpoint']],
   ])('asks %s for exactly what it cannot work without', async (type, labels) => {
+    serveFields()
     at(`/models/providers/new?type=${type}`)
     const form = await screen.findByTestId('credential-form')
-    for (const label of labels) expect(within(form).getByLabelText(label)).toBeInTheDocument()
+    for (const label of labels) expect(await within(form).findByLabelText(label)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['aws_bedrock', { 'AWS region': 'eu-central-1' }, { bedrock: { region: 'eu-central-1' } }],
+    ['azure_openai', { 'Resource name': 'res', 'Model name in Azure': 'gpt-4o' }, { azure: { resourceName: 'res', deploymentName: 'gpt-4o' } }],
+    ['azure_ai_foundry', { 'Resource name': 'res', 'Model name in Azure': 'deepseek-v3' }, { azure: { resourceName: 'res', deploymentName: 'deepseek-v3' } }],
+    ['vertex_ai', { 'Google Cloud project ID': 'proj', 'Location (optional)': 'us-central1', Model: 'google/gemini-3.5-flash' }, { vertex: { projectId: 'proj', location: 'us-central1' }, model: 'google/gemini-3.5-flash' }],
+    ['runpod', { Endpoint: 'gpt-oss-120b' }, { runpod: { endpointId: 'gpt-oss-120b' } }],
+  ] as const)('sends %s what it sent before, nested the way the provider reads it', async (type, typed, sent) => {
+    serveFields()
+    vi.mocked(llmProvidersApi.connect).mockResolvedValue({ provider: { id: 'p', name: type, type }, models: [] })
+    at(`/models/providers/new?type=${type}`)
+    const form = await screen.findByTestId('credential-form')
+    for (const [label, value] of Object.entries(typed)) fireEvent.change(await within(form).findByLabelText(label), { target: { value } })
+    fireEvent.change(within(form).getByLabelText(type === 'vertex_ai' ? 'Service account key (JSON)' : 'API key'), { target: { value: 'key-1234567890' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(llmProvidersApi.connect).toHaveBeenCalled())
+    expect(vi.mocked(llmProvidersApi.connect).mock.calls[0][0].configuration).toEqual({ apiKey: 'key-1234567890', ...sent })
   })
 
   it('asks nothing extra of a provider that needs only a key', async () => {
+    serveFields()
     at('/models/providers/new?type=anthropic')
     const form = await screen.findByTestId('credential-form')
     for (const label of ['AWS region', 'Resource name', 'Model name in Azure', 'Google Cloud project ID', 'Endpoint', 'Model', 'Server URL']) {
@@ -192,16 +234,26 @@ describe('ConnectProviderPage', () => {
     }
   })
 
-  it('sends the region Bedrock needs, nested the way the provider reads it', async () => {
+  it('says what Bedrock is missing before sending anything', async () => {
+    serveFields()
     vi.mocked(llmProvidersApi.connect).mockResolvedValue({ provider: { id: 'p', name: 'AWS Bedrock', type: 'aws_bedrock' }, models: [] })
     at('/models/providers/new?type=aws_bedrock')
+    await screen.findByLabelText('AWS region')
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('AWS region is required')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('AWS region'), { target: { value: 'eu-central-1' } })
-    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'bedrock-key-123456' } })
+    expect(await screen.findByText('Add the AWS region your Bedrock models are in, such as us-east-1.')).toBeInTheDocument()
+    expect(llmProvidersApi.connect).not.toHaveBeenCalled()
+  })
+
+  it('refuses an Infomaniak product id that is not a number, as the server would', async () => {
+    vi.mocked(llmProvidersApi.providerTypes).mockResolvedValue([
+      { type: 'infomaniak', listsModels: true, fields: [{ path: 'infomaniak.productId', label: 'AI product ID', required: true, pattern: '^\\d+$', invalidMessage: 'The Infomaniak AI product ID is a number.' }] },
+    ] as any)
+    at('/models/providers/new?type=infomaniak')
+    fireEvent.change(await screen.findByLabelText('AI product ID'), { target: { value: '1/../evil.example' } })
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'key-1234567890' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(llmProvidersApi.connect).toHaveBeenCalled())
-    expect(vi.mocked(llmProvidersApi.connect).mock.calls[0][0]).toMatchObject({ type: 'aws_bedrock', configuration: { apiKey: 'bedrock-key-123456', bedrock: { region: 'eu-central-1' } } })
+    expect(await screen.findByText('The Infomaniak AI product ID is a number.')).toBeInTheDocument()
+    expect(llmProvidersApi.connect).not.toHaveBeenCalled()
   })
 
   it('takes a server URL and an optional key for your own server', async () => {
