@@ -64,7 +64,7 @@ describe('Almyty node execute', () => {
 
 	it('a failed run is a node error carrying the run’s message', async () => {
 		const { ctx } = executeContext(PARAMS, autonomousApi({ status: 'failed', error: 'No model is connected' }));
-		await expect(new Almyty().execute.call(ctx)).rejects.toThrow('The agent run failed: No model is connected');
+		await expect(new Almyty().execute.call(ctx)).rejects.toThrow('The agent run did not complete: No model is connected');
 	});
 
 	it('a failed run with Continue On Fail becomes an output item instead', async () => {
@@ -102,7 +102,7 @@ describe('Almyty node execute', () => {
 
 	it('wait off: a start that already failed is a node error', async () => {
 		const { ctx } = executeContext({ ...PARAMS, waitForResult: false }, startsAs({ status: 'failed', error: 'Out of credit' }));
-		await expect(new Almyty().execute.call(ctx)).rejects.toThrow('The agent run failed: Out of credit');
+		await expect(new Almyty().execute.call(ctx)).rejects.toThrow('The agent run did not complete: Out of credit');
 	});
 
 	it('wait off: a failed start with Continue On Fail becomes an output item', async () => {

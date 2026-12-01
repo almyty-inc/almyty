@@ -1,6 +1,6 @@
 {
   "name": "@almyty/n8n-nodes-almyty",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Run almyty agents from n8n workflows.",
   "keywords": [
     "n8n-community-node-package",
