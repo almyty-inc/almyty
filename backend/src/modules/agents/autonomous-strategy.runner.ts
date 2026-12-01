@@ -5,7 +5,9 @@ import type { AgentRuntimeService } from './agent-runtime.service';
 import type { AgentVerifierHelper, CheckerConfig, VerifyPanelResult } from './agent-verifier.helper';
 import type { WholeToolResult } from './answer-checks';
 import { answerCallMessages } from './final-answer';
-import { checkRunLimits, type ResolvedRunLimits } from './run-limits';
+import { checkRunLimits, costCapOf, type ResolvedRunLimits } from './run-limits';
+import { Costs, Spent, addCosts, addSpend, costsOf, normaliseCurrency, spentCosts, usdOf } from '../../common/money';
+import { remainingCap } from '../../common/cost-caps';
 import { EXTRACT_CONTEXT_INSTRUCTION, ExtractedContext, parseExtractedContext } from './strategies/extract-context';
 import { bestOfNJudgePrompt, consensusJudgePrompt, parseBestOfNPick, parseConsensus } from './strategies/judging';
 import { AgentRoleCall, ModelRoleCall, RoleStamp, TeamRole, stampOf } from './autonomous-team';
@@ -30,7 +32,10 @@ export interface RoleCost {
   name: string;
   purpose: string;
   kind: 'model' | 'agent';
+  /** USD, the entry of `costs` older readers show. */
   cost: number;
+  /** The role's spend per currency (common/money.ts). */
+  costs?: Costs;
   tokens: number;
   calls: number;
 }
@@ -39,6 +44,7 @@ export interface RoleCost {
 export interface RoleAnswer {
   content: string;
   cost: number;
+  costs?: Costs;
   inputTokens: number;
   outputTokens: number;
   duration: number;
@@ -54,6 +60,7 @@ export interface ChildRunResult {
   status: string;
   output: string;
   cost: number;
+  costs?: Costs;
   tokens: number;
   duration: number;
   error?: string;
@@ -67,15 +74,45 @@ const CHILD_RUN_MAX_STEPS = 20;
 const asText = (value: unknown): string =>
   typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
 
-/** Add a call's spend to the role's line on the run. Leaves totalCost alone. */
-export function chargeRole(run: AgentRun, role: TeamRole | RoleStamp, cost: number, tokens: number, calls = 1): void {
+/**
+ * Add a call's spend to the role's line on the run. Leaves totalCost
+ * alone. `spent` is the call's spend (a response, a panel, a child run's
+ * map) or, from older callers, a USD figure; the line keeps it per
+ * currency in `costs`, with `cost` its USD entry (common/money.ts).
+ */
+export function chargeRole(run: AgentRun, role: TeamRole | RoleStamp, spent: number | Spent | Costs | null | undefined, tokens: number, calls = 1): void {
   const metadata = (run.metadata = run.metadata ?? {});
   const costs: Record<string, RoleCost> = (metadata.roleCosts = metadata.roleCosts ?? {});
   const line = costs[role.key] ?? { name: role.name, purpose: role.purpose, kind: role.kind, cost: 0, tokens: 0, calls: 0 };
-  line.cost += cost || 0;
+  const delta = typeof spent === 'number' ? spentCosts({ cost: spent }) : spentCosts(spent);
+  line.costs = addCosts(line.costs ?? (line.cost ? { USD: line.cost } : {}), delta);
+  line.cost = usdOf(line.costs);
   line.tokens += tokens || 0;
   line.calls += calls;
   costs[role.key] = line;
+}
+
+/**
+ * What a child run may spend: what is left of this run's cap in each
+ * currency, and only in the currencies this run has a limit for, so a
+ * child can never spend where its parent could not hold it
+ * (common/cost-caps.ts). `share` divides it between that many children.
+ */
+export function childBudget(
+  run: Pick<AgentRun, 'totalCost' | 'costs'>,
+  limits: ResolvedRunLimits,
+  share = 1,
+): { maxCostCents: number; maxCostCentsByCurrency: Record<string, number>; costCurrencies: string[] } {
+  const left = remainingCap(costCapOf(limits), costsOf(run));
+  const currency = normaliseCurrency(limits.currency);
+  const each = (cents: number) => Math.max(1, Math.floor(cents / Math.max(1, share)));
+  const maxCostCentsByCurrency: Record<string, number> = {};
+  for (const [code, cents] of Object.entries(left)) if (code !== currency) maxCostCentsByCurrency[code] = each(cents);
+  return {
+    maxCostCents: each(left[currency] ?? 0),
+    maxCostCentsByCurrency,
+    costCurrencies: Object.keys(left).sort(),
+  };
 }
 
 /** Which model answered a call, for the step it is recorded on. */
@@ -201,15 +238,17 @@ export class AutonomousStrategyRunner {
         () => undefined,
       );
       const cost = response.cost || 0;
+      const costs = spentCosts(response);
       const inputTokens = response.usage?.inputTokens || 0;
       const outputTokens = response.usage?.outputTokens || 0;
       const tokens = response.usage?.totalTokens || inputTokens + outputTokens;
-      run.totalCost += cost;
+      addSpend(run, costs);
       run.totalTokens += tokens;
-      chargeRole(run, role, cost, tokens);
+      chargeRole(run, role, costs, tokens);
       return {
         content: response.message?.content || '',
         cost,
+        costs,
         inputTokens,
         outputTokens,
         duration: Date.now() - startedAt,
@@ -272,9 +311,9 @@ export class AutonomousStrategyRunner {
       run.organizationId,
       principalOfRun(run),
     );
-    run.totalCost += panel.cost;
+    addSpend(run, panel);
     run.totalTokens += panel.tokens;
-    chargeRole(run, checker, panel.cost, panel.tokens);
+    chargeRole(run, checker, panel, panel.tokens);
     return panel;
   }
 
@@ -350,7 +389,7 @@ export class AutonomousStrategyRunner {
       panelists.map(async (p) => {
         if (p.kind === 'agent') {
           const child = await this.runChild(run, p, p.agentId, question, limits);
-          this.record(run, p, 'llm_call', { status: 'panel_answer', childRunId: child.childRunId, content: child.output.substring(0, 200), ...(child.error ? { error: child.error } : {}) }, null, { cost: child.cost, duration: child.duration, tokens: child.tokens });
+          this.record(run, p, 'llm_call', { status: 'panel_answer', childRunId: child.childRunId, content: child.output.substring(0, 200), ...(child.error ? { error: child.error } : {}) }, null, { cost: child.cost, costs: child.costs, duration: child.duration, tokens: child.tokens });
           return child.status === 'completed' ? child.output : '';
         }
         const answer = await this.answerOver(run, p, loopRequest);
@@ -408,7 +447,8 @@ export class AutonomousStrategyRunner {
     limits: ResolvedRunLimits;
   }): Promise<ExtractedContext> {
     const { run, agentId, explorers, summariser, task, limits } = opts;
-    const share = Math.max(1, Math.floor(this.remainingCents(run, limits) / Math.max(1, explorers.length)));
+    // Each explorer gets an equal share of what is left, in each currency.
+    const share = childBudget(run, limits, explorers.length);
     const found = await Promise.all(
       explorers.map(async (explorer) => {
         const child = await this.runChild(run, explorer, agentId, task, limits, { actAs: explorer.key }, share);
@@ -418,7 +458,7 @@ export class AutonomousStrategyRunner {
           'explore',
           { status: child.status, preview: child.output.substring(0, 200), ...(child.error ? { error: child.error } : {}) },
           null,
-          { cost: child.cost, duration: child.duration, tokens: child.tokens },
+          { cost: child.cost, costs: child.costs, duration: child.duration, tokens: child.tokens },
           { childRunId: child.childRunId },
         );
         return { explorer, child };
@@ -471,7 +511,7 @@ export class AutonomousStrategyRunner {
         'teammate_call',
         { preview: child.output.substring(0, 200), status: child.status, ...(child.error ? { error: child.error } : {}) },
         null,
-        { cost: child.cost, duration: child.duration, tokens: child.tokens },
+        { cost: child.cost, costs: child.costs, duration: child.duration, tokens: child.tokens },
         { teammate: teammate.key, childRunId: child.childRunId },
       );
       return child.status === 'completed' ? { result: child.output } : { error: child.error ?? `${teammate.name} did not finish (${child.status})` };
@@ -491,15 +531,13 @@ export class AutonomousStrategyRunner {
     return answer.error ? { error: `${teammate.name} could not answer: ${answer.error}` } : { result: answer.content };
   }
 
-  /** Cents the run may still spend, never below one. */
-  private remainingCents(run: AgentRun, limits: ResolvedRunLimits): number {
-    return Math.max(1, Math.floor(limits.maxCostCents - (run.totalCost ?? 0) * 100));
-  }
-
   /**
    * A child run for a role, in this run's scope (the child inherits the
    * principal, and startRun refuses an agent that scope cannot run). Its
-   * cost and tokens are added to this run and to the role.
+   * spend, per currency, and its tokens are added to this run and to the
+   * role. The child may spend only what is left of this run's cap, in the
+   * currencies this run has a limit for (childBudget); `budget` is a share
+   * of that worked out by the caller.
    */
   private async runChild(
     run: AgentRun,
@@ -508,7 +546,7 @@ export class AutonomousStrategyRunner {
     input: string,
     limits: ResolvedRunLimits,
     metadata?: Record<string, any>,
-    maxCostCents?: number,
+    budget?: ReturnType<typeof childBudget>,
   ): Promise<ChildRunResult> {
     const startedAt = Date.now();
     let childRunId: string | undefined;
@@ -517,10 +555,13 @@ export class AutonomousStrategyRunner {
       // strategy's own ceiling, as its duration limit.
       const elapsed = Date.now() - new Date(run.createdAt ?? Date.now()).getTime();
       const maxDurationMs = Math.max(1_000, Math.min(CHILD_RUN_TIMEOUT_MS, limits.maxDurationMs - elapsed));
+      const allowed = budget ?? childBudget(run, limits);
       const child = await this.s.startRun(agentId, run.organizationId, run.userId ?? null, input, {
         parentRunId: run.id,
         maxSteps: CHILD_RUN_MAX_STEPS,
-        maxCostCents: maxCostCents ?? this.remainingCents(run, limits),
+        maxCostCents: allowed.maxCostCents,
+        maxCostCentsByCurrency: allowed.maxCostCentsByCurrency,
+        costCurrencies: allowed.costCurrencies,
         maxDurationMs,
         principal: principalOfRun(run),
         // Driven here, by this worker, step by step: queued, it would wait
@@ -536,17 +577,20 @@ export class AutonomousStrategyRunner {
         result = await this.s.processStep(child.id);
       }
       const done = await this.s.runRepository.findOne({ where: { id: child.id } });
-      const cost = done?.totalCost || 0;
+      // The child's own row is its spend, committed by its own steps; it
+      // is added here once, to this run, in this step's commit.
+      const costs = costsOf(done);
       const tokens = done?.totalTokens || 0;
-      run.totalCost += cost;
+      addSpend(run, costs);
       run.totalTokens += tokens;
-      chargeRole(run, role, cost, tokens);
+      chargeRole(run, role, costs, tokens);
       const status = done?.status ?? 'unknown';
       return {
         childRunId,
         status,
         output: asText(done?.output),
-        cost,
+        cost: usdOf(costs),
+        costs,
         tokens,
         duration: Date.now() - startedAt,
         ...(done?.error ? { error: done.error } : {}),
@@ -572,7 +616,7 @@ export class AutonomousStrategyRunner {
     type: string,
     output: Record<string, any>,
     answer: RoleAnswer | null,
-    spent?: { cost: number; duration: number; tokens: number },
+    spent?: { cost: number; costs?: Costs; duration: number; tokens: number },
     input?: Record<string, any>,
   ): void {
     run.steps.push({
@@ -586,6 +630,7 @@ export class AutonomousStrategyRunner {
         ...(answer?.routing ? { routing: answer.routing } : {}),
       },
       cost: answer ? answer.cost : spent?.cost ?? 0,
+      costs: answer ? spentCosts(answer) : spentCosts(spent ?? null),
       ...(answer
         ? { tokens: { input: answer.inputTokens, output: answer.outputTokens } }
         : spent?.tokens

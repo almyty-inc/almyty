@@ -79,13 +79,13 @@ export class AgentExecution {
   totalCost: number;
 
   /**
-   * Spend in currencies other than USD, in whole units ({ EUR: 1.24 }),
-   * which totalCost (USD only) never includes. Written only by
-   * CostLedgerService as one atomic increment, so a save of this row never
-   * writes it back (common/money.ts).
+   * Spend per currency, whole units of each ({ USD: 0.4, EUR: 1.24 }),
+   * USD included (common/money.ts). totalCost above is its USD entry, kept
+   * for older reads. Added to on the same path as totalCost and saved in
+   * the same fenced write, so it is counted exactly once.
    */
-  @Column({ type: 'jsonb', default: () => "'{}'", insert: false, update: false })
-  nonUsdCost: Record<string, number>;
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  costs: Record<string, number>;
 
   @Column({ default: 0 })
   totalTokens: number;

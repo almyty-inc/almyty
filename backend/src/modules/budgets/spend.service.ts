@@ -8,6 +8,7 @@ import { HostedModelCall } from '../../entities/hosted-model-call.entity';
 import { SpendGranularity, normalizeGranularity } from './spend-period.util';
 import { notOthersPrivateAgent } from '../monitoring/private-rows';
 import { BASE_CURRENCY, normaliseCurrency } from '../../common/money';
+import { currencyKeysSql, sumCostSql } from '../../common/cost-sql';
 
 /** Cents per currency other than USD ({ EUR: 124.5 }). Never added to a USD figure. */
 export type OtherCurrencyCents = Record<string, number>;
@@ -68,13 +69,13 @@ export interface SpendForecast {
 const CURRENCY_CODE = /^[A-Z]{3}$/;
 
 /**
- * Read-side spend aggregation (T2.1). Cost is stored in **dollars** —
- * the per-run cap converts it with `totalCost * 100 >= maxCostCents`, so
- * we do the same *100 here to return integer cents everywhere.
+ * Read-side spend aggregation (T2.1), in cents of each currency.
  *
- * Spend in another currency than USD is in each row's `nonUsdCost` map
- * (common/money.ts), never in totalCost, and is aggregated per currency
- * beside the USD figures: nothing here adds two currencies together.
+ * Every spend table has a `costs` map per currency (common/money.ts), USD
+ * one entry like any other. Every sum here is of one currency, built by
+ * common/cost-sql.ts: nothing adds two currencies together. The USD
+ * figures (`spentCents`, `totalCents`) are the USD entry; every other
+ * currency is beside them in `otherCurrencyCents`.
  *
  * An agent spends money in one of two shapes and this service has to
  * cover both. An autonomous agent runs on the step processor and writes
@@ -135,11 +136,9 @@ export class SpendService {
     return sources;
   }
 
-  /** The SUM a figure in `currency` is read from: totalCost for USD, the map entry otherwise. */
+  /** The SUM of one currency's spend over the rows (common/cost-sql.ts): never two currencies in one number. */
   private sumOf(alias: string, currency: string): string {
-    if (currency === BASE_CURRENCY) return `COALESCE(SUM(${alias}.totalCost), 0)`;
-    if (!CURRENCY_CODE.test(currency)) throw new Error(`Not a currency code: ${currency}`);
-    return `COALESCE(SUM((${alias}."nonUsdCost" ->> '${currency}')::numeric), 0)`;
+    return sumCostSql(alias, currency);
   }
 
   /**
@@ -152,7 +151,7 @@ export class SpendService {
     for (const { repo, alias } of this.spendSources()) {
       const qb = repo
         .createQueryBuilder(alias)
-        .select(`DISTINCT jsonb_object_keys(${alias}."nonUsdCost")`, 'currency')
+        .select(`DISTINCT ${currencyKeysSql(alias)}`, 'currency')
         .where(`${alias}.organizationId = :orgId`, { orgId: organizationId })
         .andWhere(`${alias}.createdAt >= :from`, { from });
       if (to) qb.andWhere(`${alias}.createdAt < :to`, { to });
@@ -271,7 +270,7 @@ export class SpendService {
         const qb = repo
           .createQueryBuilder(alias)
           .select(`date_trunc(:bucket, ${alias}.createdAt)`, 'periodStart')
-          .addSelect(`COALESCE(SUM(${alias}.totalCost), 0)`, 'total')
+          .addSelect(`${this.sumOf(alias, BASE_CURRENCY)}`, 'total')
           .addSelect('COUNT(*)', 'count');
         this.withCurrencyColumns(qb, alias, currencies)
           .where(`${alias}.organizationId = :orgId`, { orgId: organizationId })
@@ -312,36 +311,50 @@ export class SpendService {
     hiddenAgentIds: string[],
     currencies: string[] = [],
   ): Promise<SpendByAgent[]> {
+    // The top 50 spenders in each currency, each table read with LIMIT 50
+    // ordered by that currency's own sum: an agent that spent only in EUR
+    // is ranked among the EUR spenders, never by adding its EUR to anyone's
+    // dollars, and no table is read whole.
+    const ranked = [BASE_CURRENCY, ...currencies.filter((c) => c !== BASE_CURRENCY)];
+    const sources = this.spendSources().filter((s) => s.perAgent);
     const perSource = await Promise.all(
-      this.spendSources().filter((s) => s.perAgent).map(async ({ repo, alias }) => {
-        const qb = repo
-          .createQueryBuilder(alias)
-          .select(`${alias}.agentId`, 'agentId')
-          .addSelect(`COALESCE(SUM(${alias}.totalCost), 0)`, 'total')
-          .addSelect('COUNT(*)', 'count');
-        this.withCurrencyColumns(qb, alias, currencies)
-          .where(`${alias}.organizationId = :orgId`, { orgId: organizationId })
-          .andWhere(`${alias}.createdAt >= :from`, { from })
-          .andWhere(notOthersPrivateAgent(`${alias}."agentId"`), { privateViewerId: viewerId })
-          .groupBy(`${alias}.agentId`);
-        if (to) qb.andWhere(`${alias}.createdAt < :to`, { to });
-        // Team agents outside the viewer's teams, resolved by the caller
-        // (BudgetsService.hiddenAgentIds). A null agentId names no agent.
-        if (hiddenAgentIds.length > 0) {
-          qb.andWhere(`(${alias}."agentId" IS NULL OR ${alias}."agentId" NOT IN (:...hiddenAgentIds))`, { hiddenAgentIds });
-        }
-
-        return qb.getRawMany<{ agentId: string; total: string; count: string }>();
-      }),
+      sources.flatMap(({ repo, alias }, sourceIndex) =>
+        ranked.map(async (rankBy) => {
+          const qb = repo
+            .createQueryBuilder(alias)
+            .select(`${alias}.agentId`, 'agentId')
+            .addSelect(`${this.sumOf(alias, BASE_CURRENCY)}`, 'total')
+            .addSelect('COUNT(*)', 'count');
+          this.withCurrencyColumns(qb, alias, currencies)
+            .where(`${alias}.organizationId = :orgId`, { orgId: organizationId })
+            .andWhere(`${alias}.createdAt >= :from`, { from })
+            .andWhere(notOthersPrivateAgent(`${alias}."agentId"`), { privateViewerId: viewerId })
+            .groupBy(`${alias}.agentId`)
+            .having(`${this.sumOf(alias, rankBy)} > 0`)
+            .orderBy(this.sumOf(alias, rankBy), 'DESC')
+            .limit(50);
+          if (to) qb.andWhere(`${alias}.createdAt < :to`, { to });
+          // Team agents outside the viewer's teams, resolved by the caller
+          // (BudgetsService.hiddenAgentIds). A null agentId names no agent.
+          if (hiddenAgentIds.length > 0) {
+            qb.andWhere(`(${alias}."agentId" IS NULL OR ${alias}."agentId" NOT IN (:...hiddenAgentIds))`, { hiddenAgentIds });
+          }
+          const rows = await qb.getRawMany<{ agentId: string; total: string; count: string }>();
+          return { sourceIndex, rows: rows ?? [] };
+        }),
+      ),
     );
 
     // An agent can be run in both modes over its life, so the two halves
-    // are summed per agent before the top-50 cut is applied. An agent that
-    // spent only in another currency is kept: ranked after the USD
-    // spenders, never by adding its EUR to anyone's dollars.
+    // are summed per agent. The same agent can come back once per currency
+    // from one table; it is counted once per table.
     const merged = new Map<string, { spentCents: number; runCount: number; otherCurrencyCents: OtherCurrencyCents }>();
-    for (const rows of perSource) {
+    const seen = new Set<string>();
+    for (const { sourceIndex, rows } of perSource) {
       for (const r of rows) {
+        const key = `${sourceIndex}:${r.agentId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
         const acc = merged.get(r.agentId) ?? { spentCents: 0, runCount: 0, otherCurrencyCents: {} };
         acc.spentCents += this.toCents(r.total);
         acc.runCount += parseInt(r.count, 10);
@@ -353,8 +366,7 @@ export class SpendService {
     return [...merged.entries()]
       .map(([agentId, v]) => ({ agentId, ...v }))
       .filter((a) => a.spentCents > 0 || Object.keys(a.otherCurrencyCents).length > 0)
-      .sort((a, b) => b.spentCents - a.spentCents || Object.keys(b.otherCurrencyCents).length - Object.keys(a.otherCurrencyCents).length)
-      .slice(0, 50);
+      .sort((a, b) => b.spentCents - a.spentCents || Object.keys(b.otherCurrencyCents).length - Object.keys(a.otherCurrencyCents).length);
   }
 
   /**
@@ -374,13 +386,13 @@ export class SpendService {
           .createQueryBuilder(alias)
           .leftJoin('agents', 'agent', `agent.id = ${alias}.agentId`)
           .select('agent.teamId', 'teamId')
-          .addSelect(`COALESCE(SUM(${alias}.totalCost), 0)`, 'total')
+          .addSelect(`${this.sumOf(alias, BASE_CURRENCY)}`, 'total')
           .addSelect('COUNT(*)', 'count');
         this.withCurrencyColumns(qb, alias, currencies)
           .where(`${alias}.organizationId = :orgId`, { orgId: organizationId })
           .andWhere(`${alias}.createdAt >= :from`, { from })
           .groupBy('agent.teamId')
-          .orderBy(`COALESCE(SUM(${alias}.totalCost), 0)`, 'DESC');
+          .orderBy(`${this.sumOf(alias, BASE_CURRENCY)}`, 'DESC');
         if (to) qb.andWhere(`${alias}.createdAt < :to`, { to });
 
         return qb.getRawMany<{ teamId: string | null; total: string; count: string }>();

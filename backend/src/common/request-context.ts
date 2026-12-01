@@ -51,11 +51,12 @@ export interface RequestContextStore {
    */
   trace?: { traceparent: string; tracestate?: string; baggage?: string } | null;
   /**
-   * What this scope's model calls cost in currencies other than USD
-   * (CostLedgerService), so a run can hold its cap against them before
-   * anything is saved. USD is not here; it is in the run's own totals.
+   * Which currencies a model call in this scope may be priced in: one gate
+   * per spending limit that holds the scope (a run's limits, a channel's
+   * visitor limits), nested runs adding theirs (common/cost-caps.ts). Not
+   * where spend is recorded: that travels with each result.
    */
-  nonUsdCost?: Record<string, number>;
+  costGates?: Array<{ currencies: string[]; owner: 'agent' | 'channel' }>;
 }
 
 export const requestContext = new AsyncLocalStorage<RequestContextStore>();

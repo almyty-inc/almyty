@@ -12,6 +12,10 @@ import { OrganizationRole } from '../../entities/user-organization.entity';
 import { SpendCaps, effectiveVisitorRules } from '../agent-channels/channel-rules';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ChannelLinkService, LinkedChannel } from './channel-link.service';
+import { Costs, centsIn, costsInCents, parseCosts } from '../../common/money';
+import { sumCostsJsonSql } from '../../common/cost-sql';
+import { formatCostCents } from '../../common/utils/format';
+import { organizationCurrencyOf } from '../agents/run-limits';
 
 /** Which period's cap was reached. */
 export type SpendPeriod = 'day' | 'month';
@@ -24,13 +28,35 @@ export const SPEND_CAP_MESSAGES: Readonly<Record<SpendPeriod, string>> = Object.
 
 export interface SpendStatus {
   caps: SpendCaps;
-  /** Cents spent in the current UTC day and month. */
+  /** The organization's currency: what dailyCents, monthlyCents and the two figures below are in. */
+  currency: string;
+  /** Cents spent in the current UTC day and month, in `currency`. */
   todayCents: number;
   monthCents: number;
+  /** The same per currency, every currency spent in, cents of each. */
+  todayByCurrency: Record<string, number>;
+  monthByCurrency: Record<string, number>;
   /** The cap that is currently reached, or null while it answers. */
   reached: SpendPeriod | null;
   /** When the reached cap lifts (start of the next UTC day or month). */
   resetsAt: string | null;
+}
+
+/** Ceilings per currency: the plain ones in the organization's currency, the rest by their own. */
+export function capsByCurrency(caps: SpendCaps, currency: string): Record<string, { dailyCents: number | null; monthlyCents: number | null }> {
+  const out: Record<string, { dailyCents: number | null; monthlyCents: number | null }> = {};
+  if (caps.dailyCents != null || caps.monthlyCents != null) out[currency] = { dailyCents: caps.dailyCents, monthlyCents: caps.monthlyCents };
+  for (const [code, c] of Object.entries(caps.byCurrency ?? {})) {
+    if (code === currency) out[code] = { dailyCents: c.dailyCents ?? out[code]?.dailyCents ?? null, monthlyCents: c.monthlyCents ?? out[code]?.monthlyCents ?? null };
+    else out[code] = c;
+  }
+  return out;
+}
+
+/** The currencies a channel's models may be priced in: those it has a ceiling for; null when it has none. */
+export function capCurrenciesOf(caps: SpendCaps, currency: string): string[] | null {
+  const codes = Object.keys(capsByCurrency(caps, currency));
+  return codes.length ? codes.sort() : null;
 }
 
 /** Whose allowance a spend is counted against: the agent's shared one, or one channel's own. */
@@ -51,6 +77,8 @@ export interface ChannelRunOptions {
   channelId: string | null;
   gatewayId: string;
   maxCostCents?: number;
+  /** The currencies its models may be priced in: those the channel has a spending ceiling for. */
+  costCurrencies?: string[];
   metadata: {
     appVisitor: true;
     visitorMemory: boolean;
@@ -184,6 +212,10 @@ export class ChannelPolicyService {
     const rules = channel ? effectiveVisitorRules(channel.agent, channel) : null;
     const privacy = rules?.privacy ?? effectiveVisitorRules({ name: '' }).privacy;
     const costCap = rules?.limits.costCapCents;
+    // A channel with spending ceilings answers only with models priced in a
+    // currency it has a ceiling for (common/cost-caps.ts): the run carries
+    // the list, and its steps refuse any other before the call.
+    const currencies = channel ? capCurrenciesOf(this.capsOf(this.scopeOf(channel)), await this.currencyOf(gateway.organizationId)) : null;
     return {
       channel,
       privacy,
@@ -191,6 +223,7 @@ export class ChannelPolicyService {
         channelId: channel?.id ?? null,
         gatewayId: gateway.id,
         ...(typeof costCap === 'number' && costCap > 0 ? { maxCostCents: Math.floor(costCap) } : {}),
+        ...(currencies ? { costCurrencies: currencies } : {}),
         metadata: {
           appVisitor: true,
           visitorMemory: privacy.visitorMemory,
@@ -230,30 +263,57 @@ export class ChannelPolicyService {
       : { kind: 'agent', agent: channel.agent };
   }
 
-  /** What an allowance has spent this UTC day and month, against its caps. */
+  private capsOf(scope: SpendScope): SpendCaps {
+    return scope.kind === 'channel' ? effectiveVisitorRules(scope.agent, scope.channel).caps : effectiveVisitorRules(scope.agent).caps;
+  }
+
+  /** The organization's currency, which the plain caps are in (USD when it cannot be read). */
+  private currencyOf(organizationId: string): Promise<string> {
+    return organizationCurrencyOf(this.runRepository.manager, organizationId);
+  }
+
+  /**
+   * What an allowance has spent this UTC day and month, against its caps,
+   * per currency. Each currency is held to its own ceiling; spend in a
+   * currency the allowance has no ceiling for, when it has any, counts as
+   * reached (fail closed: nothing could hold it).
+   */
   async spendStatus(scope: SpendScope, now = new Date()): Promise<SpendStatus> {
-    const caps =
-      scope.kind === 'channel'
-        ? effectiveVisitorRules(scope.agent, scope.channel).caps
-        : effectiveVisitorRules(scope.agent).caps;
+    const caps = this.capsOf(scope);
+    const organizationId = scope.kind === 'channel' ? scope.channel.organizationId : scope.agent.organizationId;
+    const currency = await this.currencyOf(organizationId);
     const { dayStart, nextDay, monthStart, nextMonth } = spendPeriods(now);
-    const [todayCents, monthCents] = await Promise.all([this.spentSince(scope, dayStart), this.spentSince(scope, monthStart)]);
+    const [today, month] = await Promise.all([this.spentSince(scope, dayStart), this.spentSince(scope, monthStart)]);
+    const limits = capsByCurrency(caps, currency);
     let reached: SpendPeriod | null = null;
     let resetsAt: string | null = null;
     // The month is checked first: a month cap reached lifts later, so it is
     // the one worth naming when both are.
-    if (caps.monthlyCents != null && monthCents >= caps.monthlyCents) {
+    const overMonth = Object.entries(limits).some(([c, l]) => l.monthlyCents != null && centsIn(month, c) >= l.monthlyCents);
+    const overDay = Object.entries(limits).some(([c, l]) => l.dailyCents != null && centsIn(today, c) >= l.dailyCents);
+    const uncapped = Object.keys(limits).length > 0 && Object.keys(month).some((c) => !(c in limits));
+    if (overMonth || uncapped) {
       reached = 'month';
       resetsAt = nextMonth.toISOString();
-    } else if (caps.dailyCents != null && todayCents >= caps.dailyCents) {
+    } else if (overDay) {
       reached = 'day';
       resetsAt = nextDay.toISOString();
     }
-    return { caps, todayCents, monthCents, reached, resetsAt };
+    return {
+      caps,
+      currency,
+      todayCents: centsIn(today, currency),
+      monthCents: centsIn(month, currency),
+      todayByCurrency: costsInCents(today),
+      monthByCurrency: costsInCents(month),
+      reached,
+      resetsAt,
+    };
   }
 
   /**
-   * Cost of the allowance's runs active since `from`, in cents.
+   * Spend of the allowance's runs active since `from`, per currency
+   * (whole units, common/cost-sql.ts).
    *
    * Counted by updatedAt, not createdAt: a widget thread or a Slack thread
    * keeps one run open across days, and a cap counted by when the run
@@ -265,10 +325,10 @@ export class ChannelPolicyService {
    * stamped with a channel) except those on channels that have an
    * allowance of their own.
    */
-  private async spentSince(scope: SpendScope, from: Date): Promise<number> {
+  private async spentSince(scope: SpendScope, from: Date): Promise<Costs> {
     const query = this.runRepository
       .createQueryBuilder('run')
-      .select('COALESCE(SUM(run.totalCost), 0)', 'total');
+      .select(sumCostsJsonSql('run'), 'costs');
     if (scope.kind === 'channel') {
       query
         .where('run.channelId = :channelId', { channelId: scope.channel.id })
@@ -282,8 +342,8 @@ export class ChannelPolicyService {
       if (own.length) query.andWhere('run.channelId NOT IN (:...own)', { own });
     }
     query.andWhere('run.updatedAt >= :from', { from });
-    const row = await query.getRawOne<{ total: string | number | null }>();
-    return Math.round(parseFloat(String(row?.total ?? '0')) * 100);
+    const row = await query.getRawOne<{ costs: Record<string, number> | string | null }>();
+    return parseCosts(row?.costs);
   }
 
   /** The agent's channels that set a spend cap of their own, and so spend outside its allowance. */
@@ -321,7 +381,7 @@ export class ChannelPolicyService {
         roleTarget: { orgRoles: [OrganizationRole.OWNER, OrganizationRole.ADMIN] },
         title: `${who} reached the spend limit for ${status.reached === 'day' ? 'today' : 'this month'}`,
         body:
-          `They have spent $${(spent / 100).toFixed(2)} of the $${((cap ?? 0) / 100).toFixed(2)} limit, ` +
+          `They have spent ${formatCostCents(spent, { currency: status.currency, empty: 'nothing' })} of the ${formatCostCents(cap ?? 0, { currency: status.currency })} limit, ` +
           'so visitors are told it has reached its limit until the limit resets or you raise it.',
         link,
       });

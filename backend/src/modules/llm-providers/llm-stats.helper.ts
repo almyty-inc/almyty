@@ -4,11 +4,17 @@ import { Repository } from 'typeorm';
 
 import { Conversation } from '../../entities/conversation.entity';
 import { LlmProvider } from '../../entities/llm-provider.entity';
+import { Costs, parseCosts } from '../../common/money';
+import { addToCostsColumnSql } from '../../common/cost-sql';
 
 /**
  * Atomic counter bumps for session and provider rows. Both methods
  * are extracted from LlmChatHelper so the chat path can stay
  * focused on request shape, retries and dispatch.
+ *
+ * `cost` is cents of USD (the older totalCost columns); `costs` is the
+ * call's price per currency in whole units (common/money.ts), added to
+ * the row's `costs` map by one atomic statement right after the counters.
  */
 @Injectable()
 export class LlmStatsHelper {
@@ -25,6 +31,7 @@ export class LlmStatsHelper {
       inputTokens: number;
       outputTokens: number;
       cost: number;
+      costs?: Costs | null;
       toolCall: boolean;
       toolCallSuccess: boolean;
     },
@@ -50,6 +57,7 @@ export class LlmStatsHelper {
       })
       .where('id = :id', { id: sessionId })
       .execute();
+    await this.addCosts(this.conversationRepository, 'conversations', sessionId, delta.costs);
   }
   /**
    * Atomic provider counter bump. Same pattern as session — a
@@ -58,7 +66,7 @@ export class LlmStatsHelper {
    */
   async bumpProviderStats(
     providerId: string,
-    delta: { tokens: number; cost: number; success: boolean },
+    delta: { tokens: number; cost: number; costs?: Costs | null; success: boolean },
   ): Promise<void> {
     const tokens = Number(delta.tokens) || 0;
     const cost = Number(delta.cost) || 0;
@@ -80,5 +88,13 @@ export class LlmStatsHelper {
       })
       .where('id = :id', { id: providerId })
       .execute();
+    await this.addCosts(this.llmProviderRepository, 'llm_providers', providerId, delta.costs);
+  }
+
+  /** The row's `costs` map grown by `costs`, in place (the column is never saved from memory). */
+  private async addCosts(repo: Repository<any>, table: string, id: string | null | undefined, costs: Costs | null | undefined): Promise<void> {
+    const map = parseCosts(costs);
+    if (!id || Object.keys(map).length === 0 || typeof (repo as any).query !== 'function') return;
+    await repo.query(addToCostsColumnSql(table), [JSON.stringify(map), id]);
   }
 }

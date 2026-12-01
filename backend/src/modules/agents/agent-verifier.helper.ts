@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Costs, addCosts, spentCosts } from '../../common/money';
 
 import { LlmProvidersService } from '../llm-providers/llm-providers.service';
 import type { ChatResponse } from '../llm-providers/llm-providers.service';
@@ -84,6 +85,7 @@ export interface CheckerResult {
   /** What else happened reading the verdict: a cut-off reply read in part, items not counted. */
   note?: string;
   cost?: number;
+  costs?: Costs;
   tokens?: number;
   inputTokens?: number;
   outputTokens?: number;
@@ -116,6 +118,8 @@ export interface VerifyPanelResult {
     routing?: ChatResponse['routing'];
   }>;
   cost: number;
+  /** The checkers' spend per currency (common/money.ts); `cost` is its USD entry. */
+  costs?: Costs;
   tokens: number;
   /** What the checkers read (the evidence is most of it) and wrote, summed. */
   inputTokens?: number;
@@ -523,6 +527,8 @@ export class AgentVerifierHelper {
         };
       }),
       cost: checkerResults.reduce((s, r) => s + (r.cost || 0), 0),
+      // Per currency, never across currencies (common/money.ts).
+      costs: checkerResults.reduce<Costs>((s, r) => addCosts(s, spentCosts(r)), {}),
       tokens: checkerResults.reduce((s, r) => s + (r.tokens || 0), 0),
       inputTokens: checkerResults.reduce((s, r) => s + (r.inputTokens || 0), 0),
       outputTokens: checkerResults.reduce((s, r) => s + (r.outputTokens || 0), 0),
@@ -634,6 +640,7 @@ export class AgentVerifierHelper {
       const raw = response?.message?.content || '';
       const parsed = this.parseCheckerJson(raw);
       const cost = response?.cost || 0;
+      const costs = spentCosts(response);
       const tokens = response?.usage?.totalTokens || 0;
       // What the checker read (the evidence is most of it) and wrote: the run view shows both on the verify step.
       const usage = { inputTokens: response?.usage?.inputTokens || 0, outputTokens: response?.usage?.outputTokens || 0 };
@@ -664,6 +671,7 @@ export class AgentVerifierHelper {
                 ? `the checker's reply could not be read as a verdict`
                 : 'the checker gave an empty reply') + (raw.trim() ? `: "${oneLine(raw, 200)}"` : ''),
           cost,
+          costs,
           tokens,
           ...usage,
           ...answered,
@@ -717,6 +725,7 @@ export class AgentVerifierHelper {
         notes: read.notes,
         passedRules,
         cost,
+        costs,
         tokens,
         ...usage,
         ...(readNotes.length ? { note: readNotes.join('; ') } : {}),

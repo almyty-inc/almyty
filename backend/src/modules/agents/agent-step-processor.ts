@@ -17,7 +17,7 @@ import { Agent } from '../../entities/agent.entity';
 import { AgentVerifierHelper, CheckerConfig, VerifyPanelResult, checkerNotesOf, checkerOutputLimit, checkerVerdicts, evidenceBudget, runEvidence } from './agent-verifier.helper';
 import { RunToolResult, toolResultsFromMessages } from './checker-evidence';
 import { ALWAYS_ON_COMPACTION, AgentContextCompactor, carriedContextSummary } from './agent-context-compactor.helper';
-import { checkRunLimits, describeLimitTrip, formatToolError } from './run-limits';
+import { checkRunLimits, costCapOf, describeLimitTrip, formatToolError } from './run-limits';
 import { AgentConstraintsService } from '../agent-constraints/agent-constraints.service';
 import { findModelNotFound, isModelNotFoundError } from '../llm-providers/model-errors';
 import type { RoutingPolicy } from '../model-catalog/routing/model-router';
@@ -30,7 +30,7 @@ import { emitStreamChunk } from './llm-stream-events';
 import { answerCallMessages, composesFinalAnswer } from './final-answer';
 import { markUnverifiedAnswer, unverifiedReason } from './unverified-answer';
 import { AgentRoleCall, ModelRoleCall, Team, TeamRole, stampOf, teamOf, teammateToolName } from './autonomous-team';
-import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf } from './autonomous-strategy.runner';
+import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget } from './autonomous-strategy.runner';
 import type { ResolvedRunLimits } from './run-limits';
 import { hitDetail, type ApprovalGateHit } from '../tools/tool-approval-gate.service';
 import { NamedTool, readableToolName } from '../tools/tool-readable-name';
@@ -58,7 +58,9 @@ import { capPersistedPayload } from './persist-cap';
 import { toolResultTextForModel } from './tool-result-for-model';
 import { canReference } from '../../common/authorization/private-visibility';
 import { describePrincipal, principalOfRun } from '../../common/authorization/execution-access.service';
-import { updateRequestContext } from '../../common/request-context';
+import { getRequestContext, runWithRequestContext, updateRequestContext } from '../../common/request-context';
+import { Costs, addCosts, addSpend, costsOf, spentCosts, subtractCosts } from '../../common/money';
+import { addCostGate, capCurrencies, capOf, capTrip, describeCapTrip } from '../../common/cost-caps';
 import { Model } from '../../entities/model.entity';
 import { Api } from '../../entities/api.entity';
 import { ToolDiscoveryService } from '../tool-discovery/tool-discovery.service';
@@ -155,6 +157,8 @@ export const AGENT_STEP_COLUMNS_OMITTED = ['pipeline', 'metadata', 'branding', '
 /** The call a run's recorded final step describes. */
 type FinalCall = {
   cost: number;
+  /** The call's spend per currency (common/money.ts). */
+  costs?: Costs;
   inputTokens: number;
   outputTokens: number;
   routing?: ChatResponse['routing'];
@@ -225,6 +229,7 @@ type PendingChangeSet = {
 type CallMark = {
   steps: number;
   cost: number;
+  costs: Costs;
   tokens: number;
   toolCalls: number;
   workingMemory: any;
@@ -319,7 +324,11 @@ export class AgentStepProcessor {
     const lease = holdLease(this.s.runRepository, runId, claim.owner, config, this.s.logger);
     let outcome: StepOutcome;
     try {
-      outcome = await this.processLeasedStep(runId, claim.owner);
+      // Every step in a scope of its own, whatever drives it (the queue, an
+      // inline child, a resume after input or an approval): the gate on the
+      // currencies its models may be priced in ends with it, and a child
+      // run inline in its parent keeps the parent's gate as well.
+      outcome = await runWithRequestContext({ runId }, () => this.processLeasedStep(runId, claim.owner));
     } finally {
       await lease.release().catch((err: any) =>
         this.s.logger.warn(`Could not let go of the lease on run ${runId} (it lapses by itself): ${err?.message ?? err}`),
@@ -392,6 +401,14 @@ export class AgentStepProcessor {
     // an explanation, so a caller can decide whether to retry smaller,
     // raise the ceiling, or escalate, rather than seeing a bare stop.
     const resolvedLimits = await this.s.misc.resolveLimits(run, organization);
+    // Fail closed on currency: from here on, a model priced in a currency
+    // this run has no spending limit for is refused before it is called
+    // (common/cost-caps.ts). A visitor run on a channel with spending limits
+    // is held to the channel's currencies too, and says so when it is that.
+    if (run.channelId && Array.isArray(run.limits?.costCurrencies)) {
+      addCostGate({ currencies: run.limits!.costCurrencies!, owner: 'channel' });
+    }
+    addCostGate({ currencies: capCurrencies(costCapOf(resolvedLimits)), owner: 'agent' });
     const limitCheck = checkRunLimits(run, resolvedLimits);
     if (limitCheck) {
       run.status = AgentRunStatus.FAILED;
@@ -429,13 +446,16 @@ export class AgentStepProcessor {
       return 'done';
     }
 
-    // Enforce collaboration rules.maxTotalCost across sibling runs
+    // Enforce collaboration rules.maxTotalCost across sibling runs: whole
+    // units of the organization's currency, held per currency, spend in
+    // any other currency counting as over (common/cost-caps.ts).
     if (run.parentRunId && agent.collaboration?.rules?.maxTotalCost) {
       const siblingRuns = await this.s.runRepository.find({ where: { parentRunId: run.parentRunId } });
-      const totalSiblingCost = siblingRuns.reduce((sum, sr) => sum + (sr.totalCost || 0), 0);
-      if (totalSiblingCost >= agent.collaboration.rules.maxTotalCost) {
+      const siblingCosts = siblingRuns.reduce<Costs>((sum, sr) => addCosts(sum, costsOf(sr)), {});
+      const over = capTrip(siblingCosts, capOf(agent.collaboration.rules.maxTotalCost * 100, resolvedLimits.currency ?? 'USD'), { inclusive: true });
+      if (over) {
         run.status = AgentRunStatus.FAILED;
-        run.error = `Collaboration total cost limit exceeded ($${totalSiblingCost.toFixed(2)} >= $${agent.collaboration.rules.maxTotalCost})`;
+        run.error = `Collaboration total cost limit exceeded (${describeCapTrip(over)})`;
         // Guarded like every other terminal write (see commitStep): a run
         // cancelled while this worker was starting up stays cancelled.
         if (!(await this.commitStep(run, expectedStep))) return 'done';
@@ -590,12 +610,12 @@ export class AgentStepProcessor {
       if (answered?.compaction) {
         const folded = answered.compaction;
         run.workingMemory = { ...(run.workingMemory || {}), contextSummary: folded.contextSummary };
-        run.totalCost += folded.cost;
+        addSpend(run, folded);
         run.totalTokens += folded.tokens;
         this.noteEvent(run, {
           type: 'compaction',
           step: null,
-          payload: { folded: folded.folded, foldedTotal: folded.foldedTotal, cost: folded.cost, tokens: folded.tokens },
+          payload: { folded: folded.folded, foldedTotal: folded.foldedTotal, cost: folded.cost, costs: spentCosts(folded), tokens: folded.tokens },
         });
       }
       // What compaction did this step, for the model's answer to carry on the log.
@@ -620,7 +640,7 @@ export class AgentStepProcessor {
           principalOfRun(run),
         );
         messages = compacted.messages;
-        run.totalCost += compacted.cost;
+        addSpend(run, compacted);
         run.totalTokens += compacted.tokens;
         // More of the conversation was folded this step (reusing the cached
         // summary is not a compaction): the run's log says so, with the
@@ -635,12 +655,14 @@ export class AgentStepProcessor {
               folded: compacted.folded,
               foldedTotal,
               cost: compacted.cost,
+              costs: spentCosts(compacted),
               tokens: compacted.tokens,
             },
           });
           foldedThisStep = {
             contextSummary: run.workingMemory?.contextSummary ?? null,
             cost: compacted.cost,
+            costs: spentCosts(compacted),
             tokens: compacted.tokens,
             folded: compacted.folded,
             foldedTotal,
@@ -801,15 +823,18 @@ export class AgentStepProcessor {
             (chunk) => emitStreamChunk((type, data) => this.s.emitEvent(runId, type, data), run.currentStep, chunk),
           );
 
-      // Track cost and tokens
+      // Track cost and tokens. The answer's spend per currency (its
+      // `costs`, stored with it on the log, so a resumed step adds the
+      // same) goes into the run's totals, which this step's commit writes.
       const stepCost = llmResponse.cost || 0;
+      const stepCosts = spentCosts(llmResponse);
       const stepInputTokens = llmResponse.usage?.inputTokens || 0;
       const stepOutputTokens = llmResponse.usage?.outputTokens || 0;
       const stepTotalTokens = llmResponse.usage?.totalTokens || (stepInputTokens + stepOutputTokens);
 
-      run.totalCost += stepCost;
+      addSpend(run, stepCosts);
       run.totalTokens += stepTotalTokens;
-      chargeRole(run, acting, stepCost, stepTotalTokens);
+      chargeRole(run, acting, stepCosts, stepTotalTokens);
 
       // The answer goes on the log before anything acts on it, so a worker
       // that picks this step up does not ask (and pay) again. A write that
@@ -849,6 +874,7 @@ export class AgentStepProcessor {
           {
             currentStep: run.currentStep + 1,
             totalCost: run.totalCost,
+            costs: run.costs,
             totalTokens: run.totalTokens,
             createdAt: run.createdAt,
             workingMemory: run.workingMemory,
@@ -862,6 +888,7 @@ export class AgentStepProcessor {
         toolCalls: responseMessage.toolCalls?.map(tc => ({ id: tc.id, name: tc.name })),
         usage: { inputTokens: stepInputTokens, outputTokens: stepOutputTokens },
         cost: stepCost,
+        costs: stepCosts,
         // The model that answered, routed or pinned: a client shows it
         // beside the cost (the CLI's attribution line and --json).
         ...(llmResponse.model ? { model: llmResponse.model } : {}),
@@ -1029,6 +1056,7 @@ export class AgentStepProcessor {
                 input: { messageCount, toolCount: allToolDefs.length },
                 output: { status: 'sleeping', reason: toolCall.parameters?.reason, ...answeredBy(llmResponse, acting) },
                 cost: stepCost,
+                costs: stepCosts,
                 tokens: { input: stepInputTokens, output: stepOutputTokens },
                 duration: stepDuration,
                 timestamp: new Date().toISOString(),
@@ -1048,6 +1076,7 @@ export class AgentStepProcessor {
                 input: { messageCount, toolCount: allToolDefs.length },
                 output: { status: 'waiting_input', question: toolCall.parameters?.question, ...answeredBy(llmResponse, acting) },
                 cost: stepCost,
+                costs: stepCosts,
                 tokens: { input: stepInputTokens, output: stepOutputTokens },
                 duration: stepDuration,
                 timestamp: new Date().toISOString(),
@@ -1094,6 +1123,10 @@ export class AgentStepProcessor {
           if (subAgentId) {
             // tool.started was already emitted above (before built-in check)
             try {
+              // The child may spend what is left of this run's cap, in the
+              // currencies this run has a limit for (childBudget), and at
+              // most 50 cents of the organization's currency as before.
+              const allowed = childBudget(run, resolvedLimits);
               const subRun = await this.s.startRun(
                 subAgentId,
                 run.organizationId,
@@ -1102,7 +1135,9 @@ export class AgentStepProcessor {
                 {
                   parentRunId: run.id,
                   maxSteps: 20,
-                  maxCostCents: 50,
+                  maxCostCents: Math.min(50, allowed.maxCostCents),
+                  maxCostCentsByCurrency: allowed.maxCostCentsByCurrency,
+                  costCurrencies: allowed.costCurrencies,
                   // The child runs in this run's scope, unchanged.
                   principal: principalOfRun(run),
                 },
@@ -1112,6 +1147,9 @@ export class AgentStepProcessor {
               toolCall.result = subResult?.output || 'Sub-agent completed without output';
               toolCall.error = subResult?.error;
               toolCall.executionTime = Date.now() - toolExecStart;
+              // What the child spent is this run's spend too, per currency,
+              // added once by this step's commit (and by its log on resume).
+              addSpend(run, costsOf(subResult));
             } catch (err) {
               toolCall.error = `Sub-agent call failed: ${err.message}`;
               toolCall.executionTime = Date.now() - toolExecStart;
@@ -1389,11 +1427,14 @@ export class AgentStepProcessor {
               await this.s.messageRepository.save(toolMsg);
             }
 
+            // A tool that called a model (an LLM tool) spent: the run's total too.
+            addSpend(run, { cost: Number(toolResult.metadata?.cost) || 0, costs: toolResult.metadata?.costs ?? null });
             run.steps.push({
               type: 'tool_call',
               input: { tool: matchingTool.name, toolId: matchingTool.id, parameters: callParams },
               output: failedMachine ? { machineError: failedMachine } : toolResult.data,
               cost: toolResult.metadata?.cost || 0,
+              costs: spentCosts({ cost: toolResult.metadata?.cost, costs: toolResult.metadata?.costs }),
               duration: toolResult.executionTime,
               timestamp: new Date().toISOString(),
               error: toolResult.success ? undefined : toolResult.error,
@@ -1440,6 +1481,7 @@ export class AgentStepProcessor {
             input: { messageCount, toolCount: allToolDefs.length },
             output: { toolCalls: responseMessage.toolCalls.map((tc) => ({ name: tc.name, hasResult: !!tc.result })), ...answeredBy(llmResponse, acting) },
             cost: stepCost,
+            costs: stepCosts,
             tokens: { input: stepInputTokens, output: stepOutputTokens },
             duration: Date.now() - stepStart,
             timestamp: new Date().toISOString(),
@@ -1466,6 +1508,7 @@ export class AgentStepProcessor {
               ...answeredBy(llmResponse, acting),
             },
             cost: stepCost,
+            costs: stepCosts,
             tokens: { input: stepInputTokens, output: stepOutputTokens },
             duration: stepDuration,
             timestamp: new Date().toISOString(),
@@ -1501,6 +1544,7 @@ export class AgentStepProcessor {
             input: { messageCount, toolCount: allToolDefs.length },
             output: { status: 'sleeping', reason: 'the hosted workspace is starting', ...answeredBy(llmResponse, acting) },
             cost: stepCost,
+            costs: stepCosts,
             tokens: { input: stepInputTokens, output: stepOutputTokens },
             duration: stepDuration,
             timestamp: new Date().toISOString(),
@@ -1520,6 +1564,7 @@ export class AgentStepProcessor {
           input: { messageCount, toolCount: allToolDefs.length },
           output: { toolCalls: responseMessage.toolCalls.map(tc => ({ name: tc.name, hasResult: !!tc.result })), ...answeredBy(llmResponse, acting) },
           cost: stepCost,
+          costs: stepCosts,
           tokens: { input: stepInputTokens, output: stepOutputTokens },
           duration: stepDuration,
           timestamp: new Date().toISOString(),
@@ -1563,6 +1608,7 @@ export class AgentStepProcessor {
         // What the recorded final step says about the call that wrote it.
         let finalCall: FinalCall = {
           cost: stepCost,
+          costs: stepCosts,
           inputTokens: stepInputTokens,
           outputTokens: stepOutputTokens,
           routing: llmResponse.routing,
@@ -1595,6 +1641,7 @@ export class AgentStepProcessor {
               input: { messageCount, toolCount: allToolDefs.length },
               output: { status: 'escalated', content: finalContent.substring(0, 200), ...answeredBy(llmResponse, acting) },
               cost: stepCost,
+              costs: stepCosts,
               tokens: { input: stepInputTokens, output: stepOutputTokens },
               duration: checkDuration,
               timestamp: new Date().toISOString(),
@@ -1605,6 +1652,7 @@ export class AgentStepProcessor {
               input: { mode: 'cascade', policy: check.policy, checkers: check.checkers.length },
               output: { verdict: 'fail', escalateTo: team.main.key, failures: check.failures, ...checkedBy(check) },
               cost: check.cost,
+              costs: spentCosts(check),
               tokens: checkTokens(check),
               duration: checkDuration,
               timestamp: new Date().toISOString(),
@@ -1628,6 +1676,7 @@ export class AgentStepProcessor {
             input: { mode: 'cascade', policy: check.policy, checkers: check.checkers.length },
             output: { verdict: 'pass', failures: [], ...checkedBy(check) },
             cost: check.cost,
+            costs: spentCosts(check),
             tokens: checkTokens(check),
             duration: checkDuration,
             timestamp: new Date().toISOString(),
@@ -1694,6 +1743,7 @@ export class AgentStepProcessor {
               input: { messageCount, toolCount: allToolDefs.length },
               output: { status: 'revising', content: finalContent.substring(0, 200), ...answeredBy(llmResponse, acting) },
               cost: stepCost,
+              costs: stepCosts,
               tokens: { input: stepInputTokens, output: stepOutputTokens },
               duration: checkDuration,
               timestamp: new Date().toISOString(),
@@ -1704,6 +1754,7 @@ export class AgentStepProcessor {
               input: { mode: 'patch', policy: check.policy, checkers: check.checkers.length },
               output: { verdict: 'fail', revision: revisions + 1, failures: check.failures, checkers: checkerVerdicts(check), ...checkerNotesOf(check), ...checkedBy(check) },
               cost: check.cost,
+              costs: spentCosts(check),
               tokens: checkTokens(check),
               duration: checkDuration,
               timestamp: new Date().toISOString(),
@@ -1730,6 +1781,7 @@ export class AgentStepProcessor {
               ...checkedBy(check),
             },
             cost: check.cost,
+            costs: spentCosts(check),
             tokens: checkTokens(check),
             duration: checkDuration,
             timestamp: new Date().toISOString(),
@@ -1812,6 +1864,7 @@ export class AgentStepProcessor {
               input: { messageCount, toolCount: allToolDefs.length },
               output: { status: 'revising', content: finalContent.substring(0, 200), ...answeredBy(llmResponse, acting) },
               cost: stepCost,
+              costs: stepCosts,
               tokens: { input: stepInputTokens, output: stepOutputTokens },
               duration: verifyStepDuration,
               timestamp: new Date().toISOString(),
@@ -1822,6 +1875,7 @@ export class AgentStepProcessor {
               input: { policy: verifyPanel.policy, checkers: verifyPanel.checkers.length },
               output: { verdict: 'fail', revision: revisions + 1, failures: verifyPanel.failures, checkers: checkerVerdicts(verifyPanel), ...checkerNotesOf(verifyPanel) },
               cost: verifyPanel.cost,
+              costs: spentCosts(verifyPanel),
               tokens: checkTokens(verifyPanel),
               duration: verifyStepDuration,
               timestamp: new Date().toISOString(),
@@ -1860,6 +1914,7 @@ export class AgentStepProcessor {
               ...checkerNotesOf(verifyPanel),
             },
             cost: verifyPanel.cost,
+            costs: spentCosts(verifyPanel),
             tokens: checkTokens(verifyPanel),
             duration: verifyStepDuration,
             timestamp: new Date().toISOString(),
@@ -1916,6 +1971,7 @@ export class AgentStepProcessor {
             ...(finalCall.fallback ? { answerFallback: finalCall.fallback } : {}),
           },
           cost: finalCall.cost,
+          costs: spentCosts(finalCall),
           tokens: { input: finalCall.inputTokens, output: finalCall.outputTokens },
           duration: stepDuration,
           timestamp: new Date().toISOString(),
@@ -1959,6 +2015,7 @@ export class AgentStepProcessor {
             {
               steps: await this.stepsForPersist(run),
               totalCost: run.totalCost,
+              costs: costsOf(run),
               totalTokens: run.totalTokens,
               metadata: run.metadata,
               // The saves held during the run are written now (commitPending).
@@ -2139,7 +2196,7 @@ export class AgentStepProcessor {
     await writeRun(
       this.s.runRepository,
       { id: run.id, currentStep: expectedStep, ...heldBy(run) },
-      { totalCost: run.totalCost, totalTokens: run.totalTokens },
+      { totalCost: run.totalCost, costs: costsOf(run), totalTokens: run.totalTokens },
     );
     this.s.logger.log(`Run ${run.id} is ${live.status}; abandoning step ${expectedStep} instead of finishing it`);
     return live.status;
@@ -2172,7 +2229,7 @@ export class AgentStepProcessor {
     const retries = Number(run.workingMemory?.noAnswerRetries ?? 0);
     const reason = NO_ANSWER_REASONS[kind];
     const outOfRoom = !!checkRunLimits(
-      { currentStep: run.currentStep + 1, totalCost: run.totalCost, totalTokens: run.totalTokens, createdAt: run.createdAt, workingMemory: run.workingMemory },
+      { currentStep: run.currentStep + 1, totalCost: run.totalCost, costs: run.costs, totalTokens: run.totalTokens, createdAt: run.createdAt, workingMemory: run.workingMemory },
       call.resolvedLimits,
     );
     const retry = retries < NO_ANSWER_RETRIES && !outOfRoom;
@@ -2191,6 +2248,7 @@ export class AgentStepProcessor {
         ...answeredBy(llmResponse, acting),
       },
       cost: llmResponse.cost || 0,
+      costs: spentCosts(llmResponse),
       tokens: { input: llmResponse.usage?.inputTokens || 0, output: llmResponse.usage?.outputTokens || 0 },
       duration: stepDuration,
       timestamp: new Date().toISOString(),
@@ -2252,6 +2310,7 @@ export class AgentStepProcessor {
         ...answeredBy({ model: draftCall.model, routing: draftCall.routing }, acting),
       },
       cost: draftCall.cost,
+      costs: spentCosts(draftCall),
       tokens: { input: draftCall.inputTokens, output: draftCall.outputTokens },
       duration: draftDuration,
       timestamp: new Date().toISOString(),
@@ -2304,15 +2363,16 @@ export class AgentStepProcessor {
 
     const spent = {
       cost: response.cost || 0,
+      costs: spentCosts(response),
       inputTokens: response.usage?.inputTokens || 0,
       outputTokens: response.usage?.outputTokens || 0,
       routing: response.routing,
       model: response.model,
     };
     const spentTokens = response.usage?.totalTokens || spent.inputTokens + spent.outputTokens;
-    run.totalCost += spent.cost;
+    addSpend(run, spent);
     run.totalTokens += spentTokens;
-    chargeRole(run, acting, spent.cost, spentTokens);
+    chargeRole(run, acting, spent, spentTokens);
 
     const content = response.message?.content || '';
     if (!content.trim() && draft.trim()) return standIn('empty', undefined, spent);
@@ -2513,7 +2573,7 @@ export class AgentStepProcessor {
 
     // Charged to the run like any other step: extract()'s model calls, and
     // every tool call the script made against the run's tool-call budget.
-    run.totalCost += outcome.extractCost;
+    addSpend(run, outcome.extractCosts ?? { USD: outcome.extractCost });
     run.totalTokens += outcome.extractTokens;
     run.toolCallCount = (run.toolCallCount ?? 0) + outcome.calls.filter((c) => c.op === 'tool' || c.op === 'call').length;
     if (Object.keys(outcome.grantsUsed).length) {
@@ -2666,11 +2726,14 @@ export class AgentStepProcessor {
           msg.runId = run.id;
           await this.s.messageRepository.save(msg);
         }
+        // A tool that called a model (an LLM tool) spent: the run's total too.
+        addSpend(run, { cost: Number(result.metadata?.cost) || 0, costs: result.metadata?.costs ?? null });
         run.steps.push({
           type: 'tool_call',
           input: { tool: call.toolName, toolId: call.toolId, parameters: call.parameters },
           output: failure ? { machineError: failure } : result.data,
           cost: result.metadata?.cost || 0,
+          costs: spentCosts({ cost: result.metadata?.cost, costs: result.metadata?.costs }),
           duration: Date.now() - started,
           timestamp: new Date().toISOString(),
           error: result.success ? undefined : result.error,
@@ -3072,11 +3135,14 @@ export class AgentStepProcessor {
           msg.runId = run.id;
           await this.s.messageRepository.save(msg);
         }
+        // A tool that called a model (an LLM tool) spent: the run's total too.
+        addSpend(run, { cost: Number(result.metadata?.cost) || 0, costs: result.metadata?.costs ?? null });
         run.steps.push({
           type: 'tool_call',
           input: { tool: call.toolName, toolId: call.toolId, parameters: call.parameters, approvalId: call.approvalId },
           output: result.data,
           cost: result.metadata?.cost || 0,
+          costs: spentCosts({ cost: result.metadata?.cost, costs: result.metadata?.costs }),
           duration: Date.now() - started,
           timestamp: new Date().toISOString(),
           error: result.success ? undefined : result.error,
@@ -3123,6 +3189,9 @@ export class AgentStepProcessor {
         status: run.status,
         currentStep: run.currentStep,
         totalCost: run.totalCost,
+        // The run's spend per currency, behind the same fence as totalCost:
+        // a step processed twice lands it once (common/money.ts).
+        costs: costsOf(run),
         totalTokens: run.totalTokens,
         // The tool-call ledger, persisted with everything else the step
         // advanced. Held only in memory it would reset to the row's value
@@ -3201,6 +3270,7 @@ export class AgentStepProcessor {
     return {
       steps: run.steps.length,
       cost: run.totalCost ?? 0,
+      costs: costsOf(run),
       tokens: run.totalTokens ?? 0,
       toolCalls: run.toolCallCount ?? 0,
       workingMemory: run.workingMemory,
@@ -3243,6 +3313,7 @@ export class AgentStepProcessor {
       },
       steps: stored,
       cost: (run.totalCost ?? 0) - mark.cost,
+      costs: subtractCosts(costsOf(run), mark.costs),
       tokens: (run.totalTokens ?? 0) - mark.tokens,
       toolCalls: (run.toolCallCount ?? 0) - mark.toolCalls,
       ...(run.workingMemory !== mark.workingMemory ? { workingMemory: run.workingMemory ?? null } : {}),
@@ -3263,7 +3334,8 @@ export class AgentStepProcessor {
     toolCall.executionTime = made.call?.executionTime;
     toolCall.cached = made.call?.cached;
     if (Array.isArray(made.steps)) run.steps.push(...made.steps);
-    run.totalCost = (run.totalCost ?? 0) + (Number(made.cost) || 0);
+    // What the call spent, per currency, as the log has it (an older entry carries only its USD figure).
+    addSpend(run, { cost: Number(made.cost) || 0, costs: made.costs ?? null });
     run.totalTokens = (run.totalTokens ?? 0) + (Number(made.tokens) || 0);
     run.toolCallCount = (run.toolCallCount ?? 0) + (Number(made.toolCalls) || 0);
     if ('workingMemory' in made) run.workingMemory = made.workingMemory;
@@ -3340,10 +3412,10 @@ export class AgentStepProcessor {
       run.organizationId,
       principalOfRun(run),
     );
-    run.totalCost += panel.cost;
+    addSpend(run, panel);
     run.totalTokens += panel.tokens;
     // The check's spend is a line of "Cost by role", like a strategy's checker.
-    chargeRole(run, ANSWER_CHECK_ROLE, panel.cost, panel.tokens);
+    chargeRole(run, ANSWER_CHECK_ROLE, panel, panel.tokens);
     return panel;
   }
 
@@ -3558,9 +3630,9 @@ export class AgentStepProcessor {
       run.organizationId,
       principalOfRun(run),
     );
-    run.totalCost += panel.cost;
+    addSpend(run, panel);
     run.totalTokens += panel.tokens;
-    chargeRole(run, ANSWER_CHECK_ROLE, panel.cost, panel.tokens);
+    chargeRole(run, ANSWER_CHECK_ROLE, panel, panel.tokens);
 
     run.steps.push({
       type: 'verify',
@@ -3568,6 +3640,7 @@ export class AgentStepProcessor {
       input: { mode: 'mid_loop', policy: panel.policy, checkers: panel.checkers.length },
       output: { verdict: panel.verdict, advisory: true, failures: panel.failures, checkers: checkerVerdicts(panel), ...checkerNotesOf(panel) },
       cost: panel.cost,
+      costs: spentCosts(panel),
       tokens: checkTokens(panel),
       timestamp: new Date().toISOString(),
     });

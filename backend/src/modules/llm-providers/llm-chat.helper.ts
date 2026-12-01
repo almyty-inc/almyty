@@ -24,7 +24,7 @@ import { assertModelAllowed } from './allowed-models';
 import { ExecutionAccessService, type ExecutionPrincipal, asPrincipal } from '../../common/authorization/execution-access.service';
 import { withCurrentTime } from '../../common/utils/current-time';
 import { OrganizationTimeZoneService } from './organization-time-zone.service';
-import { Charge, usdPart } from '../../common/money';
+import { Charge, chargeCosts, usdPart } from '../../common/money';
 
 @Injectable()
 export class LlmChatHelper {
@@ -254,6 +254,7 @@ export class LlmChatHelper {
         inputTokens: response.usage.inputTokens,
         outputTokens: response.usage.outputTokens,
         cost: response.cost * 100,
+        costs: response.costs,
         toolCall: hasToolCalls,
         toolCallSuccess: hasToolCalls,
       });
@@ -263,6 +264,7 @@ export class LlmChatHelper {
       await this.stats.bumpProviderStats(provider.id, {
         tokens: response.usage.totalTokens,
         cost: response.cost * 100,
+        costs: response.costs,
         success: true,
       });
 
@@ -468,6 +470,8 @@ export class LlmChatHelper {
         request = { ...request, model: await this.defaultModels.resolve(provider) };
       }
       assertModelAllowed(provider, request.model);
+      // A model priced in a currency no spending limit here covers is refused before the call.
+      this.runner.assertPricedWithinLimits?.(provider, request.model);
       // The files a message refers to, as this model can read them.
       request = await this.runner.resolveAttachments(organizationId, provider, request);
       // As much room to write as the model has, unless the call says less (output-limit.ts).
@@ -509,12 +513,10 @@ export class LlmChatHelper {
       }
       }
 
-      // The full price, in its own currency; one in another currency than
-      // USD is recorded per currency (CostLedgerService), never in a USD total.
-      if (streamCharge) {
-        response.charge = streamCharge;
-        await this.runner.recordCharge?.(streamCharge, provider, session);
-      }
+      // The full price in its own currency, and the same as a map, the
+      // shape every total adds up (common/money.ts).
+      if (streamCharge) response.charge = streamCharge;
+      response.costs = chargeCosts(streamCharge ?? { amount: response.cost || 0, currency: 'USD' });
       // Save final message to database
       const message = this.messageRepository.create({
         conversationId: session.id,
@@ -540,6 +542,7 @@ export class LlmChatHelper {
         inputTokens: response.usage.inputTokens,
         outputTokens: response.usage.outputTokens,
         cost: response.cost * 100,
+        costs: response.costs,
         toolCall: hasToolCalls,
         toolCallSuccess: hasToolCalls,
       });
@@ -548,6 +551,7 @@ export class LlmChatHelper {
       await this.stats.bumpProviderStats(provider.id, {
         tokens: response.usage.totalTokens,
         cost: response.cost * 100,
+        costs: response.costs,
         success: true,
       });
 

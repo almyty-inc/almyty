@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { mergeCosts } from '../../common/money';
+import { addCosts, otherThanUsd } from '../../common/money';
+import { sumCostSql } from '../../common/cost-sql';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -184,7 +185,7 @@ export class AnalyticsSummariesHelper {
         .catch(() => 0),
       this.agentRunRepository
         .createQueryBuilder('run')
-        .select('SUM(run.totalCost)', 'total')
+        .select(sumCostSql('run', 'USD'), 'total')
         .where('run.organizationId = :orgId', { orgId: organizationId })
         .andWhere(AGENT_RUN_IN_VIEWER_SCOPE, { privateViewerId: callerId ?? null })
         .andWhere('run.createdAt >= :since', { since: last7d })
@@ -198,7 +199,7 @@ export class AnalyticsSummariesHelper {
         .addSelect("SUM(CASE WHEN run.status = 'completed' THEN 1 ELSE 0 END)", 'completed')
         .addSelect("SUM(CASE WHEN run.status = 'failed' THEN 1 ELSE 0 END)", 'failed')
         .addSelect('AVG(run.executionTime)', 'avgDuration')
-        .addSelect('SUM(run.totalCost)', 'cost')
+        .addSelect(sumCostSql('run', 'USD'), 'cost')
         .where('run.organizationId = :orgId', { orgId: organizationId })
         .andWhere(AGENT_RUN_IN_VIEWER_SCOPE, { privateViewerId: callerId ?? null })
         .andWhere('run.createdAt >= :since', { since: last7d })
@@ -224,22 +225,22 @@ export class AnalyticsSummariesHelper {
 
     // Spend in other currencies than USD, per currency, never added to the
     // dollar figures above (common/money.ts). Only the runs that have any.
-    const foreign: Array<{ agentId: string; nonUsdCost: Record<string, number> | string | null }> = await this.agentRunRepository
+    const foreign: Array<{ agentId: string; costs: Record<string, number> | string | null }> = await this.agentRunRepository
       .createQueryBuilder('run')
       .select('run.agentId', 'agentId')
-      .addSelect('run.nonUsdCost', 'nonUsdCost')
+      .addSelect('run.costs', 'costs')
       .where('run.organizationId = :orgId', { orgId: organizationId })
       .andWhere(AGENT_RUN_IN_VIEWER_SCOPE, { privateViewerId: callerId ?? null })
       .andWhere('run.createdAt >= :since', { since: last7d })
-      .andWhere(`run."nonUsdCost" <> '{}'::jsonb`)
+      .andWhere(`(run."costs" - 'USD') <> '{}'::jsonb`)
       .getRawMany()
       .catch(() => []);
     let otherCurrencyCost: Record<string, number> = {};
     const otherByAgent = new Map<string, Record<string, number>>();
     for (const row of foreign) {
-      const map = typeof row.nonUsdCost === 'string' ? JSON.parse(row.nonUsdCost) : row.nonUsdCost ?? {};
-      otherCurrencyCost = mergeCosts(otherCurrencyCost, map);
-      otherByAgent.set(row.agentId, mergeCosts(otherByAgent.get(row.agentId), map));
+      const map = otherThanUsd(row.costs as any);
+      otherCurrencyCost = addCosts(otherCurrencyCost, map);
+      otherByAgent.set(row.agentId, addCosts(otherByAgent.get(row.agentId), map));
     }
 
     return {

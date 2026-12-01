@@ -139,12 +139,17 @@ export interface VisitorLimits {
   perUserRateLimit?: number | null;
   /** Messages per hour per IP address. */
   perIpRateLimit?: number | null;
-  /** Spend per UTC day, in cents, across every visitor. */
+  /** Spend per UTC day, in cents of the organization's currency, across every visitor. */
   dailySpendCapCents?: number | null;
-  /** Spend per UTC month, in cents. */
+  /** Spend per UTC month, in cents of the organization's currency. */
   monthlySpendCapCents?: number | null;
+  /**
+   * Spend ceilings in other currencies, cents of each ({ EUR: {...} }).
+   * A channel with any ceiling answers only with models priced in a
+   * currency it has one for (common/cost-caps.ts).
+   */
+  spendCapsByCurrency?: Record<string, { dailySpendCapCents?: number | null; monthlySpendCapCents?: number | null }> | null;
 }
-
 /** What visitors may do with their own data, and how long it is kept. */
 export interface VisitorPrivacy {
   /** Days to keep visitor conversations. Null means the organization policy; it can only shorten it. */

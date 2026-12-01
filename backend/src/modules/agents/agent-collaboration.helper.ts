@@ -6,6 +6,9 @@ import { AgentRun, AgentRunStatus } from '../../entities/agent-run.entity';
 import { Agent } from '../../entities/agent.entity';
 import { batchAsync } from '../../common/utils/batch-async';
 import { principalOfRun } from '../../common/authorization/execution-access.service';
+import { Costs, addCosts, addSpend, costsOf, spentCosts } from '../../common/money';
+import { capOf, capTrip, describeCapTrip } from '../../common/cost-caps';
+import { organizationCurrencyOf } from './run-limits';
 import { AgentRuntimeService } from './agent-runtime.service';
 import { notDone, runStateOf, writeRun } from './run-event-writer';
 import { heldBy } from './run-lease';
@@ -27,7 +30,9 @@ interface ParticipantLimits {
 /** What one participant produced. */
 export interface ParticipantResult {
   output: string;
+  /** USD; `costs` is the spend per currency (common/money.ts). */
   cost: number;
+  costs?: Costs;
   tokens: number;
   label: string;
 }
@@ -152,7 +157,7 @@ export class AgentCollaborationHelper {
 
     let currentInput = orchestratorResult?.output ? asText(orchestratorResult.output) : inputText;
     outputs.push({ participant: { kind: 'agent', agentId: agent.id, role: 'orchestrator' }, label: 'orchestrator', output: currentInput });
-    run.totalCost += orchestratorResult?.totalCost || 0;
+    addSpend(run, costsOf(orchestratorResult));
     run.totalTokens += orchestratorResult?.totalTokens || 0;
 
     // Step 2: each participant in order, piping output → input. The cost
@@ -162,7 +167,7 @@ export class AgentCollaborationHelper {
       if (await this.stopOnCostLimit(run, collab, participantLabel(p), stepStart)) return 'done';
       const result = await this.runParticipant(run, collab, p, currentInput, LIMITS_MAIN);
       outputs.push({ participant: describeParticipant(p), label: result.label, output: result.output });
-      run.totalCost += result.cost;
+      addSpend(run, result);
       run.totalTokens += result.tokens;
       currentInput = result.output;
     }
@@ -204,7 +209,7 @@ export class AgentCollaborationHelper {
     );
 
     for (const r of results) {
-      run.totalCost += r.cost;
+      addSpend(run, r);
       run.totalTokens += r.tokens;
     }
 
@@ -217,7 +222,7 @@ export class AgentCollaborationHelper {
       if (await this.stopOnCostLimit(run, collab, 'the judge', stepStart)) return 'done';
       const judged = await this.runParticipant(run, collab, collab.judge, judgeInput, LIMITS_SHORT, 'judge');
       finalOutput = judged.output || 'Judge failed to produce output';
-      run.totalCost += judged.cost;
+      addSpend(run, judged);
       run.totalTokens += judged.tokens;
     } else {
       finalOutput = results.map((r, i) => `[Participant ${i + 1} - ${r.label}]: ${r.output}`).join('\n\n');
@@ -290,21 +295,21 @@ export class AgentCollaborationHelper {
     // the parent, or losers that already burned tokens are invisible to the
     // budget. Agent racers report through their run row; a model racer
     // counts if its call finished (an aborted call reports nothing).
-    let raceTotalCost = 0;
+    let raceCosts: Costs = {};
     let raceTotalTokens = 0;
     for (const h of handles) {
       if (h.runId) {
         try {
           const finalRun = await this.runRepository.findOne({ where: { id: h.runId } });
           if (finalRun) {
-            raceTotalCost += finalRun.totalCost || 0;
+            raceCosts = addCosts(raceCosts, costsOf(finalRun));
             raceTotalTokens += finalRun.totalTokens || 0;
           }
         } catch (_) { /* best effort */ }
       } else {
         const settled = await h.result.then((r) => r, () => null);
         if (settled) {
-          raceTotalCost += settled.cost;
+          raceCosts = addCosts(raceCosts, spentCosts(settled));
           raceTotalTokens += settled.tokens;
         }
       }
@@ -312,7 +317,7 @@ export class AgentCollaborationHelper {
 
     run.output = winner.output || 'No output from winning participant';
     run.status = AgentRunStatus.COMPLETED;
-    run.totalCost += raceTotalCost;
+    addSpend(run, raceCosts);
     run.totalTokens += raceTotalTokens;
 
     const stepDuration = Date.now() - stepStart;
@@ -373,7 +378,7 @@ export class AgentCollaborationHelper {
           participant: describeParticipant(collab.participants[i]),
           output: result.output || 'No response',
         });
-        run.totalCost += result.cost;
+        addSpend(run, result);
         run.totalTokens += result.tokens;
       });
     }
@@ -388,7 +393,7 @@ export class AgentCollaborationHelper {
       if (await this.stopOnCostLimit(run, collab, 'the judge', stepStart)) return 'done';
       const judged = await this.runParticipant(run, collab, collab.judge, judgeInput, LIMITS_SHORT, 'judge');
       finalOutput = judged.output || 'Judge failed to produce output';
-      run.totalCost += judged.cost;
+      addSpend(run, judged);
       run.totalTokens += judged.tokens;
     } else {
       // No judge — return the last round's responses
@@ -462,6 +467,7 @@ export class AgentCollaborationHelper {
       const result = this.runtime.waitForRun(subRun.id, limits.timeoutMs).then((r) => ({
         output: r?.output ? asText(r.output) : 'No output',
         cost: r?.totalCost || 0,
+        costs: costsOf(r),
         tokens: r?.totalTokens || 0,
         label,
       }));
@@ -471,6 +477,7 @@ export class AgentCollaborationHelper {
     const result = this.callModel(run, collab, p, input, limits.timeoutMs, signal, defaultRole).then((response) => ({
       output: response?.message?.content || 'No output',
       cost: response?.cost || 0,
+      costs: spentCosts(response),
       tokens: response?.usage?.totalTokens || 0,
       label,
     }));
@@ -567,17 +574,20 @@ export class AgentCollaborationHelper {
     stepStart: number,
   ): Promise<boolean> {
     const limit = collab.rules?.maxTotalCost;
-    if (!limit || (run.totalCost || 0) < limit) return false;
+    if (!limit) return false;
+    // Whole units of the organization's currency, held per currency; spend
+    // in any other currency counts as over (common/cost-caps.ts).
+    const currency = await organizationCurrencyOf(this.runRepository.manager, run.organizationId);
+    const over = capTrip(costsOf(run), capOf(limit * 100, currency), { inclusive: true });
+    if (!over) return false;
 
-    const error =
-      `Collaboration total cost limit reached ($${(run.totalCost || 0).toFixed(2)} >= $${limit}); ` +
-      `stopped before ${next}`;
+    const error = `Collaboration total cost limit reached (${describeCapTrip(over)}); stopped before ${next}`;
     const stepDuration = Date.now() - stepStart;
     run.steps.push({
       type: 'collaboration_cost_limit',
       error,
       input: { strategy: collab.strategy, next },
-      output: { totalCost: run.totalCost, maxTotalCost: limit },
+      output: { totalCost: run.totalCost, costs: costsOf(run), maxTotalCost: limit, currency },
       duration: stepDuration,
       timestamp: new Date().toISOString(),
     });

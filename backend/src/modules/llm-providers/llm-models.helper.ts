@@ -618,6 +618,23 @@ export class LlmModelsHelper {
   }
 
   /**
+   * The currency a call to this model would be priced in, or null when the
+   * model has no known price. What a spending limit's currency gate reads
+   * before the call (common/cost-caps.ts).
+   */
+  pricedCurrency(provider: LlmProvider, requestedModel?: string): string | null {
+    const configured = provider.configuration?.model || '';
+    const model = (requestedModel || configured).toLowerCase();
+    const modelInfo = provider.metadata?.modelInfo;
+    if (modelInfo?.inputTokenCost && modelInfo?.outputTokenCost && model === configured.toLowerCase()) {
+      return normaliseCurrency(modelInfo.currency);
+    }
+    const pricing = this.getModelPricing(model, provider.type);
+    if (!pricing || (!pricing.input && !pricing.output)) return null;
+    return normaliseCurrency(pricing.currency);
+  }
+
+  /**
    * Price for a (model, providerType) pair per 1K tokens, with its
    * currency: the feed's quote when it has one (feed prices are per 1M,
    * hence the division), else the offline seed table. Identical to the

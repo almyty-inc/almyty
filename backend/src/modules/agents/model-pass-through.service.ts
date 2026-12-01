@@ -1,5 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import { Charge, addNonUsd, normaliseCurrency, usdPart } from '../../common/money';
+import { Charge, chargeCosts, normaliseCurrency, usdPart } from '../../common/money';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import type { Request, Response } from 'express';
@@ -238,10 +238,10 @@ export class ModelPassThroughService {
         stream,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
-        // Dollars only; a card priced in another currency is recorded in
-        // its own currency beside it, never converted (common/money.ts).
-        totalCost: usdPart(charge),
-        nonUsdCost: addNonUsd({}, charge),
+        // The price per currency, never converted; totalCost is its USD
+        // entry for the older reads (common/money.ts).
+        totalCost: cost,
+        costs: chargeCosts(charge),
         durationMs,
       });
     } catch (err: any) {

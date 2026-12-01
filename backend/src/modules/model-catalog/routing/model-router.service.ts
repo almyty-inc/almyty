@@ -16,6 +16,7 @@ import { AccessPolicyService } from '../../../common/authorization/access-policy
 import { assertModelAllowed, providerAllowsModel } from '../../llm-providers/allowed-models';
 import { GONE_REASONS, MODEL_CHANGE_LISTENER, type ModelChangeListener } from '../notices/model-change';
 import { noCreditsError, withdrawCheckedCard } from '../readiness';
+import { organizationCurrencyOf } from '../../agents/run-limits';
 
 /** Why a plan leaves out a model: its connection's owner unticked it. */
 function notAllowedReason(connectionName: string): string {
@@ -112,7 +113,9 @@ export class ModelRouterService {
     // pin or a fallback entry naming that model id finds the copy another
     // connection allows instead of stopping at the hidden one.
     const hidden = await this.hiddenByConnection(organizationId, cards);
-    const { candidates, rejected } = selectCandidates(cards.filter((c) => !hidden.has(c.id)), policy);
+    // Ranked and limited in the organization's currency unless the policy names one.
+    const currency = policy.currency ?? (await organizationCurrencyOf(this.models.manager, organizationId));
+    const { candidates, rejected } = selectCandidates(cards.filter((c) => !hidden.has(c.id)), { ...policy, currency });
     for (const [modelId, reason] of hidden) rejected.push({ modelId, reason });
     const resolved: ResolvedCandidate[] = [];
     for (const c of candidates) {

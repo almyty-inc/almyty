@@ -21,8 +21,9 @@ import { safeErrorBody, safeErrorMessage } from './llm-providers.service';
 import { LlmModelsHelper, priceWith } from './llm-models.helper';
 import { DefaultModelResolver } from './default-model.resolver';
 import { ModelNotFoundError, ProviderOutOfCreditsError, isModelNotFoundResponse, isOutOfCredits, isOutOfCreditsResponse, retryAfterMs, vendorMessage } from './model-errors';
-import { CostLedgerService } from './cost-ledger.service';
-import { Charge, usdPart } from '../../common/money';
+import { Charge, chargeCosts, usdPart } from '../../common/money';
+import { assertCostGates, gateCurrencies } from '../../common/cost-caps';
+import { getRequestContext } from '../../common/request-context';
 
 /** The longest a vendor's Retry-After may ask a call to wait before it is retried, rather than failed. */
 export const MAX_RETRY_AFTER_MS = 20_000;
@@ -74,8 +75,6 @@ export class LlmChatRunnerHelper {
     // The model card's output limit for a call that names none. Optional
     // for hand-built specs; the module wires it.
     @Optional() private readonly outputLimits?: OutputLimitResolver,
-    // Where a charge in another currency than USD is recorded.
-    @Optional() private readonly costLedger?: CostLedgerService,
   ) {}
 
   /**
@@ -112,7 +111,7 @@ export class LlmChatRunnerHelper {
     }
     const { routing, ...plain } = request;
     const acting = principal ?? asPrincipal(session.userId ?? null);
-    const plan = await this.router.plan(organizationId, routing, acting);
+    const plan = await this.router.plan(organizationId, this.routingWithinLimits(routing ?? {}), acting);
     if (plan.candidates.length === 0) throw new NoRouteError(plan.rejected);
 
     const tried: Array<{ modelId: string; reason: string }> = [];
@@ -156,7 +155,7 @@ export class LlmChatRunnerHelper {
     if (!this.router) {
       throw new BadRequestException({ code: 'ROUTING_UNAVAILABLE', message: 'Model routing is not available in this deployment' });
     }
-    const plan = await this.router.plan(organizationId, request.routing ?? {}, principal);
+    const plan = await this.router.plan(organizationId, this.routingWithinLimits(request.routing ?? {}), principal);
     if (plan.candidates.length === 0) throw new NoRouteError(plan.rejected);
     return { provider: plan.candidates[0].provider, candidate: plan.candidates[0], rejected: plan.rejected };
   }
@@ -356,17 +355,34 @@ export class LlmChatRunnerHelper {
     throw lastError;
   }
 
-  /** Record a call's charge per currency (a USD one, or none, is a no-op). For paths that bypass dispatchProviderCall, such as streaming. */
-  async recordCharge(charge: Charge | undefined, provider: LlmProvider, session?: Conversation | null): Promise<void> {
-    await this.costLedger?.record(charge, { providerId: provider.id, conversationId: session?.id });
+  /**
+   * Refuse, before anything is sent, a model priced in a currency no
+   * spending limit of this scope covers (common/cost-caps.ts: a run's or a
+   * channel's limits). An unpriced model passes, as it always has. Called
+   * on every path that reaches a vendor, streaming included.
+   */
+  assertPricedWithinLimits(provider: LlmProvider, model: string | undefined): void {
+    const gates = getRequestContext()?.costGates;
+    if (!gates?.length) return;
+    const wanted = model || provider.configuration?.model || provider.name;
+    const currency = typeof this.modelsHelper.pricedCurrency === 'function' ? this.modelsHelper.pricedCurrency(provider, model) : null;
+    assertCostGates(wanted, currency, gates);
   }
+
+  /** A routing policy narrowed to the currencies this scope's spending limits allow. */
+  routingWithinLimits<T extends Record<string, any>>(routing: T): T {
+    const allowed = gateCurrencies(getRequestContext()?.costGates);
+    return allowed ? { ...routing, allowedCurrencies: allowed } : routing;
+  }
+
   /**
    * Dispatch call to the appropriate provider-specific method.
    *
    * The call is priced in the currency its price is in (priceCall). The
-   * response's `cost` is the USD part, which is what every cost column
-   * adds up; `charge` is the full price; a charge in another currency is
-   * recorded per currency by the cost ledger, never added to a USD total.
+   * response's `cost` is the USD part, kept for the older dollar columns;
+   * `charge` is the full price and `costs` the same as a per-currency map,
+   * which is what every total adds up (common/money.ts). Nothing here
+   * writes a total: the caller adds the response to its own.
    */
   async dispatchProviderCall(
     provider: LlmProvider,
@@ -375,6 +391,7 @@ export class LlmChatRunnerHelper {
     tools: Tool[],
     startTime: number,
   ): Promise<ChatResponse> {
+    this.assertPricedWithinLimits(provider, request.model);
     let charge: Charge | undefined;
     // Price the call on the model that actually goes on the wire
     // (requireModel: request.model wins over the provider's configured
@@ -385,10 +402,8 @@ export class LlmChatRunnerHelper {
       return usdPart(charge);
     };
     const response = await this.dispatchPriced(provider, request, session, tools, startTime, costFn);
-    if (charge) {
-      response.charge = charge;
-      await this.costLedger?.record(charge, { providerId: provider.id, conversationId: session?.id });
-    }
+    if (charge) response.charge = charge;
+    response.costs = chargeCosts(charge ?? { amount: response.cost || 0, currency: 'USD' });
     return response;
   }
 

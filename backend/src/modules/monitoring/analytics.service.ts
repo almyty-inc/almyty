@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { mergeCosts } from '../../common/money';
+import { addCosts, costsInCents, otherThanUsd } from '../../common/money';
+import { sumCostSql } from '../../common/cost-sql';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { RequestLog } from '../../entities/request-log.entity';
@@ -153,23 +154,23 @@ export class AnalyticsService {
         .catch(() => 0),
       sessions(last24h).getCount().catch(() => 0),
       sessions(last7d)
-        .select('SUM(session.totalCost)', 'total')
+        .select(sumCostSql('session', 'USD', 'cents'), 'total')
         .getRawOne()
         .then(r => parseFloat(r?.total || '0'))
         .catch(() => 0),
     ]);
     // Chat spend in other currencies than USD, per currency, in cents of
     // each; never added to llmCostCents (common/money.ts).
-    const foreignSessions: Array<{ nonUsdCost: Record<string, number> | string | null }> = await sessions(last7d)
-      .select('session.nonUsdCost', 'nonUsdCost')
-      .andWhere(`session."nonUsdCost" <> '{}'::jsonb`)
+    const foreignSessions: Array<{ costs: Record<string, number> | string | null }> = await sessions(last7d)
+      .select('session.costs', 'costs')
+      .andWhere(`(session."costs" - 'USD') <> '{}'::jsonb`)
       .getRawMany()
       .catch(() => []);
     let llmOther: Record<string, number> = {};
     for (const row of foreignSessions ?? []) {
-      llmOther = mergeCosts(llmOther, typeof row.nonUsdCost === 'string' ? JSON.parse(row.nonUsdCost) : row.nonUsdCost);
+      llmOther = addCosts(llmOther, otherThanUsd(row.costs as any));
     }
-    const llmOtherCurrencyCents = Object.fromEntries(Object.entries(llmOther).map(([c, v]) => [c, Math.round(v * 10000) / 100]));
+    const llmOtherCurrencyCents = costsInCents(llmOther);
 
     return {
       last24h: {
@@ -182,7 +183,8 @@ export class AnalyticsService {
       last7d: {
         requests: totalRequests7d,
         toolExecutions: totalToolExecs7d,
-        llmCostCents: Math.round(llmCost7d * 100) / 100,
+        // Whole dollars from the conversations' costs maps, as cents.
+        llmCostCents: Math.round(llmCost7d * 10000) / 100,
         llmOtherCurrencyCents,
       },
     };
@@ -405,7 +407,7 @@ export class AnalyticsService {
       .addSelect('SUM(session.messageCount)', 'totalMessages')
       .addSelect('SUM(session.totalInputTokens)', 'totalInputTokens')
       .addSelect('SUM(session.totalOutputTokens)', 'totalOutputTokens')
-      .addSelect('SUM(session.totalCost)', 'totalCostDollars')
+      .addSelect(sumCostSql('session', 'USD', 'cents'), 'totalCostDollars')
       .addSelect('SUM(session.toolCalls)', 'totalToolCalls')
       .where('session.organizationId = :orgId', { orgId: organizationId })
       .andWhere(`(session.providerId IS NULL OR ${inViewerScopeProvider('session."providerId"')})`, { privateViewerId: callerId })
@@ -415,23 +417,20 @@ export class AnalyticsService {
 
     // A provider charging in another currency than USD: its spend per
     // currency, in cents of each, beside the USD cents (common/money.ts).
-    const foreign: Array<{ providerId: string | null; nonUsdCost: Record<string, number> | string | null }> = await this.conversationRepository
+    const foreign: Array<{ providerId: string | null; costs: Record<string, number> | string | null }> = await this.conversationRepository
       .createQueryBuilder('session')
       .select('session.providerId', 'providerId')
-      .addSelect('session.nonUsdCost', 'nonUsdCost')
+      .addSelect('session.costs', 'costs')
       .where('session.organizationId = :orgId', { orgId: organizationId })
       .andWhere(`(session.providerId IS NULL OR ${inViewerScopeProvider('session."providerId"')})`, { privateViewerId: callerId })
       .andWhere('session.createdAt >= :since', { since })
-      .andWhere(`session."nonUsdCost" <> '{}'::jsonb`)
+      .andWhere(`(session."costs" - 'USD') <> '{}'::jsonb`)
       .getRawMany()
       .catch(() => []);
     const otherByProvider = new Map<string | null, Record<string, number>>();
     for (const row of foreign ?? []) {
-      const map = typeof row.nonUsdCost === 'string' ? JSON.parse(row.nonUsdCost) : row.nonUsdCost;
-      otherByProvider.set(row.providerId, mergeCosts(otherByProvider.get(row.providerId), map));
+      otherByProvider.set(row.providerId, addCosts(otherByProvider.get(row.providerId), otherThanUsd(row.costs as any)));
     }
-    const centsOf = (map: Record<string, number> | undefined) =>
-      Object.fromEntries(Object.entries(map ?? {}).map(([c, v]) => [c, Math.round(v * 10000) / 100]));
 
     return sessions.map(s => ({
       providerId: s.providerId,
@@ -439,12 +438,12 @@ export class AnalyticsService {
       totalMessages: parseInt(s.totalMessages, 10),
       totalInputTokens: parseInt(s.totalInputTokens, 10),
       totalOutputTokens: parseInt(s.totalOutputTokens, 10),
-      // Conversation.totalCost is dollars (SpendService documents the
-      // same for AgentRun.totalCost and multiplies by 100 to get cents).
-      // The field is named cents and the LLM analytics tab divides by
-      // 100 before rendering, so cents is what it has to carry.
+      // The USD entry of the conversations' `costs` maps, whole dollars
+      // (common/cost-sql.ts reads an older row's totalCost, which on a
+      // conversation is cents, as cents). The field is named cents and the
+      // LLM analytics tab divides by 100 before rendering.
       totalCostCents: Math.round(parseFloat(s.totalCostDollars || '0') * 100),
-      otherCurrencyCents: centsOf(otherByProvider.get(s.providerId)),
+      otherCurrencyCents: costsInCents(otherByProvider.get(s.providerId)),
       totalToolCalls: parseInt(s.totalToolCalls, 10),
     }));
   }
