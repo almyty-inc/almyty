@@ -5,6 +5,8 @@ import {
 	RunFailedError,
 	agentOptions,
 	appBaseUrl,
+	inputFromFields,
+	inputFromJson,
 	listAgents,
 	mapRun,
 	outputText,
@@ -73,6 +75,62 @@ describe('startRequest', () => {
 		expect(startRequest(BASE, { ...WORKFLOW, id: 'a/b' }, 'x').url).toBe(
 			'https://api.example.test/agents/a%2Fb/invoke',
 		);
+	});
+
+	it('invokes a workflow agent with fields as the input object itself, so steps read {{input.amount}}', () => {
+		expect(startRequest(BASE, WORKFLOW, { amount: 120, tag: 'travel' })).toEqual({
+			method: 'POST',
+			url: 'https://api.example.test/agents/w-1/invoke',
+			body: { input: { amount: 120, tag: 'travel' } },
+			json: true,
+		});
+	});
+
+	it('starts an autonomous agent with fields as readable name: value lines', () => {
+		expect(startRequest(BASE, AUTONOMOUS, { amount: 120, tag: 'travel', items: ['a', 'b'] })).toEqual({
+			method: 'POST',
+			url: 'https://api.example.test/agents/a-1/runs',
+			body: { input: 'amount: 120\ntag: travel\nitems: ["a","b"]' },
+			json: true,
+		});
+	});
+
+	it('keeps the callback alongside fields', () => {
+		expect(startRequest(BASE, WORKFLOW, { amount: 1 }, undefined, 'https://n8n.example.test/r').body).toEqual({
+			input: { amount: 1 },
+			callbackUrl: 'https://n8n.example.test/r',
+		});
+	});
+});
+
+describe('inputFromFields', () => {
+	it('turns the Fields list into an object, skipping rows without a name', () => {
+		expect(
+			inputFromFields([
+				{ name: 'amount', value: 120 },
+				{ name: ' tag ', value: 'travel' },
+				{ name: '', value: 'lost' },
+				{ name: '__proto__', value: 'x' },
+			]),
+		).toEqual({ amount: 120, tag: 'travel' });
+	});
+
+	it('is an empty object with no rows', () => {
+		expect(inputFromFields(undefined)).toEqual({});
+	});
+});
+
+describe('inputFromJson', () => {
+	it('parses a JSON object, or takes one an expression already gave', () => {
+		expect(inputFromJson('{"amount": 120, "tag": "travel"}')).toEqual({ amount: 120, tag: 'travel' });
+		expect(inputFromJson({ amount: 5 })).toEqual({ amount: 5 });
+		expect(inputFromJson('  ')).toEqual({});
+	});
+
+	it('refuses text that is not JSON, and JSON that is not one object', () => {
+		expect(() => inputFromJson('{amount: 1')).toThrow('not valid JSON');
+		expect(() => inputFromJson('[1, 2]')).toThrow('has to be one object');
+		expect(() => inputFromJson('"text"')).toThrow('has to be one object');
 	});
 });
 
