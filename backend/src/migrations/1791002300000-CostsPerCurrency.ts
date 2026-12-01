@@ -27,7 +27,7 @@ export class CostsPerCurrency1791002300000 implements MigrationInterface {
     for (const [table, per] of this.tables) {
       await queryRunner.query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "costs" jsonb NOT NULL DEFAULT '{}'::jsonb`);
       await queryRunner.query(
-        `UPDATE "${table}" SET "costs" = jsonb_build_object('USD', ROUND(("totalCost" / ${per})::numeric, 6)) WHERE "totalCost" > 0 AND "costs" = '{}'::jsonb`,
+        `UPDATE "${table}" SET "costs" = jsonb_build_object('USD', ROUND(("totalCost" / ${per})::numeric, 10)) WHERE "totalCost" > 0 AND "costs" = '{}'::jsonb`,
       );
     }
     await queryRunner.query(`ALTER TABLE "messages" ADD COLUMN IF NOT EXISTS "charge" jsonb NULL`);

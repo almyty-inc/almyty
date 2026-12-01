@@ -128,7 +128,8 @@ describe('every execution path goes through the shared scope check', () => {
     });
 
     it('AgentExecutionEngine.execute: before any execution row, budget or node', () => {
-      const body = methodBody(read(join(SRC, 'modules/agents/agent-execution.engine.ts')), /async execute\(/);
+      // execute() opens the run's own scope and hands over to executeInScope, where the work is.
+      const body = methodBody(read(join(SRC, 'modules/agents/agent-execution.engine.ts')), /private async executeInScope\(/);
       const gate = body.indexOf('this.executionAccess.assertCanExecute(principal, agent');
       expect(gate).toBeGreaterThan(-1);
       for (const later of ['this.budgets.enforceForRun(', 'this.agentExecutionRepository.create(', 'this.nodeExecutor.execute(']) {

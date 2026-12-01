@@ -472,11 +472,12 @@ describe('AgentCollaborationHelper', () => {
       expect(result).toBe('done');
       expect(runtime.llmProvidersService.chat.mock.calls.map((c) => c[1].model)).toEqual(['m1']);
       expect(run.status).toBe(AgentRunStatus.FAILED);
-      expect(run.error).toMatch(/^Collaboration total cost limit reached \(\$3\.00 >= \$3\)/);
+      // The limit is named in its currency (the organization's, USD here).
+      expect(run.error).toMatch(/^Collaboration total cost limit reached \(USD 3\.00 of the USD 3\.00 limit\)/);
       expect(run.error).toContain('m2');
       const stop = run.steps.find((s: any) => s.type === 'collaboration_cost_limit') as any;
       expect(stop).toBeDefined();
-      expect(stop.output).toEqual({ totalCost: 3, maxTotalCost: 3 });
+      expect(stop.output).toEqual({ totalCost: 3, costs: { USD: 3 }, maxTotalCost: 3, currency: 'USD' });
       expect(runtime.emitEvent).toHaveBeenCalledWith('parent-run', 'run.failed', expect.anything());
       expect(repo.row('parent-run')!.status).toBe(AgentRunStatus.FAILED);
       expect(repo.events.rows('parent-run').some((e) => e.type === 'run_failed')).toBe(true);

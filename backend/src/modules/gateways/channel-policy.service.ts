@@ -14,6 +14,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { ChannelLinkService, LinkedChannel } from './channel-link.service';
 import { Costs, centsIn, costsInCents, parseCosts } from '../../common/money';
 import { sumCostsJsonSql } from '../../common/cost-sql';
+import { CostCap, capTrip } from '../../common/cost-caps';
 import { formatCostCents } from '../../common/utils/format';
 import { organizationCurrencyOf } from '../agents/run-limits';
 
@@ -289,8 +290,17 @@ export class ChannelPolicyService {
     let resetsAt: string | null = null;
     // The month is checked first: a month cap reached lifts later, so it is
     // the one worth naming when both are.
-    const overMonth = Object.entries(limits).some(([c, l]) => l.monthlyCents != null && centsIn(month, c) >= l.monthlyCents);
-    const overDay = Object.entries(limits).some(([c, l]) => l.dailyCents != null && centsIn(today, c) >= l.dailyCents);
+    // Each period's ceilings per currency, held by the shared cap helper.
+    // A currency with a ceiling for only one period is held by that one;
+    // spend in a currency with none at all counts as reached.
+    const monthCap: CostCap = {};
+    const dayCap: CostCap = {};
+    for (const [c, l] of Object.entries(limits)) {
+      if (l.monthlyCents != null) monthCap[c] = l.monthlyCents;
+      if (l.dailyCents != null) dayCap[c] = l.dailyCents;
+    }
+    const overMonth = !!Object.keys(monthCap).length && capTrip(month, monthCap, { inclusive: true }) !== null && !capTrip(month, monthCap, { inclusive: true })!.noLimit;
+    const overDay = !!Object.keys(dayCap).length && capTrip(today, dayCap, { inclusive: true }) !== null && !capTrip(today, dayCap, { inclusive: true })!.noLimit;
     const uncapped = Object.keys(limits).length > 0 && Object.keys(month).some((c) => !(c in limits));
     if (overMonth || uncapped) {
       reached = 'month';

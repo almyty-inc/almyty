@@ -70,7 +70,7 @@ export function addToCostsColumnSql(table: string): string {
   if (!/^[a-z_]+$/.test(table)) throw new Error(`Not a table: ${table}`);
   return (
     `UPDATE "${table}" SET "costs" = (SELECT COALESCE(jsonb_object_agg(k, s), '{}'::jsonb) FROM (` +
-    `SELECT k, ROUND(SUM(v), 6) AS s FROM (` +
+    `SELECT k, ROUND(SUM(v), 10) AS s FROM (` +
     `SELECT key AS k, value::numeric AS v FROM jsonb_each_text(COALESCE("costs", '{}'::jsonb)) ` +
     `UNION ALL SELECT key, value::numeric FROM jsonb_each_text($1::jsonb)) AS x GROUP BY k) AS y) ` +
     `WHERE "id" = $2`

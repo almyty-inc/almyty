@@ -39,7 +39,7 @@ describe('routing attribution reaches every record of a step', () => {
     // Routing is stamped only when the router chose; a pinned model has
     // none, so without `model` a client showed the cost and no model
     // (the CLI's --json said model: null).
-    const emits = [...source.matchAll(/emitEvent\(runId, 'llm\.response', \{[\s\S]{0,1200}?\n\s*\}\);/g)].map((m) => m[0]);
+    const emits = [...source.matchAll(/emitEvent\(runId, 'llm\.response', \{[\s\S]{0,1600}?\n\s*\}\);/g)].map((m) => m[0]);
     const costed = emits.filter((e) => /\bcost:/.test(e));
     expect(costed.length).toBeGreaterThanOrEqual(2);
     expect(costed.filter((e) => !/\bmodel:/.test(e)).map((e) => e.slice(0, 120))).toEqual([]);

@@ -18,7 +18,7 @@ describe('SpendService', () => {
   function makeQb(rawOne: any, rawMany: any[]) {
     const qb: any = {};
     for (const m of [
-      'select', 'addSelect', 'where', 'andWhere', 'groupBy', 'orderBy', 'limit', 'setParameter', 'leftJoin',
+      'select', 'addSelect', 'where', 'andWhere', 'groupBy', 'orderBy', 'having', 'limit', 'setParameter', 'leftJoin',
     ]) {
       qb[m] = jest.fn(() => qb);
     }
@@ -104,6 +104,10 @@ describe('SpendService', () => {
     expect(summary.byAgent).toEqual([
       { agentId: 'agent-1', spentCents: 200, runCount: 3, otherCurrencyCents: {} },
     ]);
+    // The per-agent breakdown reads at most the top 50 of each table, per
+    // currency, never a whole table.
+    expect(qb.limit).toHaveBeenCalledWith(50);
+    expect(qb.having).toHaveBeenCalledWith(expect.stringContaining("->> 'USD'"));
   });
 
   it('merges the two shapes into one bucket per period and one row per agent', async () => {
@@ -182,7 +186,7 @@ describe('SpendService', () => {
    * them binds this organization.
    */
   describe('organization scoping', () => {
-    const CHAIN = ['select', 'addSelect', 'where', 'andWhere', 'groupBy', 'orderBy', 'limit', 'setParameter', 'leftJoin'];
+    const CHAIN = ['select', 'addSelect', 'where', 'andWhere', 'groupBy', 'orderBy', 'having', 'limit', 'setParameter', 'leftJoin'];
 
     function recordingRepo() {
       const queries: Array<{ clauses: Array<[string, Record<string, any> | undefined]>; ran: boolean }> = [];
@@ -318,7 +322,7 @@ describe('SpendService', () => {
     function currencyQb(answer: (selects: string[]) => any) {
       const selects: string[] = [];
       const qb: any = {};
-      for (const m of ['where', 'andWhere', 'groupBy', 'orderBy', 'limit', 'setParameter', 'leftJoin']) qb[m] = jest.fn(() => qb);
+      for (const m of ['where', 'andWhere', 'groupBy', 'orderBy', 'having', 'limit', 'setParameter', 'leftJoin']) qb[m] = jest.fn(() => qb);
       qb.select = jest.fn((s: string) => (selects.push(s), qb));
       qb.addSelect = jest.fn((s: string) => (selects.push(s), qb));
       qb.getRawOne = jest.fn(async () => answer(selects));

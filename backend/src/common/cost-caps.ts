@@ -182,3 +182,13 @@ export function gateCurrencies(gates: CostGate[] | null | undefined): string[] |
   for (const gate of gates) allowed = allowed === null ? [...gate.currencies] : allowed.filter((c) => gate.currencies.includes(c));
   return allowed ?? [];
 }
+
+/**
+ * Whether a spend budget is reached. `spentCents` is the period's spend in
+ * the budget's own currency (SpendService.periodToDateCents with the
+ * budget's currency); a budget counts only spend in its own currency, so
+ * spend in any other currency neither fills it nor trips it.
+ */
+export function budgetReached(spentCents: number, budget: { limitCents: number; currency?: string | null }): boolean {
+  return capTrip({ [normaliseCurrency(budget.currency)]: (Number(spentCents) || 0) / 100 }, capOf(budget.limitCents, budget.currency ?? 'USD'), { inclusive: true }) !== null;
+}

@@ -97,7 +97,8 @@ describe('resolveRunLimits', () => {
   const env = {};
 
   it('uses the defaults when nothing is configured anywhere', () => {
-    expect(resolveRunLimits({ env })).toEqual(DEFAULT_RUN_LIMITS);
+    // The default cost cap is in the organization's currency (USD unless set), and in no other.
+    expect(resolveRunLimits({ env })).toEqual({ ...DEFAULT_RUN_LIMITS, currency: 'USD', costCap: { USD: DEFAULT_RUN_LIMITS.maxCostCents } });
   });
 
   it('takes the smallest value across scopes', () => {

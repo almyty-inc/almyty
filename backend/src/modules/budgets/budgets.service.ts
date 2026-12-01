@@ -22,6 +22,7 @@ import { startOfPeriod } from './spend-period.util';
 import { BudgetExceededException } from './budget-exceeded.exception';
 import { formatSpendCents, formatSpendShare } from './budget-format';
 import { normaliseCurrency } from '../../common/money';
+import { budgetReached } from '../../common/cost-caps';
 
 export interface CreateBudgetDto {
   agentId?: string | null;
@@ -349,7 +350,7 @@ export class BudgetsService {
       // 0.8 cents, never at zero spend. Nothing spent warns of nothing.
       const softLimit = (budget.limitCents * budget.softThresholdPct) / 100;
 
-      if (spentCents >= budget.limitCents) {
+      if (budgetReached(spentCents, budget)) {
         await this.recordAlert(budget, 'hard', periodStart, spentCents);
         if (budget.behavior === 'reject') {
           throw new BudgetExceededException({

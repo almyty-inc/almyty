@@ -49,9 +49,9 @@ export function usdPart(charge: Charge | null | undefined): number {
   return isBaseCurrency(charge.currency) ? charge.amount : 0;
 }
 
-/** Round to a millionth, so equal sums compare equal. */
+/** Round to a ten-billionth, so equal sums compare equal and a sub-cent call keeps its precision. */
 export function roundMoney(n: number): number {
-  return Math.round(n * 1_000_000) / 1_000_000;
+  return Math.round(n * 1e10) / 1e10;
 }
 
 /** A jsonb value as the driver may hand it back (object or text), as a clean map. */
@@ -67,6 +67,8 @@ export function parseCosts(value: unknown): Costs {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
   const out: Costs = {};
   for (const [currency, amount] of Object.entries(v as Record<string, unknown>)) {
+    // Only currency codes: a stray key is never read as dollars.
+    if (!/^[A-Za-z]{3}$/.test(currency)) continue;
     const n = Number(amount);
     if (!Number.isFinite(n) || n === 0) continue;
     const code = normaliseCurrency(currency);
@@ -106,8 +108,15 @@ export interface Spent {
   costs?: Costs | null;
 }
 
+/**
+ * Something that spent, rather than a cost map: it has a `cost` or
+ * `costs`, or any key that is not a currency code (a node result with no
+ * cost at all is not a map of its executionTime).
+ */
 function isSpent(v: unknown): v is Spent {
-  return !!v && typeof v === 'object' && ('cost' in (v as object) || 'costs' in (v as object));
+  if (!v || typeof v !== 'object') return false;
+  if ('cost' in (v as object) || 'costs' in (v as object)) return true;
+  return Object.keys(v as object).some((k) => !/^[A-Za-z]{3}$/.test(k));
 }
 
 /**

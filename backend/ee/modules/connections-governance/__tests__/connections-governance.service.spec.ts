@@ -119,7 +119,8 @@ describe('ConnectionsGovernanceService decisions', () => {
     repos.budgets.findOne.mockResolvedValue({ id: 'b1', organizationId: 'org-1', active: true, agentId: null, periodType: 'month', limitCents: 1000 });
     spend.periodToDateCents.mockResolvedValue(999);
     await service.assertBudget('org-1', 'b1', 'agent-1');
-    expect(spend.periodToDateCents).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1', agentId: 'agent-1' }));
+    // In the budget's own currency (USD unless it names another).
+    expect(spend.periodToDateCents).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1', agentId: 'agent-1' }), 'USD');
 
     spend.periodToDateCents.mockResolvedValue(1000);
     await expect(service.assertBudget('org-1', 'b1')).rejects.toMatchObject({ response: { code: 'CONNECTION_BUDGET_EXHAUSTED', spentCents: 1000, limitCents: 1000 } });

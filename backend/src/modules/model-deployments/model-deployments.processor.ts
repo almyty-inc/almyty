@@ -18,6 +18,7 @@ import { ActualState, EndpointRef, ModelProviderAdapter } from './adapters/adapt
 import { MODEL_RECONCILE_JOB, MODEL_RECONCILE_QUEUE, ModelDeploymentsService } from './model-deployments.service';
 import type { ModelCatalogService } from '../model-catalog/model-catalog.service';
 import { normaliseCurrency } from '../../common/money';
+import { budgetReached } from '../../common/cost-caps';
 
 const REPEAT_JOB_ID = 'model-reconcile-sweep';
 const SWEEP_JOB = 'sweep';
@@ -553,7 +554,7 @@ export class ModelDeploymentsProcessor implements OnApplicationBootstrap {
     // closed, with a sentence that says to give the deployment a USD budget.
     const budgetCurrency = normaliseCurrency(budget.currency);
     const otherCurrency = budgetCurrency !== 'USD';
-    if ((otherCurrency || snapshot.spentCents >= budget.limitCents) && (d.desired.replicas ?? 1) > 0) {
+    if ((otherCurrency || budgetReached(snapshot.spentCents, budget)) && (d.desired.replicas ?? 1) > 0) {
       await adapter.scale(d.externalRef, 0, creds);
       // The cap is one of the two places the reconcile loop does own a
       // desired-state change, so it merges into the row as it stands
