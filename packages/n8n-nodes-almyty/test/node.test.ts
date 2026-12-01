@@ -181,6 +181,67 @@ describe('Almyty node execute', () => {
 		await new Almyty().execute.call(ctx);
 		expect(evaluate).not.toHaveBeenCalled();
 	});
+
+	/** A workflow agent that answers its one /invoke call. */
+	const workflowApi: Handler = (o) =>
+		o.method === 'GET'
+			? { success: true, data: { id: 'w-1', name: 'Expenses', mode: 'workflow', status: 'active' } }
+			: { success: true, data: { id: 'exec-1', status: 'completed', output: 'filed' } };
+	const WORKFLOW_PARAMS = { ...PARAMS, agentId: 'w-1' };
+
+	it('Input Type left unset sends the text, as before: input.message for a workflow agent', async () => {
+		const { ctx, http } = executeContext({ ...WORKFLOW_PARAMS, input: 'Summarise this' }, workflowApi);
+		await new Almyty().execute.call(ctx);
+		expect(http.mock.calls[1][1].body).toEqual({ input: { message: 'Summarise this' } });
+	});
+
+	it('Input Type Fields sends each field in input, for a workflow agent’s {{input.amount}}', async () => {
+		const { ctx, http } = executeContext(
+			{
+				...WORKFLOW_PARAMS,
+				inputType: 'fields',
+				'fields.field': [
+					{ name: 'amount', value: 120 },
+					{ name: 'tag', value: 'travel' },
+				],
+			},
+			workflowApi,
+		);
+		const [items] = await new Almyty().execute.call(ctx);
+		expect(http.mock.calls[1][1]).toMatchObject({
+			method: 'POST',
+			url: 'https://api.almyty.com/agents/w-1/invoke',
+		});
+		expect(http.mock.calls[1][1].body).toEqual({ input: { amount: 120, tag: 'travel' } });
+		expect(items[0].json).toMatchObject({ status: 'completed', output: 'filed' });
+	});
+
+	it('Input Type JSON sends the object’s keys as fields', async () => {
+		const { ctx, http } = executeContext(
+			{ ...WORKFLOW_PARAMS, inputType: 'json', jsonInput: '{"amount": 120, "tag": "travel"}' },
+			workflowApi,
+		);
+		await new Almyty().execute.call(ctx);
+		expect(http.mock.calls[1][1].body).toEqual({ input: { amount: 120, tag: 'travel' } });
+	});
+
+	it('Input Type JSON that is not an object fails the step before anything is sent', async () => {
+		const { ctx, http } = executeContext({ ...WORKFLOW_PARAMS, inputType: 'json', jsonInput: '[1, 2]' }, workflowApi);
+		await expect(new Almyty().execute.call(ctx)).rejects.toThrow('has to be one object');
+		expect(http).not.toHaveBeenCalled();
+	});
+
+	it('Fields reach an autonomous agent as name: value lines', async () => {
+		const { ctx, http } = executeContext(
+			{ ...PARAMS, inputType: 'fields', 'fields.field': [{ name: 'amount', value: 120 }, { name: 'tag', value: 'travel' }] },
+			autonomousApi({ status: 'completed', output: 'ok' }),
+		);
+		await new Almyty().execute.call(ctx);
+		expect(http.mock.calls[1][1]).toMatchObject({
+			url: 'https://api.almyty.com/agents/a-1/runs',
+			body: { input: 'amount: 120\ntag: travel' },
+		});
+	});
 });
 
 describe('Almyty node description', () => {
@@ -192,6 +253,16 @@ describe('Almyty node description', () => {
 		expect(option?.default).toBe('returnStatus');
 		expect(option?.options?.map((o) => ('value' in o ? o.value : undefined))).toEqual(['returnStatus', 'keepWaiting', 'resumeWaitNode']);
 		expect(option?.displayOptions?.show?.waitForResult).toEqual([true]);
+	});
+
+	it('offers Input Type Text, Fields and JSON, defaulting to Text, each showing its own field', () => {
+		const inputType = properties.find((p) => p.name === 'inputType');
+		expect(inputType?.default).toBe('text');
+		expect(inputType?.options?.map((o) => ('value' in o ? o.value : undefined))).toEqual(['fields', 'json', 'text']);
+		const shownFor = (name: string) => properties.find((p) => p.name === name)?.displayOptions?.show?.inputType;
+		expect(shownFor('input')).toEqual(['text']);
+		expect(shownFor('fields')).toEqual(['fields']);
+		expect(shownFor('jsonInput')).toEqual(['json']);
 	});
 
 	it('bounds Max Wait at 24 hours and says so', () => {

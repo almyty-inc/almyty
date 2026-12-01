@@ -10,7 +10,7 @@ import * as crypto from 'crypto';
 import { Agent } from '../../entities/agent.entity';
 import { ApiKey } from '../../entities/api-key.entity';
 import { Organization } from '../../entities/organization.entity';
-import { Tool } from '../../entities/tool.entity';
+import { Tool, ToolStatus } from '../../entities/tool.entity';
 import { Gateway, GatewayStatus } from '../../entities/gateway.entity';
 import { AgentExecutionEngine, StreamEvent } from '../agents/agent-execution.engine';
 import { AgentRuntimeService } from '../agents/agent-runtime.service';
@@ -95,9 +95,10 @@ export class UnifiedAgentHelper {
           // referential integrity, so an id belonging to another tenant
           // survives in it — and this response is served to a gateway
           // client. The MCP equivalents scope by organization for the
-          // same reason.
+          // same reason. Active ones only: a tool turned off or deleted is
+          // not the agent's to offer (agents/agent-tool-scope.ts).
           .find({
-            where: { id: In(agent.toolIds), organizationId: agent.organizationId },
+            where: { id: In(agent.toolIds), organizationId: agent.organizationId, status: ToolStatus.ACTIVE },
             select: { id: true, name: true, description: true },
           })
           .catch(() => []);

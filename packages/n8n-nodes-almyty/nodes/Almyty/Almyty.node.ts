@@ -19,13 +19,33 @@ import {
 	DEFAULT_MAX_WAIT_MS,
 	RunFailedError,
 	agentOptions,
+	inputFromFields,
+	inputFromJson,
 	listAgents,
 	runAgent,
+	type AgentInput,
+	type FieldRow,
 	type IfRunNeedsPerson,
 	type Request,
 } from './runAgent';
 
 const CREDENTIAL = 'almytyApi';
+
+/**
+ * The item's input as the node's Input Type says: the text, or fields from
+ * the Fields list or the JSON object. A node saved before Input Type existed
+ * has none, and reads as Text.
+ */
+function nodeInput(ctx: IExecuteFunctions, i: number): AgentInput {
+	const inputType = ctx.getNodeParameter('inputType', i, 'text') as string;
+	if (inputType === 'fields') {
+		return inputFromFields(ctx.getNodeParameter('fields.field', i, []) as FieldRow[]);
+	}
+	if (inputType === 'json') {
+		return inputFromJson(ctx.getNodeParameter('jsonInput', i, ''));
+	}
+	return ctx.getNodeParameter('input', i) as string;
+}
 
 export class Almyty implements INodeType {
 	description: INodeTypeDescription = {
@@ -79,6 +99,34 @@ export class Almyty implements INodeType {
 				displayOptions: { show: { operation: ['runAgent'] } },
 			},
 			{
+				displayName: 'Input Type',
+				name: 'inputType',
+				type: 'options',
+				noDataExpression: true,
+				options: [
+					{
+						name: 'Fields',
+						value: 'fields',
+						description:
+							'Named values, added one by one. A workflow agent’s steps read each one, like {{input.amount}}; an autonomous agent gets them as "name: value" lines.',
+					},
+					{
+						name: 'JSON',
+						value: 'json',
+						description: 'One JSON object whose keys are the fields, read the same way as Fields',
+					},
+					{
+						name: 'Text',
+						value: 'text',
+						description:
+							'What you ask the agent to do, as text. A workflow agent’s steps read it as {{input.message}}.',
+					},
+				],
+				default: 'text',
+				description: 'How the input reaches the agent: as one text, or as fields its steps can read one by one',
+				displayOptions: { show: { operation: ['runAgent'] } },
+			},
+			{
 				displayName: 'Input',
 				name: 'input',
 				type: 'string',
@@ -86,7 +134,49 @@ export class Almyty implements INodeType {
 				default: '',
 				required: true,
 				description: 'What you ask the agent to do',
-				displayOptions: { show: { operation: ['runAgent'] } },
+				displayOptions: { show: { operation: ['runAgent'], inputType: ['text'] } },
+			},
+			{
+				displayName: 'Fields',
+				name: 'fields',
+				type: 'fixedCollection',
+				typeOptions: { multipleValues: true },
+				placeholder: 'Add Field',
+				default: {},
+				description: 'The fields the agent gets. A workflow agent’s steps read a field named amount as {{input.amount}}.',
+				displayOptions: { show: { operation: ['runAgent'], inputType: ['fields'] } },
+				options: [
+					{
+						name: 'field',
+						displayName: 'Field',
+						values: [
+							{
+								displayName: 'Name',
+								name: 'name',
+								type: 'string',
+								default: '',
+								description: 'The field’s name, as the agent’s steps read it',
+							},
+							{
+								displayName: 'Value',
+								name: 'value',
+								type: 'string',
+								default: '',
+								description: 'The field’s value. Use an expression to pass data from earlier steps.',
+							},
+						],
+					},
+				],
+			},
+			{
+				displayName: 'JSON',
+				name: 'jsonInput',
+				type: 'json',
+				default: '{\n  "amount": 120,\n  "tag": "travel"\n}',
+				required: true,
+				description:
+					'One JSON object whose keys are the fields. A workflow agent’s steps read "amount" as {{input.amount}}.',
+				displayOptions: { show: { operation: ['runAgent'], inputType: ['json'] } },
 			},
 			{
 				displayName: 'Wait for Result',
@@ -162,7 +252,7 @@ export class Almyty implements INodeType {
 		for (let i = 0; i < items.length; i++) {
 			try {
 				const agentId = this.getNodeParameter('agentId', i) as string;
-				const input = this.getNodeParameter('input', i) as string;
+				const input = nodeInput(this, i);
 				const waitForResult = this.getNodeParameter('waitForResult', i, true) as boolean;
 				const ifRunNeedsPerson = (
 					waitForResult ? this.getNodeParameter('ifRunNeedsPerson', i, DEFAULT_IF_RUN_NEEDS_PERSON) : DEFAULT_IF_RUN_NEEDS_PERSON

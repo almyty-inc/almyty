@@ -6,7 +6,7 @@ import { callOpenAIStream, callAnthropicStream, callPerplexityStream, callVertex
 import { LlmProvider, LlmProviderType } from '../../entities/llm-provider.entity';
 import { Conversation } from '../../entities/conversation.entity';
 import { Message, MessageRole, MessageType, MessageStatus } from '../../entities/message.entity';
-import { Tool } from '../../entities/tool.entity';
+import { Tool, ToolStatus } from '../../entities/tool.entity';
 import { ToolExecutorService } from '../tools/tool-executor.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { LlmModelsHelper } from './llm-models.helper';
@@ -145,10 +145,12 @@ export class LlmChatHelper {
       // Resolve toolIds to tool entities directly if provided
       let tools: Tool[] = [];
       // Only tools the principal may run are offered to the model: a team
-      // tool's name, description and schema stay with its team.
+      // tool's name, description and schema stay with its team. And only
+      // active ones: a tool turned off or deleted is not offered, as for an
+      // agent's own tools (agents/agent-tool-scope.ts).
       if (request.toolIds && request.toolIds.length > 0) {
         tools = await this.offeredTools(await this.toolRepository.find({
-          where: request.toolIds.map(id => ({ id, organizationId })),
+          where: request.toolIds.map(id => ({ id, organizationId, status: ToolStatus.ACTIVE })),
         }), principal);
       } else {
         // Prepare tools from inline tool definitions
@@ -436,7 +438,7 @@ export class LlmChatHelper {
       let tools: Tool[] = [];
       if (request.toolIds && request.toolIds.length > 0) {
         tools = await this.offeredTools(await this.toolRepository.find({
-          where: request.toolIds.map(id => ({ id, organizationId })),
+          where: request.toolIds.map(id => ({ id, organizationId, status: ToolStatus.ACTIVE })),
         }), principal);
       } else if (request.skipToolExecution && Array.isArray(request.tools) && request.tools.length > 0) {
         tools = request.tools.map(t => ({

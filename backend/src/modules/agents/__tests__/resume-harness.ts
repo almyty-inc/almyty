@@ -205,7 +205,8 @@ export async function resumeWorkers(opts: {
         parameters: { type: 'object', properties: { email: { type: 'string' } } },
         httpConfig: { method: 'GET', path: '/orders', headers: {} },
       },
-    ]),
+    // Active unless a case says otherwise: only active tools are offered (agent-tool-scope.ts).
+    ].map((t: any) => ({ status: 'active', ...t }))),
     agentRepository: fakeRepository([]),
     executionAccess: access.executionAccess,
     misc: {

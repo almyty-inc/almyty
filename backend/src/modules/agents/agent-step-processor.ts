@@ -23,8 +23,9 @@ import { findModelNotFound, isModelNotFoundError } from '../llm-providers/model-
 import type { RoutingPolicy } from '../model-catalog/routing/model-router';
 import { decideEscalation, nextRoutingPolicy, planPosition } from '../model-catalog/routing/verify-escalation';
 import { AgentMemoryKeeper, alreadyReportedBlock } from './agent-memory.keeper';
-import { agentApiIds, agentEnvironmentId, agentRunnerId, callsAgents, mayCallAgent } from './agent-capabilities';
-import { Tool, ToolStatus } from '../../entities/tool.entity';
+import { agentEnvironmentId, agentRunnerId, callsAgents, mayCallAgent } from './agent-capabilities';
+import { loadAgentTools } from './agent-tool-scope';
+import { Tool } from '../../entities/tool.entity';
 import { emitStreamChunk } from './llm-stream-events';
 import { answerCallMessages, composesFinalAnswer } from './final-answer';
 import { markUnverifiedAnswer, unverifiedReason } from './unverified-answer';
@@ -2100,36 +2101,20 @@ export class AgentStepProcessor {
   }
 
   /**
-   * The tools this agent may use: the single tools it was given, and every
-   * active tool of each API it was given (agentConfig.apiIds), including
-   * tools added to the API after the agent was saved. The run's scope is
-   * applied to the result by the caller (filterExecutable).
-   */
-  private async loadTools(agent: Agent) {
-    const apiIds = agentApiIds(agent);
-    const where: any[] = [];
-    if (agent.toolIds?.length) where.push({ id: In(agent.toolIds), organizationId: agent.organizationId });
-    if (apiIds.length) where.push({ apiId: In(apiIds), organizationId: agent.organizationId, status: ToolStatus.ACTIVE });
-    if (!where.length) return [];
-    const rows = await this.s.toolRepository.find({ where });
-    const seen = new Set<string>();
-    return rows.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
-  }
-
-  /**
-   * The agent's tools for this step, read fresh every step.
+   * The agent's tools for this step, read fresh every step: the single
+   * tools it was given and every tool of each API it was given
+   * (agentConfig.apiIds), including tools added to the API after the agent
+   * was saved -- active ones only, either way (agent-tool-scope.ts). The
+   * run's scope is applied to the result by the caller (filterExecutable).
    *
    * They were held per process for a minute, keyed by the tool ids, and
    * nothing invalidated the entry: a tool renamed, re-described, given a new
-   * schema, or (an API's) deactivated or deleted was still put in front of
-   * the model as it was, on every replica that had resolved it in that
-   * minute. Saving one indexed query a step, next to a model call, is not
-   * worth that.
+   * schema, deactivated or deleted was still put in front of the model as
+   * it was, on every replica that had resolved it in that minute. Saving
+   * one indexed query a step, next to a model call, is not worth that.
    */
   private async resolveTools(agent: Agent) {
-    const apiIds = agentApiIds(agent);
-    if (!agent.toolIds?.length && !apiIds.length) return [];
-    return this.loadTools(agent);
+    return loadAgentTools(this.s.toolRepository, agent);
   }
 
   /**
