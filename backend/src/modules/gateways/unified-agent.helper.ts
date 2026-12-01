@@ -3,20 +3,21 @@ import { gatewayPrincipal } from '../../common/authorization/execution-access.se
 import { HttpException, HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Request, Response } from 'express';
 import * as crypto from 'crypto';
 
 import { Agent } from '../../entities/agent.entity';
 import { ApiKey } from '../../entities/api-key.entity';
 import { Organization } from '../../entities/organization.entity';
-import { Tool, ToolStatus } from '../../entities/tool.entity';
+import { Tool } from '../../entities/tool.entity';
 import { Gateway, GatewayStatus } from '../../entities/gateway.entity';
 import { AgentExecutionEngine, StreamEvent } from '../agents/agent-execution.engine';
 import { AgentRuntimeService } from '../agents/agent-runtime.service';
 import { AgentExecutionCancellationService } from '../agents/agent-execution-cancellation.service';
 import { resumeSeqOf, streamPosOf } from '../agents/run-stream-position';
 import { writeRunStream } from '../agents/run-stream-writer';
+import { loadAgentTools } from '../agents/agent-tool-scope';
 
 /**
  * Agent-side endpoint logic for the unified `/:orgSlug/:resourceSlug` controller:
@@ -87,23 +88,17 @@ export class UnifiedAgentHelper {
     const action = pathParts.slice(2).join('/') || '';
 
     if (req.method === 'GET' && !action) {
-      let tools: Array<{ id: string; name: string; description?: string }> = [];
-      if (agent.toolIds?.length) {
-        const toolRepo = this.agentRepository.manager.getRepository(Tool);
-        const toolEntities = await toolRepo
-          // Org-scoped. `agent.toolIds` is a plain string array with no
-          // referential integrity, so an id belonging to another tenant
-          // survives in it — and this response is served to a gateway
-          // client. The MCP equivalents scope by organization for the
-          // same reason. Active ones only: a tool turned off or deleted is
-          // not the agent's to offer (agents/agent-tool-scope.ts).
-          .find({
-            where: { id: In(agent.toolIds), organizationId: agent.organizationId, status: ToolStatus.ACTIVE },
-            select: { id: true, name: true, description: true },
-          })
-          .catch(() => []);
-        tools = toolEntities.map(t => ({ id: t.id, name: t.name, description: t.description }));
-      }
+      // The tools a run of this agent can use: its single tools and the
+      // tools of its APIs, active ones only, org-scoped -- the same set
+      // loadAgentTools hands a run (agents/agent-tool-scope.ts). `toolIds`
+      // has no referential integrity, so an id from another tenant can sit
+      // in it; this response is served to a gateway client.
+      const toolEntities = await loadAgentTools(this.agentRepository.manager.getRepository(Tool), agent).catch(() => [] as Tool[]);
+      const tools: Array<{ id: string; name: string; description?: string }> = toolEntities.map(t => ({
+        id: t.id,
+        name: t.name,
+        description: t.description,
+      }));
       return res.json({
         success: true,
         data: {

@@ -39,6 +39,7 @@ import { readableToolName } from '@/lib/tool-names'
 import { useOrganizationStore } from '@/store/organization'
 import { useEntitlement } from '@/hooks/use-entitlement'
 import { PlanHint } from '@/components/plan-indicator'
+import { InactiveToolBadge, inactiveToolNote } from '@/components/agents/inactive-tool-badge'
 import type { Agent, CodeWriteAction } from '@/types'
 
 type AgentConfig = NonNullable<Agent['agentConfig']> & { runnerLabels?: Record<string, string> | string }
@@ -111,26 +112,6 @@ function SectionHeading({ title, hint }: { title: string; hint: string }) {
 }
 
 /* ── Tools and APIs ─────────────────────────────────────────────────── */
-
-/**
- * Why the agent does not use a tool it was given, or null when it does. Only
- * an active tool is offered to its model (the server's agent-tool-scope.ts);
- * `undefined` is a tool no longer listed: deleted, or out of your reach.
- */
-function inactiveToolNote(tool: { status?: string } | undefined): string | null {
-  if (!tool) return 'Deleted or no longer available. The agent does not use it.'
-  if (tool.status && tool.status !== 'active') return 'Not turned on in Tools. The agent does not use it until it is.'
-  return null
-}
-
-function InactiveToolBadge({ note }: { note: string | null }) {
-  if (!note) return null
-  return (
-    <Badge variant="warning" className="px-1 py-0 text-[10px] font-medium" title={note}>
-      Inactive
-    </Badge>
-  )
-}
 
 interface ApiRow {
   id: string

@@ -685,6 +685,8 @@ export function AgentBuilderPage() {
           setSelectedNode={pipeline.setSelectedNode}
           onUpdateNode={pipeline.onUpdateNode}
           onDeleteNode={pipeline.onDeleteNode}
+          // Undefined until the list loaded, so a tool step's tool is not called deleted early.
+          tools={rawTools ? availableTools : undefined}
         />
       )}
 
