@@ -45,6 +45,8 @@ import { AgentNodeExecutor } from './agent-node-executor';
 import { AgentTemplateResolver } from './agent-template-resolver';
 import { AgentWebhookService } from './agent-webhook.service';
 import { RunCallbackService } from './run-callback.service';
+import { RunCallbackProcessor } from './run-callback.processor';
+import { RUN_CALLBACK_QUEUE, runCallbackQueueOptions } from './run-callback.queue';
 import { AgentSchedulerService } from './agent-scheduler.service';
 import { agentScheduleSyncProvider } from './agent-schedule-sync.provider';
 import { AgentAuditService } from './agent-audit.service';
@@ -134,6 +136,8 @@ import { BudgetsModule } from '../budgets/budgets.module';
     ]),
     BullModule.registerQueue({ name: 'agent-scheduler' }),
     BullModule.registerQueue({ name: 'agent-runtime' }),
+    // A run's callback, retried from Redis so a worker restart does not drop it.
+    BullModule.registerQueue({ name: RUN_CALLBACK_QUEUE, ...runCallbackQueueOptions() }),
     forwardRef(() => LlmProvidersModule),
     // ModelRouterService is exported ONLY here. Without this import the
     // @Optional() router injections in AgentRolesService and
@@ -164,6 +168,8 @@ import { BudgetsModule } from '../budgets/budgets.module';
     WorkflowApprovalResumeService,
     // A run's result POSTed to the callback URL its API caller gave (the n8n node's Wait node).
     RunCallbackService,
+    // Posts the callbacks RunCallbackService queues, one attempt per job (run-callback.queue.ts).
+    RunCallbackProcessor,
     // Personal data hidden in the traces runs store.
     RunTracePrivacyService,
     // Durable runs step 2: every run write compared with its event log (RUN_PROJECTION_CHECK).
