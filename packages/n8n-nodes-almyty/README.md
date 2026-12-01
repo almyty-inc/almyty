@@ -118,9 +118,14 @@ pauses in n8n instead and carries on when the run ends:
 
 There is nothing to copy: the almyty step reads this execution's resume
 address itself (the one n8n calls `$execution.resumeUrl`) and gives it to
-almyty when it starts the run. The step then ends at once with the run ID,
-the status `running` and `runUrl`, and the execution waits in the Wait node
-without running.
+almyty when it starts the run. The step then ends at once with the run as it
+stands at that moment, and the execution waits in the Wait node without
+running. That is usually the status `running`, or `waiting_approval` or
+`waiting_input` with `runUrl` when the agent already stopped for a person. A
+workflow agent that needed nobody may already be finished, so the step
+returns its result; almyty still sends it to the Wait node a few seconds
+later, once n8n has reached it. Use the Wait node's output, not the almyty
+step's, for the result.
 
 When the run ends, almyty sends the result to the Wait node, which outputs
 it under `body`:
