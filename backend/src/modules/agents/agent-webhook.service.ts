@@ -21,17 +21,36 @@ const MAX_RESPONSE_BYTES = 16 * 1024;   // 16 KB — we don't need much from the
  */
 export const CALLBACK_RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
 
-/** What became of a callback, as it is written onto the run. */
+/**
+ * What became of a callback, as it is written onto the run. `via` says
+ * how it went: on the run-callback queue (run-callback.processor.ts), or
+ * straight from the process that ended the run because the queue could
+ * not take it, `queueError` saying why. `pending` is a queued delivery
+ * between attempts.
+ */
 export interface CallbackOutcome {
-  status: 'delivered' | 'failed' | 'blocked';
+  status: 'delivered' | 'failed' | 'blocked' | 'pending';
   statusCode?: number;
   error?: string;
   attempts: number;
   at: string;
+  via?: 'queue' | 'direct';
+  queueError?: string;
+}
+
+/** One POST of a callback (tryCallback): what it got, and whether another is worth it. */
+export interface CallbackTry {
+  status: 'delivered' | 'failed' | 'blocked';
+  statusCode?: number;
+  error?: string;
+  /** Whether a request went out: a URL the gate refuses is never sent. */
+  posted: boolean;
+  /** A failure worth another try (isRetryableCallback); never a delivery or a block. */
+  retryable: boolean;
 }
 
 /** No answer at all, a 409 (n8n: not waiting yet), a 429 or a 5xx: worth another try. */
-function isRetryable(statusCode: number | undefined): boolean {
+export function isRetryableCallback(statusCode: number | undefined): boolean {
   return statusCode === undefined || statusCode === 409 || statusCode === 429 || statusCode >= 500;
 }
 
@@ -146,49 +165,60 @@ export class AgentWebhookService {
   }
 
   /**
-   * POST a run's result to the callback URL its starter gave
-   * (run-callback.service.ts), through the same SSRF gate, pinned agents
-   * and limits as the agent's webhook.
+   * POST a run's result to the callback URL its starter gave, retrying in
+   * this process: the direct path run-callback.service.ts takes only when
+   * the run-callback queue cannot take the delivery. The queued path makes
+   * one tryCallback per job attempt and lets the queue wait between them,
+   * so a worker restart does not drop the rest (run-callback.processor.ts).
    *
-   * Unlike the agent's webhook this one is retried, a few times and then
-   * never again: the receiver is usually an n8n execution that has to
-   * reach its Wait node before it will take the call, and until it has,
-   * n8n answers 409 ("is running already"). A run that finishes in a
-   * second beats it there. So a refused connection, a timeout, a 409, a
-   * 429 or a 5xx is tried again after each of `retryDelaysMs`; any other
-   * answer, and a URL the gate refuses, is final. The retries are timers
-   * in this process: a worker that stops between them drops the rest.
+   * The receiver is usually an n8n execution that has to reach its Wait
+   * node before it will take the call, and until it has, n8n answers 409
+   * ("is running already"). A run that finishes in a second beats it
+   * there. So a refused connection, a timeout, a 409, a 429 or a 5xx is
+   * tried again after each of `retryDelaysMs`; any other answer, and a URL
+   * the gate refuses, is final.
    */
   async postCallback(
     url: string,
     body: Record<string, any>,
     opts: { retryDelaysMs?: number[]; sleep?: (ms: number) => Promise<void> } = {},
   ): Promise<CallbackOutcome> {
-    const validation = validateUrl(url);
-    if (!validation.valid) {
-      return { status: 'blocked', error: validation.error, attempts: 0, at: new Date().toISOString() };
-    }
     const delays = opts.retryDelaysMs ?? CALLBACK_RETRY_DELAYS_MS;
     const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     let attempts = 0;
     for (;;) {
-      attempts++;
-      try {
-        const response = await this.post(url, body);
-        return { status: 'delivered', statusCode: response?.status, attempts, at: new Date().toISOString() };
-      } catch (err: any) {
-        const statusCode: number | undefined = err?.response?.status;
-        const error = String(err?.message ?? err).slice(0, 500);
-        // The name resolved to a private address: refused at connect, and
-        // it will be refused the same way every time.
-        if (err?.code === 'ERR_SSRF_BLOCKED') {
-          return { status: 'blocked', error, attempts, at: new Date().toISOString() };
-        }
-        if (attempts > delays.length || !isRetryable(statusCode)) {
-          return { status: 'failed', statusCode, error, attempts, at: new Date().toISOString() };
-        }
-        await sleep(delays[attempts - 1]);
+      const tried = await this.tryCallback(url, body);
+      if (tried.posted) attempts++;
+      if (!tried.retryable || attempts > delays.length) {
+        return { status: tried.status, statusCode: tried.statusCode, error: tried.error, attempts, at: new Date().toISOString() };
       }
+      await sleep(delays[attempts - 1]);
+    }
+  }
+
+  /**
+   * One POST of a run's result to its callback URL, through the same SSRF
+   * gate, pinned agents and limits as the agent's webhook, and whether it
+   * is worth another (isRetryableCallback). A URL the gate refuses, and a
+   * name that resolves to a private address, are blocked and final.
+   */
+  async tryCallback(url: string, body: Record<string, any>): Promise<CallbackTry> {
+    const validation = validateUrl(url);
+    if (!validation.valid) {
+      return { status: 'blocked', error: validation.error, posted: false, retryable: false };
+    }
+    try {
+      const response = await this.post(url, body);
+      return { status: 'delivered', statusCode: response?.status, posted: true, retryable: false };
+    } catch (err: any) {
+      const statusCode: number | undefined = err?.response?.status;
+      const error = String(err?.message ?? err).slice(0, 500);
+      // The name resolved to a private address: refused at connect, and
+      // it will be refused the same way every time.
+      if (err?.code === 'ERR_SSRF_BLOCKED') {
+        return { status: 'blocked', error, posted: true, retryable: false };
+      }
+      return { status: 'failed', statusCode, error, posted: true, retryable: isRetryableCallback(statusCode) };
     }
   }
 

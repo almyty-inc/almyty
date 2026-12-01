@@ -6,7 +6,9 @@
  * The run is moved the way the runtime moves it: every write through
  * writeRun, the approval as AgentRuntimeService writes it (a compare-and-set
  * from waiting_approval to running). Two RunCallbackService instances
- * listen, as two workers would; only the network is stubbed.
+ * listen, as two workers would; only the network is stubbed. They have no
+ * queue, so they post directly (the fallback); the queued path is
+ * run-callback-queue.integration.spec.ts.
  *
  * Gated behind `RUN_DB_INTEGRATION=1`, like the other DB specs.
  */
@@ -118,7 +120,8 @@ describeIfDb('run callback (real Postgres)', () => {
   const settled = async (runId: string) => {
     for (let i = 0; i < 100; i++) {
       const row = await runs.findOne({ where: { id: runId } });
-      if (row?.metadata?.callbackDelivery) return row;
+      // The direct path marks the delivery pending before it posts.
+      if (row?.metadata?.callbackDelivery && row.metadata.callbackDelivery.status !== 'pending') return row;
       await new Promise((r) => setTimeout(r, 50));
     }
     throw new Error('the callback was never recorded on the run');
