@@ -110,22 +110,40 @@ None of those is a reason to exclude a vendor.
 
 More quirks that are fields on the row rather than code:
 
-- `fields`: what connecting the vendor asks for besides the key, rendered
-  by the connect form as given. Infomaniak's base carries the account's
-  AI product id (`infomaniak.productId`); Exoscale's base is the shared
-  on-demand host or a dedicated deployment's own host
-  (`exoscale.kind` / `exoscale.deploymentId` / `exoscale.zone`, through
-  `bases` / `basesField`); Privatemode's is the public proxyless host or
-  the address of the privatemode-proxy the customer runs (`apiUrl`). A
-  field a template base needs with no default is checked when the
-  provider is saved (`missingBaseFields`).
-- `inlineImagesOnly`: the vendor refuses an image given as a link
-  (Hetzner's GLM-5.3-Flash). A linked image is said in text instead of
-  being sent and refused.
+- `fields`: what connecting the vendor asks for besides the key. This is
+  the one mechanism for such values, for every vendor: the connect form
+  and the provider's page render them as given (`GET
+  /llm-providers/provider-types` serves them, `connectFields`), and saving
+  checks them (`connectFieldErrors`, on create, update and connect).
+  Bedrock's region, Azure's resource and model name, RunPod's endpoint and
+  Vertex AI's project are fields like Infomaniak's AI product id
+  (`infomaniak.productId`), Exoscale's shared on-demand host or dedicated
+  deployment (`exoscale.kind` / `exoscale.deploymentId` /
+  `exoscale.zone`, through `bases` / `basesField`) and Privatemode's proxy
+  address (`apiUrl`). Azure OpenAI and Vertex AI build their addresses in
+  code of their own and have no row, so their fields sit beside the rows
+  in the same shape. A field says, in plain words, what to add when it is
+  missing (`missingMessage`) and what it must look like (`pattern`,
+  `invalidMessage`). A value that goes into a base address is checked
+  again when the address is built: Exoscale's deployment id and zone
+  (`^[a-z0-9-]+$`), Infomaniak's product id (`^\d+$`), and any other
+  filled value (letters, digits, `_`, `-` and inner dots, never `/`, `@`,
+  `:`, `?` or `#`). So nobody, including a member using a shared key, can
+  point the key at a host the vendor does not own through a field.
+- `inlineImagesOnly`: the vendor refuses an image given as a link for
+  every model it serves (Hetzner documents that its API rejects images
+  from external URLs with a 400, for all endpoints). A linked image is said
+  in text instead of being sent and refused.
 - `unknownModelStatus: 401`: the vendor answers a model it does not serve
   with a 401, like a refused key (Hetzner). On such a 401 the runner asks
   for the model list once: a key that still lists models, without this
   one, refused the model, which becomes `MODEL_NOT_FOUND`.
+- `quotaExhausted`: the vendor's own words for "the account's quota is
+  used up", consulted for that vendor only. Hetzner answers a 429
+  "token limit exceeded" once the project's monthly token limit is used,
+  and "rate limit exceeded" for a per-minute limit that clears on its own;
+  only the first takes its models out as out of credits. The same words
+  from another vendor are a rate limit.
 - `prices`: the vendor's own price list (see Pricing).
 - An `embeddings` binding with a `defaultModel` lets memory use the
   vendor for embeddings with nobody choosing a model (Hetzner's
@@ -137,27 +155,33 @@ More quirks that are fields on the row rather than code:
 Privatemode runs open models on confidential-computing hardware. By
 default almyty calls its proxyless API
 (`https://proxyless-api.privatemode.ai/v1`) with the key as a bearer
-token: prompts are processed in encrypted memory, but almyty does not
-check the hardware attestation itself. To have the attestation checked
-and prompts encrypted before they leave your network, run
-`privatemode-proxy` next to almyty and set its address as the provider's
-proxy address. The proxy passes almyty's key through to Privatemode, so
-the provider is still connected with the key:
+token: prompts are processed in encrypted memory, but almyty doesn't
+check that Privatemode's servers are the confidential ones. If you need
+that check, run Privatemode's proxy next to almyty and set its address as
+the provider's proxy address. The proxy checks the servers and encrypts
+prompts before they leave your network. It passes almyty's key through to
+Privatemode, so the key lives only in almyty's credentials store and the
+proxy needs none of its own:
 
 ```yaml
 # docker-compose.yml, next to the backend
 privatemode-proxy:
   image: ghcr.io/edgelesssys/privatemode/privatemode-proxy:latest   # pin a digest in production
-  command: ["--api-key", "${PRIVATEMODE_API_KEY}"]
   expose: ["8080"]
 ```
 
 On Kubernetes the same container runs as a sidecar in the backend pod
 (address `http://localhost:8080/v1`) or as its own Service
-(`http://privatemode-proxy:8080/v1`). Either address is private, so the
-backend needs `LLM_ALLOW_PRIVATE_URLS=true` (which, as for your own
-server, allows a private address the customer typed in) or the host on
-the organization's egress allowlist.
+(`http://privatemode-proxy:8080/v1`). Either address is private, so it
+has to be allowed. Add the proxy's host to the organization's egress
+allowlist first (`settings.egressAllowlist` on the organization, e.g.
+`privatemode-proxy`): that opens this one host and nothing else.
+`LLM_ALLOW_PRIVATE_URLS=true` on the backend also works, but it opens
+every private address a customer types in, for every provider with an
+address of its own. Neither ever opens the cloud metadata service
+(`169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`,
+`100.100.100.200` and the like), by name or by the address a name
+resolves to.
 
 ### Inbound, and native first
 
@@ -309,6 +333,10 @@ Automatic. The daily job (`MODEL_PRICE_FEED_CRON`, default 04:00) loads the Lite
 ### A vendor's own price list
 
 A vendor neither feed carries, and that publishes per-token prices, has them on its provider profile (`prices`: the currency it bills in, the source URL, the date checked, and a price per model id as its `/models` lists it). The feed's lookup falls back to that list, and a card priced from it says `vendor_list` ("Provider's price list"). Hetzner (EUR), Infomaniak (CHF) and Privatemode (EUR) are priced this way; Exoscale is not, because a dedicated deployment is billed per GPU-hour and its per-token on-demand prices are still marked tentative. A model the list does not name stays unpriced rather than borrowing another vendor's number. Cached-input prices are not modelled.
+
+Such a list is checked by hand, so it can go out of date. Its `checked` date says when it was last compared with the vendor's page. Once that is more than 60 days ago (`PRICE_LIST_STALE_DAYS`) the prices are still used, and the list is said to be old: the provider's page shows "Prices are from <vendor>'s own price list, checked <date>" above its models (`priceListChecked` on `GET /llm-providers/provider-types`), and the backend logs a warning once per vendor per process. To clear it, compare the list with the vendor's page, update the prices and the `checked` date in `provider-profile.ts`.
+
+A row with no price list of its own (Straitly, Upstage, Writer, Qianfan, Volcengine, Spark) falls back to the cross-vendor table in `llm-models.helper.ts` when no feed prices a model. Exoscale, like the other hosts that serve open models at their own rates, never borrows another vendor's number.
 
 ### Currencies
 
