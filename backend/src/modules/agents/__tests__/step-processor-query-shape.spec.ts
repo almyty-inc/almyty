@@ -118,23 +118,34 @@ describe('AgentStepProcessor query and serialization shape', () => {
     expect(s.misc.resolveLimits).toHaveBeenCalledWith(run, organization);
   });
 
-  it('resolves the same tool set once across steps instead of once per step', async () => {
+  it('reads the agent tools on every step, so an edit made on any replica shows on the next step', async () => {
+    // The tool set used to be held per process for 60s: a tool renamed
+    // through PUT /tools/:id was still described to the model under its old
+    // name by any replica that had resolved it in that window, because
+    // nothing invalidated it.
     const { processor, toolRepository } = makeProcessor();
-    const agent: any = { id: 'a-1', organizationId: 'org-1', toolIds: ['t-1', 't-2'] };
+    const agent: any = { id: 'a-1', organizationId: 'org-1', toolIds: ['t-1'] };
+    const v1 = { id: 't-1', name: 'apr_check_payout', description: 'old', parameters: { type: 'object', properties: {} } };
+    toolRepository.find.mockResolvedValueOnce([v1]);
+    expect(await (processor as any).resolveTools(agent)).toEqual([v1]);
 
-    const first = await (processor as any).resolveTools(agent);
-    const second = await (processor as any).resolveTools(agent);
-    const third = await (processor as any).resolveTools({ ...agent, toolIds: ['t-2', 't-1'] });
+    // Renamed, described differently, given a new input schema.
+    const v2 = { id: 't-1', name: 'apr_check_tally', description: 'new', parameters: { type: 'object', properties: { day: { type: 'string' } } } };
+    toolRepository.find.mockResolvedValueOnce([v2]);
+    expect(await (processor as any).resolveTools(agent)).toEqual([v2]);
 
-    // Was one query per step; now one per (org, toolIds) per TTL window,
-    // and the key is order-insensitive.
-    expect(toolRepository.find).toHaveBeenCalledTimes(1);
-    expect(second).toBe(first);
-    expect(third).toBe(first);
+    // Deleted (or deactivated, for an API's generated tools): gone next step.
+    toolRepository.find.mockResolvedValueOnce([]);
+    expect(await (processor as any).resolveTools(agent)).toEqual([]);
+    expect(toolRepository.find).toHaveBeenCalledTimes(3);
+  });
 
-    // A different org is a different key.
-    await (processor as any).resolveTools({ ...agent, organizationId: 'org-2' });
-    expect(toolRepository.find).toHaveBeenCalledTimes(2);
+  it('keeps the tool query org-scoped', async () => {
+    const { processor, toolRepository } = makeProcessor();
+    await (processor as any).resolveTools({ id: 'a-1', organizationId: 'org-2', toolIds: ['t-2', 't-1'] });
+    const [{ where }] = toolRepository.find.mock.calls[0];
+    expect(where).toHaveLength(1);
+    expect(where[0].organizationId).toBe('org-2');
   });
 
   it('asks for no tools at all when the agent has none', async () => {

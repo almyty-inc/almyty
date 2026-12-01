@@ -124,7 +124,7 @@ describe('GatewayToolService', () => {
 
       await service.associateTool('gw-1', { toolId: 'tool-1' } as any, 'org-1', 'u-1');
 
-      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1');
+      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1:tools', 'utcp:manual:gw:gw-1:code', 'utcp:manual:gw:gw-1:both');
     });
 
     it('busts the manual cache after dissociateTool', async () => {
@@ -137,7 +137,7 @@ describe('GatewayToolService', () => {
 
       await service.dissociateTool('gt-1', 'org-1', 'u-1');
 
-      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1');
+      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1:tools', 'utcp:manual:gw:gw-1:code', 'utcp:manual:gw:gw-1:both');
     });
 
     it('busts the manual cache after activateGatewayTool / deactivateGatewayTool', async () => {
@@ -146,18 +146,18 @@ describe('GatewayToolService', () => {
       gatewayToolRepository.save.mockImplementation(async (x: any) => x);
 
       await service.activateGatewayTool('gt-1', 'org-1', 'u-1');
-      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1');
+      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1:tools', 'utcp:manual:gw:gw-1:code', 'utcp:manual:gw:gw-1:both');
 
       redis.del.mockClear();
       gt.isActive = true;
       await service.deactivateGatewayTool('gt-1', 'org-1', 'u-1');
-      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1');
+      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1:tools', 'utcp:manual:gw:gw-1:code', 'utcp:manual:gw:gw-1:both');
     });
 
     it('busts the manual cache after removeAllTools', async () => {
       gatewayToolRepository.delete.mockResolvedValue({ affected: 5 });
       await service.removeAllTools('gw-1', 'org-1');
-      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1');
+      expect(redis.del).toHaveBeenCalledWith('utcp:manual:gw:gw-1:tools', 'utcp:manual:gw:gw-1:code', 'utcp:manual:gw:gw-1:both');
     });
   });
 

@@ -29,6 +29,7 @@ import { batchAsync } from '../../common/utils/batch-async';
 import { GATEWAY_META_NAMES, GatewayExposure, UTCP_CODE_MODE_ALIASES, effectiveExposure, gatewayMetaTools } from '../code-mode/code-exposure';
 import { CALL_TOOL } from '../tool-discovery/meta-tools';
 import { McpToolHandler } from './services/mcp-tool.handler';
+import { utcpManualKey } from '../mcp-events/tool-list-cache-keys';
 
 const UTCP_VERSION = '1.0.0';
 
@@ -87,7 +88,7 @@ export class UtcpService {
     const exposure: GatewayExposure = this.mcpTools
       ? (await this.mcpTools.exposureOf(gateway.id, organizationId)).exposure
       : effectiveExposure(gateway);
-    const cacheKey = `utcp:manual:gw:${gateway.id}:${exposure}`;
+    const cacheKey = utcpManualKey(gateway.id, exposure);
 
     try {
       const cached = await this.redis.get(cacheKey);
