@@ -9,6 +9,8 @@ import { usdOnlyCents } from '../../agents/strategies/run-trace';
 import { commitEvents, baselineOf, foldRunEvents } from '../../agents/run-events';
 import { PriceFeedService } from '../../model-catalog/pricing/price-feed.service';
 import { selectCandidates } from '../../model-catalog/routing/model-router';
+import { normalizeLimits, spendCapsFrom } from '../../agent-channels/channel-rules';
+import { capCurrenciesOf } from '../../gateways/channel-policy.service';
 
 /**
  * Costs in the currency the provider charges (common/money.ts): a cost is a
@@ -120,6 +122,18 @@ describe('fail closed: a model priced in a currency no limit covers is refused, 
     expect(costGateRefusal({ currencies: ['USD'], owner: 'channel' }, 'GLM', 'EUR')).toMatch(/channel's visitor spending limits/);
     expect(gateCurrencies([{ currencies: ['USD', 'EUR'], owner: 'agent' }, { currencies: ['EUR'], owner: 'channel' }])).toEqual(['EUR']);
     expect(gateCurrencies(undefined)).toBeNull();
+  });
+});
+
+describe('a channel names its caps by currency', () => {
+  it('keeps ceilings in other currencies, refuses a code that is not one, and lists the currencies it allows', () => {
+    const limits = normalizeLimits({ dailySpendCapCents: 500, spendCapsByCurrency: { EUR: { dailySpendCapCents: 80 } } })!;
+    expect(limits.spendCapsByCurrency).toEqual({ EUR: { dailySpendCapCents: 80, monthlySpendCapCents: null } });
+    expect(() => normalizeLimits({ spendCapsByCurrency: { euro: { dailySpendCapCents: 1 } } })).toThrow(/not a currency code/);
+    const caps = spendCapsFrom({ limits, authMode: 'public_link' as any });
+    expect(capCurrenciesOf(caps, 'USD')).toEqual(['EUR', 'USD']);
+    // A gated channel with no ceilings at all holds nothing and gates nothing.
+    expect(capCurrenciesOf(spendCapsFrom({ limits: {}, authMode: 'sso' as any }), 'USD')).toBeNull();
   });
 });
 

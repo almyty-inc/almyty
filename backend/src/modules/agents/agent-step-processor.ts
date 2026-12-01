@@ -58,7 +58,7 @@ import { capPersistedPayload } from './persist-cap';
 import { toolResultTextForModel } from './tool-result-for-model';
 import { canReference } from '../../common/authorization/private-visibility';
 import { describePrincipal, principalOfRun } from '../../common/authorization/execution-access.service';
-import { getRequestContext, runWithRequestContext, updateRequestContext } from '../../common/request-context';
+import { runWithRequestContext, updateRequestContext } from '../../common/request-context';
 import { Costs, addCosts, addSpend, costsOf, spentCosts, subtractCosts } from '../../common/money';
 import { addCostGate, capCurrencies, capOf, capTrip, describeCapTrip } from '../../common/cost-caps';
 import { Model } from '../../entities/model.entity';

@@ -314,7 +314,7 @@ describe('SpendService', () => {
       });
     });
 
-  // A run priced in EUR keeps its spend in `nonUsdCost`, never in the
+  // A run priced in EUR keeps its spend under EUR in `costs`, never in the
   // dollars (common/money.ts). The organization's totals carry each
   // currency on its own; nothing adds them into one number.
   describe('spend in more than one currency', () => {

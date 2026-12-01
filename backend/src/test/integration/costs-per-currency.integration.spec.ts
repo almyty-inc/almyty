@@ -27,7 +27,6 @@ import { Conversation } from '../../entities/conversation.entity';
 import { HostedModelCall } from '../../entities/hosted-model-call.entity';
 import { LlmProvider, LlmProviderType, LlmProviderStatus } from '../../entities/llm-provider.entity';
 import { Organization } from '../../entities/organization.entity';
-import { SpendBudget } from '../../entities/spend-budget.entity';
 import { getRequestContext } from '../../common/request-context';
 import { budgetReached } from '../../common/cost-caps';
 import { sumCostSql, sumCostsJsonSql } from '../../common/cost-sql';
@@ -48,7 +47,6 @@ import { SpendService } from '../../modules/budgets/spend.service';
 import { ChannelPolicyService } from '../../modules/gateways/channel-policy.service';
 import { LlmChatRunnerHelper } from '../../modules/llm-providers/llm-chat-runner.helper';
 import { LlmStatsHelper } from '../../modules/llm-providers/llm-stats.helper';
-import { ConnectionsGovernanceService } from '../../../ee/modules/connections-governance/connections-governance.service';
 import { answers, callsTools, externalService, resumeAgent, resumeRun, resumeWorkers } from '../../modules/agents/__tests__/resume-harness';
 import { membershipFixture } from '../execution-access.fixture';
 
@@ -484,15 +482,14 @@ describeIfDb('costs per currency (real Postgres)', () => {
     });
   });
 
-  it('a governance budget compares like with like: a EUR budget is exhausted by EUR spend, a USD one is not', async () => {
-    const budgets = ds.getRepository(SpendBudget);
+  // The governance service's own check of a grant budget runs against this
+  // schema in ee/modules/connections-governance/__tests__/budget-currency.integration.spec.ts.
+  it('a spend budget counts only its own currency', async () => {
     const agentId = (await workflowAgent(chain(llm('x', 'eur-glm')))).id;
     await runs.save(runs.create({ ...resumeRun(orgId, agentId), conversationId: null, status: AgentRunStatus.COMPLETED, totalCost: 0, costs: { EUR: 1 } } as any) as any);
-    const eur = await budgets.save(budgets.create({ organizationId: orgId, agentId, periodType: 'month', limitCents: 100, currency: 'EUR', behavior: 'reject', active: true } as any) as any);
-    const usd = await budgets.save(budgets.create({ organizationId: orgId, agentId, periodType: 'month', limitCents: 100, currency: 'USD', behavior: 'reject', active: true } as any) as any);
     const spend = new SpendService(runs, executions, ds.getRepository(HostedModelCall));
-    const service = new ConnectionsGovernanceService({} as any, {} as any, {} as any, agents, {} as any, {} as any, budgets, {} as any, {} as any, spend);
-    await expect(service.assertBudget(orgId, (eur as any).id)).rejects.toMatchObject({ response: { code: 'CONNECTION_BUDGET_EXHAUSTED', currency: 'EUR', spentCents: 100 } });
-    await expect(service.assertBudget(orgId, (usd as any).id)).resolves.toBeUndefined();
+    const scope = { organizationId: orgId, agentId, from: new Date(Date.now() - 24 * 3600_000) };
+    expect(budgetReached(await spend.periodToDateCents(scope, 'EUR'), { limitCents: 100, currency: 'EUR' })).toBe(true);
+    expect(budgetReached(await spend.periodToDateCents(scope, 'USD'), { limitCents: 100, currency: 'USD' })).toBe(false);
   });
 });

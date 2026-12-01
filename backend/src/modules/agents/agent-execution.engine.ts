@@ -127,7 +127,7 @@ import {
   WorkflowWaitState,
   waitingRunText,
 } from './workflow-approval';
-import { getRequestContext, runWithRequestContext, updateRequestContext } from '../../common/request-context';
+import { runWithRequestContext, updateRequestContext } from '../../common/request-context';
 import { agentEnvironmentId, agentRunnerId } from './agent-capabilities';
 import { RunCallbackService } from './run-callback.service';
 import {
