@@ -8,7 +8,7 @@ import { NotFoundState, QueryError } from '@/components/ui/query-error'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { ExecutionTab } from '@/components/agents/execution-tab'
 
-import { api, agentsApi, memoriesApi, filesApi, versionsApi } from '@/lib/api'
+import { api, agentsApi, memoriesApi, filesApi, versionsApi, toolsApi } from '@/lib/api'
 import { useNotifications } from '@/store/app'
 import { useOrganizationStore } from '@/store/organization'
 import type {
@@ -88,6 +88,14 @@ export function AgentDetailPage() {
     enabled: workflow,
     retry: false,
   })
+  // The org's tools (the builder's query), so the pipeline canvas marks a
+  // tool step whose tool is inactive or deleted.
+  const { data: rawTools } = useQuery({
+    queryKey: ['tools', orgId, 'all'],
+    queryFn: () => toolsApi.getAll(orgId),
+    enabled: workflow && !!orgId,
+  })
+  const availableTools = Array.isArray(rawTools) ? rawTools : (rawTools as any)?.tools || []
 
   // Fetch executions: one page, and how many there are in all.
   const { data: executionsData, error: executionsError, refetch: refetchExecutions } = useQuery({
@@ -365,7 +373,7 @@ export function AgentDetailPage() {
       {/* Pipeline Canvas (read-only) -- hidden for autonomous agents */}
       {agent.mode !== 'autonomous' && (
         <ExecutionPlan agentId={agent.id} onConfigure={() => setActiveTab('execution')}>
-          <PipelineCanvas flowNodes={flowNodes} flowEdges={flowEdges} />
+          <PipelineCanvas flowNodes={flowNodes} flowEdges={flowEdges} tools={rawTools ? availableTools : undefined} />
         </ExecutionPlan>
       )}
 
