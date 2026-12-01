@@ -81,6 +81,46 @@ export function formatSpend(
   return parts.length > 0 ? parts.join(' + ') : (options.empty ?? '--')
 }
 
+/**
+ * What something spent, per currency: a step, a role, a run. `costs` is the
+ * server's map of whole units per currency, USD one entry like any other;
+ * a record from before it had one shows its USD figure. Each currency in
+ * its own: "$0.40 + €1.20", never one number.
+ */
+export function formatCosts(costs: Record<string, number> | null | undefined, usd?: number | null, options: { empty?: string } = {}): string {
+  const map = costs && Object.keys(costs).length > 0 ? costs : usd ? { USD: usd } : {}
+  const { USD, ...rest } = map
+  return formatSpend(USD, rest, options)
+}
+
+/** The exact amounts for a tooltip, per currency, or undefined when there is none. */
+export function costsTitle(costs: Record<string, number> | null | undefined, usd?: number | null): string | undefined {
+  const map = costs && Object.keys(costs).length > 0 ? costs : usd ? { USD: usd } : {}
+  const parts = Object.entries(map)
+    .sort(([a], [b]) => (a === 'USD' ? -1 : b === 'USD' ? 1 : a.localeCompare(b)))
+    .map(([currency, amount]) => costTitle(Number(amount), currency))
+    .filter(Boolean)
+  return parts.length ? parts.join(' + ') : undefined
+}
+
+/** Two cost maps added currency by currency, never across currencies. */
+export function addCosts(a: Record<string, number> | null | undefined, b: Record<string, number> | null | undefined): Record<string, number> {
+  const out: Record<string, number> = { ...(a ?? {}) }
+  for (const [currency, amount] of Object.entries(b ?? {})) {
+    const n = Number(amount)
+    if (!Number.isFinite(n) || n === 0) continue
+    out[currency] = Math.round(((out[currency] ?? 0) + n) * 1e10) / 1e10
+  }
+  return out
+}
+
+/** A record's spend per currency: its `costs` map, or its USD figure when it has none. */
+export function costsOf(x: { cost?: number | null; costs?: Record<string, number> | null } | null | undefined): Record<string, number> {
+  if (!x) return {}
+  if (x.costs && Object.keys(x.costs).length > 0) return x.costs
+  return x.cost ? { USD: x.cost } : {}
+}
+
 /** A duration in milliseconds: "0.4s", "55s", "1m 18s", "2h 5m", "--". */
 export function formatDuration(ms: number | null | undefined, options: FormatOptions = {}): string {
   const empty = options.empty ?? '--'

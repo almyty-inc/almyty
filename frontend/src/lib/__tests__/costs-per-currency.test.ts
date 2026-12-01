@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatCost, formatSpend } from '../format'
+import { addCosts, costsOf, costsTitle, formatCost, formatCosts, formatSpend } from '../format'
 import { formatModelPrice, PRICING_SOURCE_LABELS } from '../models-api'
 import { spentForBudget } from '@/components/analytics/budgets-tab'
-import { configFromFields, missingProfileFields } from '@/components/llm-providers/schema'
+import { configFromFields, profileFieldErrors } from '@/components/llm-providers/schema'
 
 /**
  * Money in more than one currency. A provider bills in its own currency
@@ -24,6 +24,17 @@ describe('an amount reads in its own currency', () => {
     expect(formatSpend(0, { EUR: 0.4 })).toBe('€0.40')
     expect(formatSpend(120, { CHF: 40 }, { cents: true })).toMatch(/^\$1\.20 \+ CHF\s?0\.40$/)
     expect(formatSpend(0, {}, { empty: '$0.00' })).toBe('$0.00')
+  })
+
+  it('shows a step, a role or a run from its costs map, each currency in its own', () => {
+    expect(formatCosts({ USD: 0.4, EUR: 1.2 })).toBe('$0.40 + €1.20')
+    expect(formatCosts({ EUR: 0.02 }, 0)).toBe('€0.02')
+    // A record from before it had a map shows its dollars.
+    expect(formatCosts(undefined, 0.5)).toBe('$0.50')
+    expect(formatCosts({}, 0)).toBe('--')
+    expect(costsTitle({ EUR: 0.0012 })).toBe('€0.0012')
+    expect(costsOf({ cost: 0, costs: { EUR: 0.3 } })).toEqual({ EUR: 0.3 })
+    expect(addCosts({ EUR: 0.1 }, { EUR: 0.2, USD: 1 })).toEqual({ EUR: 0.3, USD: 1 })
   })
 
   it('prices a model card in the currency its price is in', () => {
@@ -63,7 +74,7 @@ describe('the fields a provider profile asks for', () => {
       { path: 'infomaniak.productId', label: 'AI product ID', required: true },
       { path: 'exoscale.zone', label: 'Zone', required: false },
     ]
-    expect(missingProfileFields(fields, {})).toEqual({ 'infomaniak.productId': 'AI product ID is required' })
-    expect(missingProfileFields(fields, { 'infomaniak.productId': '7' })).toEqual({})
+    expect(profileFieldErrors(fields as any, {})).toEqual({ 'infomaniak.productId': 'Add the ai product id.' })
+    expect(profileFieldErrors(fields as any, { 'infomaniak.productId': '7' })).toEqual({})
   })
 })

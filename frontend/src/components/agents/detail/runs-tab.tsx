@@ -29,7 +29,7 @@ import { formatDateTime, pluralized } from '@/lib/utils'
 import { runInputPreview, stepInputPreview } from '@/lib/run-input'
 import { agentsApi } from '@/lib/api'
 import { EmptyState } from '@/components/ui/empty-state'
-import { costTitle, formatCost, formatDuration, formatSpend } from '@/lib/format'
+import { costsOf, costsTitle, formatCosts, formatDuration } from '@/lib/format'
 import { RunStatusBadge } from './run-status-badge'
 import { RunApproval } from '@/components/approvals/approval-inspector'
 import type { AgentExecution, AgentRun } from '@/types'
@@ -322,8 +322,8 @@ function RunRow({ run, onOpen }: { run: AgentRun; onOpen: () => void }) {
       <TableCell className="text-sm">
         {run.currentStep}/{run.maxSteps}
       </TableCell>
-      <TableCell className="text-sm" title={costTitle(run.totalCost)}>
-        {formatSpend(run.totalCost, run.nonUsdCost)}
+      <TableCell className="text-sm" title={costsTitle(run.costs, run.totalCost)}>
+        {formatCosts(run.costs, run.totalCost)}
       </TableCell>
       <TableCell className="text-sm">
         {run.totalTokens > 0 ? run.totalTokens.toLocaleString() : '--'}
@@ -352,8 +352,8 @@ function ExecutionRow({ exec, onOpen }: { exec: AgentExecution; onOpen: () => vo
         {runInputPreview(exec.input)}
       </TableCell>
       <TableCell className="text-sm">{steps.length}</TableCell>
-      <TableCell className="text-sm" title={costTitle(exec.totalCost)}>
-        {formatSpend(exec.totalCost, exec.nonUsdCost)}
+      <TableCell className="text-sm" title={costsTitle(exec.costs, exec.totalCost)}>
+        {formatCosts(exec.costs, exec.totalCost)}
       </TableCell>
       <TableCell className="text-sm">
         {exec.totalTokens > 0 ? exec.totalTokens.toLocaleString() : '--'}
@@ -461,7 +461,7 @@ function OpenedRun({
         }
         facts={[
           ['Steps', `${run.currentStep}/${run.maxSteps}`],
-          ['Cost', formatSpend(run.totalCost, run.nonUsdCost), costTitle(run.totalCost)],
+          ['Cost', formatCosts(run.costs, run.totalCost), costsTitle(run.costs, run.totalCost)],
           ['Tokens', run.totalTokens > 0 ? run.totalTokens.toLocaleString() : '--'],
           ['Duration', formatDuration(run.executionTime)],
         ]}
@@ -527,7 +527,7 @@ function OpenedRun({
                   </div>
                   <div className="ml-auto text-xs tabular-nums text-muted-foreground shrink-0 text-right sm:ml-0">
                     {step.duration ? formatDuration(step.duration) : ''}
-                    {step.cost ? <span title={costTitle(step.cost)}>{` / ${formatCost(step.cost)}`}</span> : ''}
+                    {Object.keys(costsOf(step)).length ? <span title={costsTitle(step.costs, step.cost)}>{` / ${formatCosts(step.costs, step.cost)}`}</span> : ''}
                   </div>
                 </div>
                 )
@@ -598,7 +598,7 @@ function OpenedExecution({ exec, agentId, onClose }: { exec: AgentExecution; age
         }
         facts={[
           ['Steps', String(steps.length)],
-          ['Cost', formatSpend(exec.totalCost, exec.nonUsdCost), costTitle(exec.totalCost)],
+          ['Cost', formatCosts(exec.costs, exec.totalCost), costsTitle(exec.costs, exec.totalCost)],
           ['Tokens', exec.totalTokens > 0 ? exec.totalTokens.toLocaleString() : '--'],
           ['Duration', formatDuration(exec.executionTime)],
         ]}
@@ -640,7 +640,7 @@ function OpenedExecution({ exec, agentId, onClose }: { exec: AgentExecution; age
                   </div>
                   <div className="ml-auto text-xs tabular-nums text-muted-foreground shrink-0 text-right sm:ml-0">
                     {r?.executionTime ? formatDuration(r.executionTime) : ''}
-                    {r?.cost ? <span title={costTitle(r.cost)}>{` / ${formatCost(r.cost)}`}</span> : ''}
+                    {Object.keys(costsOf(r)).length ? <span title={costsTitle(r?.costs, r?.cost)}>{` / ${formatCosts(r?.costs, r?.cost)}`}</span> : ''}
                   </div>
                 </div>
               ))}

@@ -124,7 +124,7 @@ export interface LlmSession {
   inputTokens: number
   outputTokens: number
   totalCost: number
-  nonUsdCost?: Record<string, number>
+  costs?: Record<string, number>
   toolCalls: number
   messageCount: number
   status: string
@@ -242,7 +242,7 @@ export interface AgentRunStats {
   /** Dollars. */
   totalCost: number
   /** What the runs cost in other currencies, per currency. Never added to totalCost. */
-  nonUsdCost?: Record<string, number>
+  costs?: Record<string, number>
 }
 
 export interface Agent {
@@ -394,6 +394,7 @@ export interface AgentExecution {
     output?: any
     error?: string
     cost?: number
+    costs?: Record<string, number>
     tokens?: { input: number; output: number }
     /** Present when the node carried a routing policy: which card answered and why. */
     routing?: RouteAttribution
@@ -403,7 +404,7 @@ export interface AgentExecution {
   executionTime: number
   totalCost: number
   /** Spend in other currencies than USD, per currency; never added to totalCost (USD). */
-  nonUsdCost?: Record<string, number>
+  costs?: Record<string, number>
   totalTokens: number
   error?: string
   metadata?: Record<string, any>

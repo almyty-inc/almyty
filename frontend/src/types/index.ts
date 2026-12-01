@@ -89,6 +89,12 @@ export interface OrganizationSettings {
    * top-level column, which is where this used to be declared.
    */
   allowUserScopedConnections?: boolean
+  /**
+   * The currency the organization works in (ISO 4217, USD when unset). A
+   * spending limit with no currency of its own is in it, and "cheapest"
+   * routing ranks models priced in it first. Nothing is converted into it.
+   */
+  currency?: string
 }
 
 export interface BillingInfo {

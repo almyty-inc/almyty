@@ -10,6 +10,8 @@ export interface AgentRunStep {
   input?: any
   output?: any
   cost?: number
+  /** The step's spend per currency; `cost` is its USD entry. */
+  costs?: Record<string, number>
   tokens?: { input: number; output: number }
   duration?: number
   timestamp: string
@@ -35,8 +37,8 @@ export interface AgentRun {
   error?: string
   /** USD only. */
   totalCost: number
-  /** Spend in other currencies than USD, per currency; never added to totalCost. */
-  nonUsdCost?: Record<string, number>
+  /** Spend per currency, USD included (totalCost is its USD entry). Never added across currencies. */
+  costs?: Record<string, number>
   totalTokens: number
   executionTime: number
   metadata?: Record<string, any>

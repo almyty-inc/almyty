@@ -109,6 +109,8 @@ export interface VisitorLimits {
   dailySpendCapCents?: number | null
   /** Spend per UTC month, in cents. Missing = the default; null = none. */
   monthlySpendCapCents?: number | null
+  /** Spend caps in other currencies than the organization's, cents of each. */
+  spendCapsByCurrency?: Record<string, { dailySpendCapCents?: number | null; monthlySpendCapCents?: number | null }> | null
 }
 
 export interface VisitorPrivacy {
@@ -135,8 +137,11 @@ export interface ChannelCapabilities {
 }
 
 export interface SpendCaps {
+  /** In the organization's currency. */
   dailyCents: number | null
   monthlyCents: number | null
+  /** Caps in other currencies, cents of each. */
+  byCurrency?: Record<string, { dailyCents: number | null; monthlyCents: number | null }>
 }
 
 /** What a channel's branding and visitor rules come to, the agent's with the channel's own over them. */
