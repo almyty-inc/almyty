@@ -29,6 +29,7 @@ import { User } from '../../entities/user.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
 import { Agent, AgentStatus } from '../../entities/agent.entity';
 import { Tool, ToolStatus, ToolType } from '../../entities/tool.entity';
+import { Api, ApiStatus, ApiType } from '../../entities/api.entity';
 import { AuthService } from '../../modules/auth/auth.service';
 import { AgentRuntimeService } from '../../modules/agents/agent-runtime.service';
 import { ExecutionAccessService } from '../../common/authorization/execution-access.service';
@@ -563,6 +564,49 @@ if (!SKIP) useIsolatedSchema(SCHEMA);
     agent.toolIds = [];
     await agentRepo.save(agent);
     await toolRepo.delete({ id: tool.id });
+  });
+
+  it('lists the tools of an imported API with the single tools, active ones only', async () => {
+    // What a run of the agent can use is its single tools plus the tools of
+    // its APIs (agent-tool-scope.ts). The info a gateway client reads lists
+    // the same: an API tool shows up, a turned-off one of either kind does not.
+    const apiRepo = ds.getRepository(Api);
+    const api = (await apiRepo.save(apiRepo.create({
+      name: `Invoices ${SUFFIX}`, baseUrl: 'https://invoices.example.com', type: ApiType.HTTP, status: ApiStatus.ACTIVE, organizationId: org.id, version: '1.0.0',
+    } as any))) as unknown as Api;
+    const toolRepo = ds.getRepository(Tool);
+    const tool = async (r: Record<string, unknown>) => (await toolRepo.save(toolRepo.create({
+      organizationId: org.id, type: ToolType.API, status: ToolStatus.ACTIVE, parameters: { type: 'object', properties: {} }, ...r,
+    } as any))) as unknown as Tool;
+    const single = await tool({ name: `single-${SUFFIX}`, description: 'Picked singly' });
+    const singleOff = await tool({ name: `single-off-${SUFFIX}`, description: 'Picked singly, turned off', status: ToolStatus.INACTIVE });
+    const fromApi = await tool({ name: `api-tool-${SUFFIX}`, description: 'From the imported API', apiId: api.id });
+    const fromApiOff = await tool({ name: `api-tool-off-${SUFFIX}`, description: 'From the API, turned off', apiId: api.id, status: ToolStatus.INACTIVE });
+
+    const agentRepo = ds.getRepository(Agent);
+    agent.toolIds = [single.id, singleOff.id];
+    agent.agentConfig = { ...(agent.agentConfig ?? {}), apiIds: [api.id] } as any;
+    await agentRepo.save(agent);
+
+    try {
+      const res = await request(app.getHttpServer())
+        .get(`/${ORG_SLUG}/${AGENT_SLUG}`)
+        .set('Authorization', `Bearer ${authToken}`);
+
+      expect(res.status).toBe(200);
+      const names = res.body.data.tools.map((t: { name: string }) => t.name).sort();
+      expect(names).toEqual([`api-tool-${SUFFIX}`, `single-${SUFFIX}`]);
+      expect(res.body.data.tools.find((t: { id: string }) => t.id === fromApi.id)).toEqual({
+        id: fromApi.id, name: `api-tool-${SUFFIX}`, description: 'From the imported API',
+      });
+      expect(res.body.data.tools.some((t: { id: string }) => t.id === fromApiOff.id || t.id === singleOff.id)).toBe(false);
+    } finally {
+      agent.toolIds = [];
+      agent.agentConfig = { ...(agent.agentConfig ?? {}), apiIds: [] } as any;
+      await agentRepo.save(agent);
+      await toolRepo.delete([single.id, singleOff.id, fromApi.id, fromApiOff.id]);
+      await apiRepo.delete({ id: api.id });
+    }
   });
 
   it('should return empty tools array when agent has no tools', async () => {

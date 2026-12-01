@@ -43,6 +43,7 @@ const suite = (version = '1.5.8', range = '^1.5.8') => ({
   'auth-cli': { name: '@almyty/auth', version },
   client: { name: '@almyty/client', version },
   'cli-tests': { name: '@almyty/cli-tests', version: '0.0.0', private: true, dependencies: { '@almyty/cli': range } },
+  'n8n-nodes-almyty': { name: '@almyty/n8n-nodes-almyty', version: '0.2.0', n8n: { nodes: ['dist/nodes/X.node.js'] } },
 });
 
 test('the repository publishes dependencies first: client before its users, almyty-cli last', () => {
@@ -55,7 +56,12 @@ test('the repository publishes dependencies first: client before its users, almy
   assert.strictEqual(order.at(-1), 'almyty-cli');
 });
 
-test('order is dependencies first, private packages left out', (t) => {
+test('the n8n community node is not part of an @almyty/* release', () => {
+  const dirs = rp.publishable(repo).map((p) => p.dir);
+  assert.ok(!dirs.includes('n8n-nodes-almyty'));
+});
+
+test('order is dependencies first, private and non-@almyty packages left out', (t) => {
   const { root } = tree(t, suite());
   assert.deepStrictEqual(rp.order(rp.publishable(root)).map((p) => p.dir), ['auth-cli', 'client', 'agents-cli', 'almyty-cli']);
 });

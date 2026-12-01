@@ -24,6 +24,7 @@ import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { NodePalette } from '@/components/agents/node-palette'
 import { NodeConfigPanel } from '@/components/agents/node-config-panel'
 import { nodeTypes } from '@/components/agents/nodes'
+import { CanvasToolsContext } from '@/components/agents/inactive-tool-badge'
 import { cn } from '@/lib/utils'
 
 export interface CanvasAreaProps {
@@ -50,6 +51,11 @@ export interface CanvasAreaProps {
    * set, so the two are mutually exclusive rather than both passed.
    */
   savedViewport?: { x: number; y: number; zoom: number }
+  /**
+   * The organization's tools, or undefined until they loaded. A tool step
+   * whose tool is not active (or no longer listed) shows the Inactive mark.
+   */
+  tools?: Array<{ id: string; status?: string }>
 }
 
 export function CanvasArea({
@@ -69,6 +75,7 @@ export function CanvasArea({
   onUpdateNode,
   onDeleteNode,
   savedViewport,
+  tools,
 }: CanvasAreaProps) {
   const [showMobilePalette, setShowMobilePalette] = useState(false)
 
@@ -114,38 +121,41 @@ export function CanvasArea({
             </div>
           }
         >
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            onNodeClick={onNodeClick}
-            onPaneClick={onPaneClick}
-            onInit={setReactFlowInstance}
-            onDrop={onDrop}
-            onDragOver={onDragOver}
-            nodeTypes={nodeTypes}
-            {...(savedViewport
-              ? { defaultViewport: savedViewport }
-              : { fitView: true, fitViewOptions: { padding: 0.2 } })}
-            deleteKeyCode={['Backspace', 'Delete']}
-            className="bg-muted/20"
-            proOptions={{ hideAttribution: true }}
-          >
-            <Background gap={16} size={1} />
-            <Controls />
-            {/* In-app help overlay for empty/fresh canvas */}
-            {nodes.length <= 3 && !selectedNode && (
-              <Panel position="top-center" className="bg-background/80 backdrop-blur-sm rounded-lg p-4 text-center max-w-md">
-                <p className="text-sm text-muted-foreground">
-                  Drag node types from the left panel onto the canvas.
-                  Connect them by dragging from output handles (right) to input handles (left).
-                  Click a node to configure it.
-                </p>
-              </Panel>
-            )}
-          </ReactFlow>
+          {/* What a tool step reads to mark a tool that is turned off or deleted. */}
+          <CanvasToolsContext.Provider value={tools}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              onNodeClick={onNodeClick}
+              onPaneClick={onPaneClick}
+              onInit={setReactFlowInstance}
+              onDrop={onDrop}
+              onDragOver={onDragOver}
+              nodeTypes={nodeTypes}
+              {...(savedViewport
+                ? { defaultViewport: savedViewport }
+                : { fitView: true, fitViewOptions: { padding: 0.2 } })}
+              deleteKeyCode={['Backspace', 'Delete']}
+              className="bg-muted/20"
+              proOptions={{ hideAttribution: true }}
+            >
+              <Background gap={16} size={1} />
+              <Controls />
+              {/* In-app help overlay for empty/fresh canvas */}
+              {nodes.length <= 3 && !selectedNode && (
+                <Panel position="top-center" className="bg-background/80 backdrop-blur-sm rounded-lg p-4 text-center max-w-md">
+                  <p className="text-sm text-muted-foreground">
+                    Drag node types from the left panel onto the canvas.
+                    Connect them by dragging from output handles (right) to input handles (left).
+                    Click a node to configure it.
+                  </p>
+                </Panel>
+              )}
+            </ReactFlow>
+          </CanvasToolsContext.Provider>
         </ErrorBoundary>
       </div>
 
