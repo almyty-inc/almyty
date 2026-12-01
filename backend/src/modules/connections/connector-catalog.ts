@@ -29,7 +29,7 @@ function bearerProbe(url: string, extra: Partial<HttpProbe> = {}): HttpProbe {
 }
 
 /** An inference vendor that takes a plain API key and lists models at <base>/models. */
-function inference(type: LlmProviderType, options: { validation?: HttpProbe; extraMethods?: ConnectMethod[]; capabilities?: string[]; pricingSource?: string } = {}): ConnectorDefinition {
+function inference(type: LlmProviderType, options: { validation?: ConnectorDefinition['validation']; extraMethods?: ConnectMethod[]; capabilities?: string[]; pricingSource?: string } = {}): ConnectorDefinition {
   const keyPageUrl = getProviderKeyUrl(type) ?? null;
   return {
     key: type,
@@ -117,6 +117,14 @@ const INFERENCE_CONNECTORS: ConnectorDefinition[] = [
   inference(LlmProviderType.PERPLEXITY),
   inference(LlmProviderType.ZAI),
   inference(LlmProviderType.NEBIUS),
+  // Saved keys for the vendors whose base address needs more than the key
+  // (Infomaniak's product id, an Exoscale deployment) are checked where the
+  // key alone answers: Infomaniak's product list, and for Exoscale only the
+  // format, since an on-demand probe says nothing about a dedicated key.
+  inference(LlmProviderType.HETZNER),
+  inference(LlmProviderType.INFOMANIAK, { validation: bearerProbe('https://api.infomaniak.com/1/ai') }),
+  inference(LlmProviderType.EXOSCALE, { validation: { kind: 'format' } }),
+  inference(LlmProviderType.PRIVATEMODE),
   {
     key: 'openai-compatible',
     kind: 'inference',

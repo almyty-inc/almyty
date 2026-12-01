@@ -1039,7 +1039,7 @@ export class LlmProvidersService {
       // with no credits (402, insufficient_quota), with that reason in
       // plain words. Other failures (outage, timeout) leave the models
       // alone; the router skips the provider.
-      const outOfCredits = !notFound && isOutOfCredits(error);
+      const outOfCredits = !notFound && isOutOfCredits(error, provider?.type);
       const keyRejected = !notFound && !outOfCredits && isKeyRejection(error);
       if (keyRejected && provider) {
         await this.applyCatalogCheck(provider, { passed: false, keyRejected: true, error: upstreamMessage });

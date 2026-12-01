@@ -16,7 +16,7 @@
 import { URL } from 'url';
 import * as net from 'net';
 
-import { classifyAddress, isBlockedHostname, stripBrackets } from './ip-classification';
+import { classifyAddress, isBlockedHostname, isCloudMetadataTarget, stripBrackets } from './ip-classification';
 
 export interface UrlValidationResult {
   valid: boolean;
@@ -198,6 +198,8 @@ export function customLlmPrivateUrlsAllowed(): boolean {
  * (OLLAMA_ALLOW_PRIVATE_URLS / MCP_ALLOW_PRIVATE_URLS) is active:
  * the URL must still be parseable, http(s)-only, and free of embedded
  * credentials, but private/loopback/link-local ranges are permitted.
+ * Cloud metadata endpoints (169.254.169.254, fd00:ec2::254,
+ * metadata.google.internal, 100.100.100.200, ...) never are.
  */
 export function validateUrlAllowingPrivate(urlString: string): UrlValidationResult {
   let parsed: URL;
@@ -211,6 +213,11 @@ export function validateUrlAllowingPrivate(urlString: string): UrlValidationResu
   }
   if (parsed.username || parsed.password) {
     return { valid: false, error: 'URLs with embedded credentials are not allowed.' };
+  }
+  // Private is not metadata: the instance-metadata service stays refused
+  // whatever escape hatch is open.
+  if (isCloudMetadataTarget(parsed.hostname)) {
+    return { valid: false, error: `Blocked cloud metadata endpoint: ${parsed.hostname}` };
   }
   return { valid: true, sanitizedUrl: parsed.toString() };
 }

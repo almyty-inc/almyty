@@ -83,7 +83,10 @@ export interface LlmCallOptions {
  * does the same for any address the customer typed in: your own server
  * (custom), or a vendor's base replaced by one they run next to almyty,
  * such as the Privatemode proxy. Hosted deployments leave both unset, so
- * tenant-supplied private URLs stay blocked.
+ * tenant-supplied private URLs stay blocked. Neither ever opens the cloud
+ * metadata service (validateUrlAllowingPrivate and agentsExempting refuse
+ * it by name and by resolved address). Prefer the organization's egress
+ * allowlist, which opens one host rather than every private address.
  */
 export function llmCallOptionsFor(provider: LlmProvider): LlmCallOptions {
   const typedAddress = provider.type === LlmProviderType.CUSTOM || !!provider.configuration?.apiUrl;

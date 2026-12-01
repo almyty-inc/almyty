@@ -3,7 +3,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { callLlmProviderHttp, llmCallOptionsFor } from './providers/safe-request';
 import { LlmProvider, LlmProviderType } from '../../entities/llm-provider.entity';
 import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
-import { PriceFeedService, PROVIDER_FEED_MAPPING } from '../model-catalog/pricing/price-feed.service';
+import { PriceFeedService } from '../model-catalog/pricing/price-feed.service';
 import { BASE_CURRENCY, Charge, normaliseCurrency, usdPart } from '../../common/money';
 import { LlmProviderSecretsHelper } from './llm-provider-secrets.helper';
 import { preferredBinding, providerListsModels, providerProfile, vendorListPrice } from './provider-profile';
@@ -132,6 +132,11 @@ export class LlmModelsHelper {
         // For these, `configuration.model` must be set; DefaultModelResolver
         // reports NO_MODEL_CONFIGURED with the vendor's own reason instead
         // of naming a model id we cannot know is served.
+        // Straitly's profile names a /models listing, but its models were
+        // never read from it here; the profile-row listing below would
+        // change that silently. Kept as it was until it is checked live.
+        case LlmProviderType.STRAITLY:
+          return this.getDefaultCapabilities(provider.type).supportedModels.map(m => ({ id: m, name: m }));
         default:
           // A vendor that is a profile row with a listing is asked through
           // the shared OpenAI-shaped reader, so a new row needs no case here.
@@ -538,6 +543,18 @@ export class LlmModelsHelper {
           supportedToolFormats: ['openai_responses'],
         };
 
+      // Profile rows that had only the base flags before profile rows got
+      // the OpenAI-compatible ones below. Kept as they were: moving them is
+      // its own change, with its own check per vendor.
+      case LlmProviderType.STRAITLY:
+      case LlmProviderType.MINIMAX:
+      case LlmProviderType.UPSTAGE:
+      case LlmProviderType.WRITER:
+      case LlmProviderType.QIANFAN:
+      case LlmProviderType.HUNYUAN:
+      case LlmProviderType.VOLCENGINE:
+      case LlmProviderType.SPARK:
+        return baseCapabilities;
       default: {
         // A vendor that is a profile row speaking chat completions gets
         // the OpenAI-compatible flags, vision when its row says so. The
@@ -953,6 +970,9 @@ export const HOSTED_OPEN_MODEL_TYPES: ReadonlySet<LlmProviderType> = new Set([
   LlmProviderType.MODAL,
   LlmProviderType.AZURE_AI_FOUNDRY,
   LlmProviderType.AWS_BEDROCK,
+  // Exoscale serves Hugging Face repos: a dedicated deployment is billed
+  // per GPU-hour and on-demand per token at its own (tentative) rates.
+  LlmProviderType.EXOSCALE,
 ]);
 
 /**
@@ -984,10 +1004,6 @@ export function getDefaultModelPricing(
   // vendor table via the fallback ('deepseek-v3' on Novita is not billed
   // at DeepSeek's list price); the live feed prices them per host.
   if (HOSTED_OPEN_MODEL_TYPES.has(providerType)) return null;
-  // A profile vendor that no feed carries and that publishes no list of
-  // its own (Exoscale bills dedicated deployments per GPU-hour) is not
-  // priced from another vendor's table either.
-  if (providerProfile(providerType) && !PROVIDER_FEED_MAPPING[providerType]) return null;
   const rules = DEFAULT_MODEL_PRICING[providerType] ?? [];
   for (const rule of rules) {
     if (model.includes(rule.match)) return { input: rule.input, output: rule.output, currency: BASE_CURRENCY };

@@ -45,7 +45,7 @@ import {
 import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
 import { LlmProviderSecretsHelper } from './llm-provider-secrets.helper';
 import { assertModelAllowed } from './allowed-models';
-import { missingBaseFields, preferredBinding, providerProfile } from './provider-profile';
+import { connectFieldErrors, preferredBinding, providerProfile } from './provider-profile';
 import { MessageAttachmentResolver } from './message-attachments.resolver';
 import { OutputLimitResolver } from './output-limit';
 import { type ActingAs, type ExecutionPrincipal, asPrincipal, userPrincipal } from '../../common/authorization/execution-access.service';
@@ -318,7 +318,7 @@ export class LlmChatRunnerHelper {
         // until it is topped up. Take them out of the lists with that
         // reason (the readiness rule), and surface a typed error whose
         // words say so, instead of retrying a 429 insufficient_quota.
-        if (isOutOfCreditsResponse(statusCode, error.response?.data || error.response?.body) || isOutOfCredits(error)) {
+        if (isOutOfCreditsResponse(statusCode, error.response?.data || error.response?.body, provider.type) || isOutOfCredits(error, provider.type)) {
           const noCredits = new ProviderOutOfCreditsError(
             provider.id,
             provider.type,
@@ -645,27 +645,24 @@ export class LlmChatRunnerHelper {
         break;
 
       case LlmProviderType.AZURE_AI_FOUNDRY:
-        // `model` is the customer's deployment name on this surface, so a
-        // resource with no deployment named cannot be called at all.
-        if (!config.apiKey || !config.azure?.resourceName || !config.azure?.deploymentName) {
-          throw new BadRequestException(
-            'Azure AI Foundry provider requires API key, resource name, and deployment name',
-          );
+      case LlmProviderType.AZURE_OPENAI:
+        // `model` is the customer's deployment name on these surfaces, so
+        // a resource with no deployment named cannot be called at all. The
+        // resource and that name are connect fields (provider-profile).
+        if (!config.apiKey) {
+          throw new BadRequestException(`${type === LlmProviderType.AZURE_OPENAI ? 'Azure OpenAI' : 'Azure AI Foundry'} provider requires an API key`);
         }
+        this.assertConnectFields(type, config);
         break;
 
       case LlmProviderType.RUNPOD:
         // Every RunPod URL carries an endpoint: a public catalog slug
         // (nothing to deploy) or the customer's own serverless endpoint id.
-        // There is no shared base without one.
+        // There is no shared base without one (a connect field).
         if (!config.apiKey) {
           throw new BadRequestException('RunPod provider requires an API key');
         }
-        if (!config.runpod?.endpointId) {
-          throw new BadRequestException(
-            'RunPod provider requires an endpoint: a public model slug (e.g. gpt-oss-120b) or your own endpoint id',
-          );
-        }
+        this.assertConnectFields(type, config);
         break;
 
       case LlmProviderType.VERTEX_AI:
@@ -678,9 +675,7 @@ export class LlmChatRunnerHelper {
             'Vertex AI provider requires a Google Cloud service-account JSON key as its credential',
           );
         }
-        if (!config.vertex?.projectId) {
-          throw new BadRequestException('Vertex AI provider requires a Google Cloud project id');
-        }
+        this.assertConnectFields(type, config);
         if (!config.model) {
           throw new BadRequestException(
             'Vertex AI provider requires a model (e.g. google/gemini-3.5-flash): this surface serves no model list to choose from',
@@ -716,24 +711,14 @@ export class LlmChatRunnerHelper {
         break;
       }
 
-      case LlmProviderType.AZURE_OPENAI:
-        // The deployment name is the `model` on the /openai/v1 surface, so
-        // it is still required: it is what a call actually names.
-        if (!config.apiKey || !config.azure?.resourceName || !config.azure?.deploymentName) {
-          throw new BadRequestException('Azure OpenAI provider requires API key, resource name, and deployment name');
-        }
-        break;
-
       case LlmProviderType.AWS_BEDROCK:
-        // Region selects the host and the model set; the Bedrock API key is
-        // the bearer token on the OpenAI-compatible surface. Requiring the
-        // key here is new: before this change Bedrock validated with a
-        // region alone, and then had no dispatch path at all, so a provider
-        // saved cleanly and every chat through it threw "Unsupported LLM
-        // provider type".
-        if (!config.bedrock?.region) {
-          throw new BadRequestException('AWS Bedrock provider requires region');
-        }
+        // Region selects the host and the model set (a connect field); the
+        // Bedrock API key is the bearer token on the OpenAI-compatible
+        // surface. Requiring the key here is new: before this change
+        // Bedrock validated with a region alone, and then had no dispatch
+        // path at all, so a provider saved cleanly and every chat through
+        // it threw "Unsupported LLM provider type".
+        this.assertConnectFields(type, config);
         if (!config.apiKey) {
           throw new BadRequestException('AWS Bedrock provider requires a Bedrock API key');
         }
@@ -746,21 +731,32 @@ export class LlmChatRunnerHelper {
         break;
 
       default: {
-        // Every other vendor is a profile row: it needs a key, and every
-        // field its base template names without a default (an account's
-        // product id, a deployment's id and zone). Read off the row, so a
-        // new vendor needs no case here.
+        // Every other vendor is a profile row: it needs a key, and its
+        // connect fields (an account's product id, a deployment's id and
+        // zone) present and well formed. Read off the row, so a new vendor
+        // needs no case here. Straitly lands here too: it is a bearer
+        // aggregator, so saving it without a key is refused like every
+        // other keyed vendor (it was the one keyed vendor that was not).
         const profile = providerProfile(type);
         if (!profile) break;
         if (!config.apiKey) {
           throw new BadRequestException(`${profile.displayName} provider requires an API key`);
         }
-        const missing = missingBaseFields(profile, config as Record<string, any>);
-        if (missing.length > 0) {
-          throw new BadRequestException(`${profile.displayName} provider requires ${missing.join(', ')}`);
-        }
+        this.assertConnectFields(type, config);
         break;
       }
     }
+  }
+
+  /**
+   * The provider's connect fields (provider-profile connectFields), checked
+   * the one way for every vendor: the first thing wrong, in the words the
+   * form shows. A value that would go into the base address must match its
+   * field's pattern, so a configuration cannot point the key at a host the
+   * vendor does not own.
+   */
+  private assertConnectFields(type: LlmProviderType, config: LlmProviderConfig): void {
+    const [first] = connectFieldErrors(type, config as Record<string, any>);
+    if (first) throw new BadRequestException(first.message);
   }
 }

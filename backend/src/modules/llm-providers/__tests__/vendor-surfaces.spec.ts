@@ -116,7 +116,7 @@ describe('AWS Bedrock is callable end to end', () => {
   );
 
   it('requires both a region and a key at save time', () => {
-    expect(() => runner().validateProviderConfiguration(LlmProviderType.AWS_BEDROCK, {})).toThrow(/requires region/);
+    expect(() => runner().validateProviderConfiguration(LlmProviderType.AWS_BEDROCK, {})).toThrow(/Add the AWS region/);
     expect(() => runner().validateProviderConfiguration(LlmProviderType.AWS_BEDROCK, { bedrock: { region: 'us-east-1' } }))
       .toThrow(/requires a Bedrock API key/);
     expect(() => runner().validateProviderConfiguration(LlmProviderType.AWS_BEDROCK, { apiKey: 'k', bedrock: { region: 'us-east-1' } }))
@@ -161,7 +161,7 @@ describe('Vertex credential handling', () => {
       { resolve: jest.fn(), invalidate: jest.fn() } as any,
     );
     expect(() => runner.validateProviderConfiguration(LlmProviderType.VERTEX_AI, { apiKey: '{}' }))
-      .toThrow(/project id/);
+      .toThrow(/Google Cloud project ID/);
     expect(() => runner.validateProviderConfiguration(LlmProviderType.VERTEX_AI, { apiKey: '{}', vertex: { projectId: 'p' } }))
       .toThrow(/serves no model list/);
     expect(() => runner.validateProviderConfiguration(LlmProviderType.VERTEX_AI, {
@@ -178,7 +178,7 @@ describe('RunPod always names an endpoint', () => {
       { resolve: jest.fn(), invalidate: jest.fn() } as any,
     );
     expect(() => runner.validateProviderConfiguration(LlmProviderType.RUNPOD, { apiKey: 'rpa_x' }))
-      .toThrow(/requires an endpoint/);
+      .toThrow(/Add the RunPod endpoint/);
   });
 });
 

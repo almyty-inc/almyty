@@ -2,7 +2,7 @@ import { LlmProvider, LlmProviderType } from '../../../entities/llm-provider.ent
 import { makeEnvelopeCryptoMock } from '../../../test/envelope-crypto.mock';
 import { toOpenAIContent } from '../content-parts';
 import { LlmModelsHelper } from '../llm-models.helper';
-import { isOutOfCreditsResponse, retryAfterMs } from '../model-errors';
+import { isOutOfCredits, isOutOfCreditsResponse, retryAfterMs } from '../model-errors';
 import { bindingFor, missingBaseFields, providerProfile, vendorListPrice } from '../provider-profile';
 import { callLlmProviderHttp } from '../providers/safe-request';
 import { LlmChatRunnerHelper } from '../llm-chat-runner.helper';
@@ -62,16 +62,18 @@ describe('the European inference providers are profile rows', () => {
     expect(bindingFor(hetzner, 'embeddings')).toMatchObject({ defaultModel: 'BAAI/bge-m3', path: '/embeddings', auth: { scheme: 'bearer' } });
   });
 
-  it('asks for the fields a template base needs, and refuses to save without them', () => {
+  it('asks for the fields a template base needs, and refuses to save without them, in plain words', () => {
     const runner = new LlmChatRunnerHelper(
       {} as any, {} as any, {} as any, {} as any, {} as any,
     );
-    expect(() => runner.validateProviderConfiguration(LlmProviderType.INFOMANIAK, { apiKey: 'k' })).toThrow(/infomaniak\.productId/);
+    expect(() => runner.validateProviderConfiguration(LlmProviderType.INFOMANIAK, { apiKey: 'k' })).toThrow(
+      'Add your Infomaniak AI product ID. You find it in the Infomaniak Manager under AI Tools.',
+    );
     expect(() => runner.validateProviderConfiguration(LlmProviderType.INFOMANIAK, { apiKey: 'k', infomaniak: { productId: '7' } } as any)).not.toThrow();
     expect(() => runner.validateProviderConfiguration(LlmProviderType.EXOSCALE, { apiKey: 'k' })).not.toThrow();
     expect(() =>
       runner.validateProviderConfiguration(LlmProviderType.EXOSCALE, { apiKey: 'k', exoscale: { kind: 'dedicated', deploymentId: 'd' } } as any),
-    ).toThrow(/exoscale\.zone/);
+    ).toThrow('Add the zone your Exoscale deployment runs in, such as de-fra-1.');
     expect(() => runner.validateProviderConfiguration(LlmProviderType.HETZNER, {})).toThrow(/requires an API key/);
     // A pasted address replaces the whole template.
     expect(missingBaseFields(providerProfile(LlmProviderType.INFOMANIAK)!, { apiUrl: 'https://x.example/v1' })).toEqual([]);
@@ -129,10 +131,22 @@ describe('model listing', () => {
 
 describe('errors', () => {
   it("treats Hetzner's monthly token limit as quota used up, and its rate limit as a rate limit", () => {
-    expect(isOutOfCreditsResponse(429, { error: { message: 'ResourceExhausted - token limit exceeded' } })).toBe(true);
-    expect(isOutOfCreditsResponse(429, { error: { message: 'ResourceExhausted - rate limit exceeded' } })).toBe(false);
+    const hetzner = LlmProviderType.HETZNER;
+    expect(isOutOfCreditsResponse(429, { error: { message: 'ResourceExhausted - token limit exceeded' } }, hetzner)).toBe(true);
+    expect(isOutOfCreditsResponse(429, { error: { message: 'ResourceExhausted - rate limit exceeded' } }, hetzner)).toBe(false);
     // Only a 429 says it: the same words on a 400 are a request that was too long.
-    expect(isOutOfCreditsResponse(400, { error: { message: 'token limit exceeded' } })).toBe(false);
+    expect(isOutOfCreditsResponse(400, { error: { message: 'token limit exceeded' } }, hetzner)).toBe(false);
+  });
+
+  it("reads Hetzner's words for Hetzner only: another vendor's 429 'token limit exceeded' is a rate limit", () => {
+    // These words are the Hetzner row's (quotaExhausted), not a shared rule.
+    // On any other vendor a 429 saying them must not mark every model out of credits.
+    for (const type of [LlmProviderType.OPENAI, LlmProviderType.GROQ, LlmProviderType.INFOMANIAK, undefined]) {
+      expect(isOutOfCreditsResponse(429, { error: { message: 'ResourceExhausted - token limit exceeded' } }, type)).toBe(false);
+    }
+    expect(providerProfile(LlmProviderType.HETZNER)!.quotaExhausted).toMatchObject({ status: 429 });
+    expect(isOutOfCredits({ response: { status: 429, data: { error: { message: 'token limit exceeded' } } } }, LlmProviderType.HETZNER)).toBe(true);
+    expect(isOutOfCredits({ response: { status: 429, data: { error: { message: 'token limit exceeded' } } } })).toBe(false);
   });
 
   it('reads Retry-After as seconds or as a date', () => {

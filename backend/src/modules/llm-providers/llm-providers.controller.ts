@@ -19,7 +19,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagg
 import { LlmProvidersService, CreateLlmProviderDto, UpdateLlmProviderDto, ChatRequest, LlmProviderSearchFilters } from './llm-providers.service';
 import { LlmModelsHelper } from './llm-models.helper';
 import { getProviderDisplayName, getProviderDescription, getProviderFeatures, getProviderKeyUrl, getProviderDocsUrl } from './llm-provider-catalog';
-import { providerListsModels, providerProfile } from './provider-profile';
+import { connectFields, providerListsModels, staleVendorPriceListChecked } from './provider-profile';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PrivateProviderGuard } from './private-provider.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -211,7 +211,10 @@ export class LlmProvidersController {
       // needs the model to use (connect answers MODEL_REQUIRED otherwise).
       listsModels: providerListsModels(type),
       // What connecting it asks for besides the key, read off its profile.
-      fields: providerProfile(type)?.fields ?? [],
+      fields: connectFields(type),
+      // Set when the vendor's own price list is older than
+      // PRICE_LIST_STALE_DAYS: the date it was checked, for the UI to say.
+      priceListChecked: staleVendorPriceListChecked(type),
     }));
 
     return {
