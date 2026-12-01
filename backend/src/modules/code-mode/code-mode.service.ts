@@ -28,8 +28,7 @@ import { gatewayPrincipal } from '../../common/authorization/execution-access.se
 import { LlmProvidersService } from '../llm-providers/llm-providers.service';
 import { buildExtract } from './code-extract';
 import { Agent } from '../../entities/agent.entity';
-import { ToolStatus } from '../../entities/tool.entity';
-import { agentApiIds } from '../agents/agent-capabilities';
+import { loadAgentTools } from '../agents/agent-tool-scope';
 import { GatewayTool } from '../../entities/gateway-tool.entity';
 import { servableToolsOnGateway } from '../gateways/gateway-servable';
 import { GatewayExposure, effectiveExposure } from './code-exposure';
@@ -635,20 +634,13 @@ export class CodeModeService implements OnModuleInit {
   }
 
   /**
-   * An agent's tools as a script sees them (a workflow Code step): its
-   * chosen tools and the active tools of its APIs, with what code names
-   * and signatures need. Every call is still checked by the executor
-   * against the run's principal.
+   * An agent's tools as a script sees them (a workflow Code step): the
+   * active ones of its chosen tools and of its APIs (agent-tool-scope.ts),
+   * with what code names and signatures need. Every call is still checked
+   * by the executor against the run's principal.
    */
   async agentScope(agent: Pick<Agent, 'organizationId' | 'toolIds' | 'agentConfig'>): Promise<Tool[]> {
-    const apiIds = agentApiIds(agent);
-    const where: any[] = [];
-    if (agent.toolIds?.length) where.push({ id: In(agent.toolIds), organizationId: agent.organizationId });
-    if (apiIds.length) where.push({ apiId: In(apiIds), organizationId: agent.organizationId, status: ToolStatus.ACTIVE });
-    if (!where.length) return [];
-    const rows = await this.executions.manager.getRepository(Tool).find({ where, relations: { api: true, outputSchema: true } });
-    const seen = new Set<string>();
-    return rows.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
+    return loadAgentTools(this.executions.manager.getRepository(Tool), agent, { api: true, outputSchema: true });
   }
 
   /**

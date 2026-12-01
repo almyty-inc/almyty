@@ -28,7 +28,7 @@ import { Organization } from '../../entities/organization.entity';
 import { User } from '../../entities/user.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
 import { Agent, AgentStatus } from '../../entities/agent.entity';
-import { Tool, ToolType } from '../../entities/tool.entity';
+import { Tool, ToolStatus, ToolType } from '../../entities/tool.entity';
 import { AuthService } from '../../modules/auth/auth.service';
 import { AgentRuntimeService } from '../../modules/agents/agent-runtime.service';
 import { ExecutionAccessService } from '../../common/authorization/execution-access.service';
@@ -539,6 +539,8 @@ if (!SKIP) useIsolatedSchema(SCHEMA);
       description: 'A test tool for integration testing',
       organizationId: org.id,
       type: ToolType.API,
+      // Only an active tool is the agent's to offer (agent-tool-scope.ts).
+      status: ToolStatus.ACTIVE,
       parameters: { type: 'object', properties: {} },
     } as any)) as unknown as Tool;
 

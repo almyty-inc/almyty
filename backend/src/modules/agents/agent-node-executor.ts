@@ -10,6 +10,8 @@ import type { RouteAttribution } from '../model-catalog/routing/model-router.ser
 import { ModelRouterService } from '../model-catalog/routing/model-router.service';
 import type { RoutingPolicy } from '../model-catalog/routing/model-router';
 import { Organization } from '../../entities/organization.entity';
+import { Tool } from '../../entities/tool.entity';
+import { toolUnavailableError } from './agent-tool-scope';
 
 import { ToolExecutorService } from '../tools/tool-executor.service';
 import { Agent, AgentPipelineNode, AgentPipelineEdge } from '../../entities/agent.entity';
@@ -359,6 +361,8 @@ export class AgentNodeExecutor {
     private readonly organizationRepository?: Repository<Organization>,
     // A workflow Code step (code-mode/); without it the step says scripts are unavailable.
     @Optional() @Inject(forwardRef(() => CodeModeService)) private readonly codeMode?: CodeModeService,
+    // Read by a tool_call step to refuse a tool turned off or deleted.
+    @Optional() @InjectRepository(Tool) private readonly toolRepository?: Repository<Tool>,
   ) {}
 
   /**
@@ -770,6 +774,20 @@ export class AgentNodeExecutor {
 
     if (!toolId) {
       throw new Error(`Tool call node '${node.id}' is missing 'toolId' in config`);
+    }
+
+    // A tool someone turned off or deleted is not run, and the step says so
+    // in words rather than the executor's "Tool is inactive, cannot
+    // execute" (agent-tool-scope.ts). Checked before the budget below, so a
+    // step that runs nothing spends none of it.
+    if (this.toolRepository) {
+      const tool = await this.toolRepository.findOne({
+        where: { id: toolId, organizationId: options.organizationId },
+        select: { id: true, name: true, description: true, status: true, operation: { id: true, name: true, description: true }, api: { id: true, name: true } },
+        relations: { operation: true, api: true },
+      });
+      const unavailable = toolUnavailableError(tool);
+      if (unavailable) throw new Error(unavailable);
     }
 
     // The run's tool-call budget, spent here because this is the only place

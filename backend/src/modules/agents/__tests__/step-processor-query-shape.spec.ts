@@ -6,6 +6,7 @@ import {
   AGENT_STEP_COLUMNS_OMITTED,
 } from '../agent-step-processor';
 import { Agent } from '../../../entities/agent.entity';
+import { ToolStatus } from '../../../entities/tool.entity';
 import { AgentRun, AgentRunStatus } from '../../../entities/agent-run.entity';
 import { STEP_PAYLOAD_CAP } from '../persist-cap';
 import { StepJournal } from '../run-resume';
@@ -146,6 +147,16 @@ describe('AgentStepProcessor query and serialization shape', () => {
     const [{ where }] = toolRepository.find.mock.calls[0];
     expect(where).toHaveLength(1);
     expect(where[0].organizationId).toBe('org-2');
+  });
+
+  it('offers a tool given singly only while it is active, as it does an API\'s tools', async () => {
+    // A tool turned off or deleted kept being described to the model when
+    // the agent had been given it singly; only an API's tools were filtered.
+    const { processor, toolRepository } = makeProcessor();
+    await (processor as any).resolveTools({ id: 'a-1', organizationId: 'org-1', toolIds: ['t-1'], agentConfig: { apiIds: ['api-1'] } });
+    const [{ where }] = toolRepository.find.mock.calls[0];
+    expect(where).toHaveLength(2);
+    for (const condition of where) expect(condition.status).toBe(ToolStatus.ACTIVE);
   });
 
   it('asks for no tools at all when the agent has none', async () => {

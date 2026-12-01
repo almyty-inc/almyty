@@ -229,7 +229,7 @@ describe('hosted chat: the answer is a no-tools call that streams', () => {
       runRepository,
       messageRepository,
       organizationRepository: fakeRepository([{ id: 'org-1', settings: {} }]),
-      toolRepository: fakeRepository([{ id: 'tool-crm', organizationId: 'org-1', name: 'crm_lookup', description: 'Look up an account', parameters: { type: 'object', properties: { account: { type: 'string' } } } }]),
+      toolRepository: fakeRepository([{ id: 'tool-crm', organizationId: 'org-1', status: 'active', name: 'crm_lookup', description: 'Look up an account', parameters: { type: 'object', properties: { account: { type: 'string' } } } }]),
       agentRepository: fakeRepository([agent]),
       // The real execution gate: an org-wide agent and tool, served by an
       // org gateway, are in scope for the run on every step.
