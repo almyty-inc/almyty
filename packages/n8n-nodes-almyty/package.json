@@ -46,10 +46,10 @@
     "n8n-workflow": "*"
   },
   "devDependencies": {
-    "@n8n/node-cli": "^0.58.6",
+    "@n8n/node-cli": "^1.4.1",
     "@types/node": "^26.6.10",
-    "eslint": "^9.29.0",
-    "n8n-workflow": "^2.49.4",
+    "eslint": "^10.16.0",
+    "n8n-workflow": "^3.4.1",
     "typescript": "^5.9.3",
     "vitest": "^5.1.1"
   }
