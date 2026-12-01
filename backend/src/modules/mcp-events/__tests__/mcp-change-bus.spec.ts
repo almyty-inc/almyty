@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 
 import { McpChangeBus, toolsChangedChannel } from '../mcp-change-bus.service';
+import { mcpToolsListKey, utcpManualKey } from '../tool-list-cache-keys';
 import { RecordingQueryBuilder, matchingRows, ExecutedQuery } from '../../gateways/__tests__/recording-query-builder';
 
 /**
@@ -19,7 +20,9 @@ class SharedRedis {
     const shared = this;
     const listeners = new EventEmitter();
     const patterns: RegExp[] = [];
-    let scanned: string[] = [];
+    // One scan in flight per pattern: concurrent scans (several gateways
+    // dropped at once) each follow their own cursor, as on a real Redis.
+    const scanned = new Map<string, string[]>();
     const onWire = (channel: string, message: string) => {
       for (const p of patterns) if (p.test(channel)) listeners.emit('pmessage', p.source, channel, message);
     };
@@ -28,9 +31,10 @@ class SharedRedis {
         const re = new RegExp(`^${glob.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
         // Two pages over the keys as they stood when the scan began, to
         // prove the loop follows the cursor.
-        if (cursor === '0') scanned = [...shared.store.keys()].filter((k) => re.test(k)).sort();
-        const half = Math.ceil(scanned.length / 2);
-        return cursor === '0' ? ['17', scanned.slice(0, half)] : ['0', scanned.slice(half)];
+        if (cursor === '0') scanned.set(glob, [...shared.store.keys()].filter((k) => re.test(k)).sort());
+        const keys = scanned.get(glob) ?? [];
+        const half = Math.ceil(keys.length / 2);
+        return cursor === '0' ? ['17', keys.slice(0, half)] : ['0', keys.slice(half)];
       },
       async del(...keys: string[]) {
         let n = 0;
@@ -118,18 +122,57 @@ describe('McpChangeBus', () => {
   it("drops exactly the gateway's cached tools/list pages before publishing", async () => {
     const redis = new SharedRedis();
     for (const k of [
-      'mcp:tools:org-1:gw-1:cursor:0',
-      'mcp:tools:org-1:gw-1:cursor:50',
-      'mcp:tools:org-1:gw-1:cursor:100',
-      'mcp:tools:org-1:gw-10:cursor:0',
-      'mcp:tools:org-1:gw-2:cursor:0',
+      'mcp:tools:org-1:gw-1:tools:cursor:0',
+      'mcp:tools:org-1:gw-1:tools:cursor:50',
+      'mcp:tools:org-1:gw-1:tools:cursor:100',
+      'mcp:tools:org-1:gw-10:tools:cursor:0',
+      'mcp:tools:org-1:gw-2:tools:cursor:0',
       'other:gw-1',
     ]) {
       redis.store.set(k, '[]');
     }
     const bus = new McpChangeBus(gatewayToolRepo(), redis.client());
     await bus.gatewayToolsChanged('gw-1');
-    expect([...redis.store.keys()].sort()).toEqual(['mcp:tools:org-1:gw-10:cursor:0', 'mcp:tools:org-1:gw-2:cursor:0', 'other:gw-1']);
+    expect([...redis.store.keys()].sort()).toEqual(['mcp:tools:org-1:gw-10:tools:cursor:0', 'mcp:tools:org-1:gw-2:tools:cursor:0', 'other:gw-1']);
+  });
+
+  it("drops the gateway's tools/list pages and UTCP manuals under the keys their writers use", async () => {
+    // The keys as McpToolHandler.listTools and UtcpService.generateManual
+    // write them: both carry the gateway's exposure. The SCAN used to match
+    // `mcp:tools:*:<gw>:cursor:*`, which no key with the exposure in it
+    // matched, and nothing dropped the UTCP manual when a tool was edited,
+    // so a renamed tool kept its old name in both for the cache's TTL.
+    const redis = new SharedRedis();
+    const gone = [
+      mcpToolsListKey('org-1', 'gw-1', 'tools', 0),
+      mcpToolsListKey('org-1', 'gw-1', 'both', 50),
+      mcpToolsListKey('org-1', 'gw-1', 'code', 0),
+      utcpManualKey('gw-1', 'tools'),
+      utcpManualKey('gw-1', 'code'),
+      utcpManualKey('gw-1', 'both'),
+    ];
+    expect(gone).toEqual([
+      'mcp:tools:org-1:gw-1:tools:cursor:0',
+      'mcp:tools:org-1:gw-1:both:cursor:50',
+      'mcp:tools:org-1:gw-1:code:cursor:0',
+      'utcp:manual:gw:gw-1:tools',
+      'utcp:manual:gw:gw-1:code',
+      'utcp:manual:gw:gw-1:both',
+    ]);
+    const kept = [
+      'mcp:tools:org-1:gw-10:tools:cursor:0',
+      'mcp:tools:org-1:gw-2:tools:cursor:0',
+      'utcp:manual:gw:gw-10:tools',
+      'utcp:manual:gw:gw-2:tools',
+      'other:gw-1',
+    ];
+    for (const k of [...gone, ...kept]) redis.store.set(k, '[]');
+
+    const bus = new McpChangeBus(gatewayToolRepo(), redis.client());
+    await bus.toolsChanged(['t-1']);
+
+    // t-1 is on gw-1 and gw-2: both gateways' listings go, gw-10's stay.
+    expect([...redis.store.keys()].sort()).toEqual(['mcp:tools:org-1:gw-10:tools:cursor:0', 'other:gw-1', 'utcp:manual:gw:gw-10:tools']);
   });
 
   it('tells every gateway a changed tool is attached to, and no other', async () => {

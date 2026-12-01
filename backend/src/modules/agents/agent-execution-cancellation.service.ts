@@ -23,6 +23,7 @@ import { AuditAction, AuditResource } from '../../entities/audit-log.entity';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { ApprovalsService } from '../approvals/approvals.service';
 import type { WorkflowWaitState } from './workflow-approval';
+import { RunCallbackService } from './run-callback.service';
 
 /**
  * Statuses a workflow execution never leaves. Cancelling one of these is a
@@ -121,6 +122,9 @@ export class AgentExecutionCancellationService implements OnModuleInit, OnModule
     @Optional()
     @Inject(forwardRef(() => ApprovalsService))
     private readonly approvals?: ApprovalsService,
+    // Posts the cancelled run's result to the callback URL its caller gave.
+    @Optional()
+    private readonly callbacks?: RunCallbackService,
   ) {}
 
   /**
@@ -298,6 +302,8 @@ export class AgentExecutionCancellationService implements OnModuleInit, OnModule
     execution.status = AgentExecutionStatus.CANCELLED;
     execution.error = 'Execution cancelled';
     await this.executionRepository.save(execution);
+    // Whoever started the run with a callback URL hears it ended.
+    void this.callbacks?.deliverExecution(executionId);
 
     // Then the other replicas. After the write, so a replica that acts on
     // the signal and finishes its own terminal write races against a row

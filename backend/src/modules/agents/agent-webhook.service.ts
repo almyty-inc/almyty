@@ -9,10 +9,50 @@ import { validateUrl } from '../../common/security/url-validator';
 import { ssrfSafeHttpAgent, ssrfSafeHttpsAgent } from '../../common/security/ssrf-safe-agent';
 
 /** Outbound webhook payload limits. */
-const MAX_OUTPUT_BYTES = 100 * 1024; // 100 KB
-const MAX_ERROR_BYTES = 1024;        // 1 KB
+export const MAX_OUTPUT_BYTES = 100 * 1024; // 100 KB
+export const MAX_ERROR_BYTES = 1024;        // 1 KB
 const MAX_REQUEST_BYTES = 1024 * 1024;  // 1 MB
 const MAX_RESPONSE_BYTES = 16 * 1024;   // 16 KB — we don't need much from the receiver
+
+/**
+ * How long a run's callback waits before each retry (postCallback): about
+ * two and a half minutes in all, plenty for an n8n execution to reach its
+ * Wait node, short enough that nothing is left pending for long.
+ */
+export const CALLBACK_RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
+
+/**
+ * What became of a callback, as it is written onto the run. `via` says
+ * how it went: on the run-callback queue (run-callback.processor.ts), or
+ * straight from the process that ended the run because the queue could
+ * not take it, `queueError` saying why. `pending` is a queued delivery
+ * between attempts.
+ */
+export interface CallbackOutcome {
+  status: 'delivered' | 'failed' | 'blocked' | 'pending';
+  statusCode?: number;
+  error?: string;
+  attempts: number;
+  at: string;
+  via?: 'queue' | 'direct';
+  queueError?: string;
+}
+
+/** One POST of a callback (tryCallback): what it got, and whether another is worth it. */
+export interface CallbackTry {
+  status: 'delivered' | 'failed' | 'blocked';
+  statusCode?: number;
+  error?: string;
+  /** Whether a request went out: a URL the gate refuses is never sent. */
+  posted: boolean;
+  /** A failure worth another try (isRetryableCallback); never a delivery or a block. */
+  retryable: boolean;
+}
+
+/** No answer at all, a 409 (n8n: not waiting yet), a 429 or a 5xx: worth another try. */
+export function isRetryableCallback(statusCode: number | undefined): boolean {
+  return statusCode === undefined || statusCode === 409 || statusCode === 429 || statusCode >= 500;
+}
 
 @Injectable()
 export class AgentWebhookService {
@@ -96,45 +136,20 @@ export class AgentWebhookService {
     }
 
     try {
-      const response = await axios.post(
-        webhookUrl,
-        {
-          event: 'agent.execution.completed',
-          timestamp: new Date().toISOString(),
-          agent: { id: agent.id, name: agent.name },
-          execution: {
-            id: execution.id,
-            status: execution.status,
-            output: this.truncateForPayload(execution.output, MAX_OUTPUT_BYTES),
-            executionTime: execution.executionTime,
-            totalCost: execution.totalCost,
-            totalTokens: execution.totalTokens,
-            error: this.truncateString(execution.error, MAX_ERROR_BYTES),
-          },
+      const response = await this.post(webhookUrl, {
+        event: 'agent.execution.completed',
+        timestamp: new Date().toISOString(),
+        agent: { id: agent.id, name: agent.name },
+        execution: {
+          id: execution.id,
+          status: execution.status,
+          output: this.truncateForPayload(execution.output, MAX_OUTPUT_BYTES),
+          executionTime: execution.executionTime,
+          totalCost: execution.totalCost,
+          totalTokens: execution.totalTokens,
+          error: this.truncateString(execution.error, MAX_ERROR_BYTES),
         },
-        {
-          timeout: 5000,
-          maxContentLength: MAX_RESPONSE_BYTES,
-          maxBodyLength: MAX_REQUEST_BYTES,
-          // maxRedirects: 0 so the webhook target can't 3xx us into an
-          // internal host we would otherwise have refused at
-          // validateUrl time. axios defaults to 5 redirects, which
-          // silently defeats the SSRF gate above — the initial URL
-          // passes the check, then the server redirects us to
-          // 169.254.169.254/… and axios follows. Disable redirect
-          // chasing entirely; an honest webhook endpoint responds 2xx
-          // directly.
-          maxRedirects: 0,
-          // The string check above does not see what the name resolves to;
-          // the pinned agents refuse a private address at connect time.
-          httpAgent: ssrfSafeHttpAgent,
-          httpsAgent: ssrfSafeHttpsAgent,
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': 'almyty-webhook/1.0',
-          },
-        },
-      );
+      });
       this.logger.log(`Webhook sent for execution ${execution.id} to ${webhookUrl}`);
       await record({ status: 'delivered', statusCode: response?.status });
     } catch (err: any) {
@@ -147,6 +162,90 @@ export class AgentWebhookService {
         error: String(err?.message ?? err).slice(0, 500),
       });
     }
+  }
+
+  /**
+   * POST a run's result to the callback URL its starter gave, retrying in
+   * this process: the direct path run-callback.service.ts takes only when
+   * the run-callback queue cannot take the delivery. The queued path makes
+   * one tryCallback per job attempt and lets the queue wait between them,
+   * so a worker restart does not drop the rest (run-callback.processor.ts).
+   *
+   * The receiver is usually an n8n execution that has to reach its Wait
+   * node before it will take the call, and until it has, n8n answers 409
+   * ("is running already"). A run that finishes in a second beats it
+   * there. So a refused connection, a timeout, a 409, a 429 or a 5xx is
+   * tried again after each of `retryDelaysMs`; any other answer, and a URL
+   * the gate refuses, is final.
+   */
+  async postCallback(
+    url: string,
+    body: Record<string, any>,
+    opts: { retryDelaysMs?: number[]; sleep?: (ms: number) => Promise<void> } = {},
+  ): Promise<CallbackOutcome> {
+    const delays = opts.retryDelaysMs ?? CALLBACK_RETRY_DELAYS_MS;
+    const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    let attempts = 0;
+    for (;;) {
+      const tried = await this.tryCallback(url, body);
+      if (tried.posted) attempts++;
+      if (!tried.retryable || attempts > delays.length) {
+        return { status: tried.status, statusCode: tried.statusCode, error: tried.error, attempts, at: new Date().toISOString() };
+      }
+      await sleep(delays[attempts - 1]);
+    }
+  }
+
+  /**
+   * One POST of a run's result to its callback URL, through the same SSRF
+   * gate, pinned agents and limits as the agent's webhook, and whether it
+   * is worth another (isRetryableCallback). A URL the gate refuses, and a
+   * name that resolves to a private address, are blocked and final.
+   */
+  async tryCallback(url: string, body: Record<string, any>): Promise<CallbackTry> {
+    const validation = validateUrl(url);
+    if (!validation.valid) {
+      return { status: 'blocked', error: validation.error, posted: false, retryable: false };
+    }
+    try {
+      const response = await this.post(url, body);
+      return { status: 'delivered', statusCode: response?.status, posted: true, retryable: false };
+    } catch (err: any) {
+      const statusCode: number | undefined = err?.response?.status;
+      const error = String(err?.message ?? err).slice(0, 500);
+      // The name resolved to a private address: refused at connect, and
+      // it will be refused the same way every time.
+      if (err?.code === 'ERR_SSRF_BLOCKED') {
+        return { status: 'blocked', error, posted: true, retryable: false };
+      }
+      return { status: 'failed', statusCode, error, posted: true, retryable: isRetryableCallback(statusCode) };
+    }
+  }
+
+  /** The one outbound POST both deliveries make. */
+  private post(url: string, body: Record<string, any>) {
+    return axios.post(url, body, {
+      timeout: 5000,
+      maxContentLength: MAX_RESPONSE_BYTES,
+      maxBodyLength: MAX_REQUEST_BYTES,
+      // maxRedirects: 0 so the webhook target can't 3xx us into an
+      // internal host we would otherwise have refused at
+      // validateUrl time. axios defaults to 5 redirects, which
+      // silently defeats the SSRF gate above — the initial URL
+      // passes the check, then the server redirects us to
+      // 169.254.169.254/… and axios follows. Disable redirect
+      // chasing entirely; an honest webhook endpoint responds 2xx
+      // directly.
+      maxRedirects: 0,
+      // The string check above does not see what the name resolves to;
+      // the pinned agents refuse a private address at connect time.
+      httpAgent: ssrfSafeHttpAgent,
+      httpsAgent: ssrfSafeHttpsAgent,
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'almyty-webhook/1.0',
+      },
+    });
   }
 
   /**

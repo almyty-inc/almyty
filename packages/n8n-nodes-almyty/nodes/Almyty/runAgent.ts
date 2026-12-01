@@ -70,10 +70,12 @@ export const PERSON_POLL_INTERVAL_MS = 10_000;
 
 /**
  * What the node does when the run stops for a person (an approval or more
- * input): hand back the status at once, or keep checking until the run ends
- * or Max Wait runs out.
+ * input): hand back the status at once, keep checking until the run ends
+ * or Max Wait runs out, or hand the run to a Wait node: the step returns at
+ * once and almyty POSTs the result to this n8n execution's resume URL when
+ * the run ends, which carries on the Wait node placed after this one.
  */
-export type IfRunNeedsPerson = 'returnStatus' | 'keepWaiting';
+export type IfRunNeedsPerson = 'returnStatus' | 'keepWaiting' | 'resumeWaitNode';
 export const DEFAULT_IF_RUN_NEEDS_PERSON: IfRunNeedsPerson = 'returnStatus';
 
 export function trimBaseUrl(baseUrl: string): string {
@@ -130,21 +132,26 @@ export function getAgentRequest(baseUrl: string, agentId: string): IHttpRequestO
  * A workflow agent's /invoke holds the connection until the execution ends,
  * so `timeoutMs` (the node's Max Wait) bounds that one call. An autonomous
  * agent's start answers at once and needs no limit of its own.
+ *
+ * `callbackUrl`, when given, is where almyty POSTs the run's result once it
+ * ends (completed, failed, cancelled or timed out), for either kind.
  */
 export function startRequest(
 	baseUrl: string,
 	agent: AgentSummary,
 	input: string,
 	timeoutMs?: number,
+	callbackUrl?: string,
 ): IHttpRequestOptions {
 	const base = `${trimBaseUrl(baseUrl)}/agents/${encodeURIComponent(agent.id)}`;
+	const callback = callbackUrl ? { callbackUrl } : {};
 	if (agent.mode === 'autonomous') {
-		return { method: 'POST', url: `${base}/runs`, body: { input }, json: true };
+		return { method: 'POST', url: `${base}/runs`, body: { input, ...callback }, json: true };
 	}
 	return {
 		method: 'POST',
 		url: `${base}/invoke`,
-		body: { input: { message: input } },
+		body: { input: { message: input }, ...callback },
 		json: true,
 		...(timeoutMs && timeoutMs > 0 ? { timeout: timeoutMs } : {}),
 	};
@@ -283,6 +290,11 @@ export interface RunAgentOptions {
 	pollIntervalMs?: number;
 	/** How often to check a run that waits for a person. */
 	personPollIntervalMs?: number;
+	/**
+	 * This n8n execution's resume URL ($execution.resumeUrl): the callback
+	 * the run is started with when ifRunNeedsPerson is "resumeWaitNode".
+	 */
+	resumeUrl?: string;
 	sleep: (ms: number) => Promise<void>;
 	now?: () => number;
 }
@@ -304,17 +316,31 @@ export function effectiveMaxWaitMs(maxWaitMs: number | undefined): number {
  * fails. If Max Wait runs out first, the run's waiting status comes back as
  * it is, with the link to it: the node never reports an unfinished run as
  * finished.
+ *
+ * With "resumeWaitNode", the run is started with `resumeUrl` as its
+ * callback and the step returns the run as it started, without polling:
+ * almyty POSTs the result there when the run ends, and the Wait node after
+ * this one carries the workflow on with it.
  */
 export async function runAgent(request: Request, options: RunAgentOptions): Promise<RunResult> {
 	const now = options.now ?? Date.now;
 	const appBase = appBaseUrl(options.baseUrl, options.appUrl);
+	const handOff = options.waitForResult && options.ifRunNeedsPerson === 'resumeWaitNode';
+	const resumeUrl = String(options.resumeUrl ?? '').trim();
+	// n8n fills in __UNKNOWN__ where an execution has no id yet.
+	if (handOff && (!/^https?:\/\//i.test(resumeUrl) || resumeUrl.includes('__UNKNOWN__'))) {
+		throw new Error(
+			'This n8n execution has no resume URL yet, so almyty has nowhere to send the result for the Wait node. Choose another option for If the Run Needs a Person, or run the whole workflow.',
+		);
+	}
 	const agent: AgentSummary = unwrap(await request(getAgentRequest(options.baseUrl, options.agentId)));
 	if (!agent?.id) throw new Error(`No agent with id ${options.agentId} in this organization.`);
 
 	const maxWaitMs = effectiveMaxWaitMs(options.maxWaitMs);
-	let run: RunRecord = unwrap(await request(startRequest(options.baseUrl, agent, options.input, maxWaitMs))) ?? {};
+	let run: RunRecord =
+		unwrap(await request(startRequest(options.baseUrl, agent, options.input, maxWaitMs, handOff ? resumeUrl : undefined))) ?? {};
 
-	if (!options.waitForResult) return mapRun(run, agent.id, appBase);
+	if (!options.waitForResult || handOff) return mapRun(run, agent.id, appBase);
 
 	// A workflow agent answers with the finished execution; an autonomous
 	// one with the run it has just started, which is polled until it settles.

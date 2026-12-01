@@ -6,6 +6,7 @@ import { EventEmitter } from 'events';
 import { Repository } from 'typeorm';
 
 import { GatewayTool } from '../../entities/gateway-tool.entity';
+import { mcpToolsListPattern, utcpManualKeys } from './tool-list-cache-keys';
 
 /** The Redis channel a gateway's tool-set changes are published on. */
 export function toolsChangedChannel(gatewayId: string): string {
@@ -123,13 +124,23 @@ export class McpChangeBus implements OnModuleDestroy {
     return this.subscribing;
   }
 
-  /** Drop the cached tools/list pages of one gateway (McpToolHandler's keys). */
+  /**
+   * Drop what a gateway's tool listings are cached as: its MCP tools/list
+   * pages (McpToolHandler) and its UTCP manual under every exposure
+   * (UtcpService). A tool edited, renamed, (de)activated or deleted reaches
+   * here through toolsChanged, so neither is served from before the change.
+   */
   private async dropToolListCache(gatewayId: string): Promise<void> {
     if (!this.redis) return;
     try {
+      await this.redis.del(...utcpManualKeys(gatewayId));
+    } catch (err: any) {
+      this.logger.warn(`Could not drop the UTCP manual of gateway ${gatewayId}: ${err?.message ?? err}`);
+    }
+    try {
       let cursor = '0';
       do {
-        const [next, keys] = await this.redis.scan(cursor, 'MATCH', `mcp:tools:*:${gatewayId}:cursor:*`, 'COUNT', 200);
+        const [next, keys] = await this.redis.scan(cursor, 'MATCH', mcpToolsListPattern(gatewayId), 'COUNT', 200);
         if (keys.length) await this.redis.del(...keys);
         cursor = next;
       } while (cursor !== '0');

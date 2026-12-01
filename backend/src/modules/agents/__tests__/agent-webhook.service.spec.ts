@@ -243,3 +243,81 @@ describe('AgentWebhookService', () => {
     });
   });
 });
+
+// ── A run's callback URL (run-callback.service.ts) ──
+
+describe('AgentWebhookService.postCallback', () => {
+  const N8N = 'https://n8n.example.com/webhook-waiting/42?signature=tok';
+  const body = { runId: 'run-1', status: 'completed', output: '42' };
+  let service: AgentWebhookService;
+  let sleep: jest.Mock;
+
+  beforeEach(() => {
+    service = new AgentWebhookService();
+    sleep = jest.fn(async () => undefined);
+    mockedAxios.post.mockReset();
+  });
+
+  const answer = (status: number) => Object.assign(new Error(`Request failed with status code ${status}`), { response: { status } });
+
+  it('posts the body once, through the pinned agents with redirects off', async () => {
+    mockedAxios.post.mockResolvedValue({ status: 200 });
+    const outcome = await service.postCallback(N8N, body, { sleep });
+    expect(outcome).toMatchObject({ status: 'delivered', statusCode: 200, attempts: 1 });
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    const [url, sent, config] = mockedAxios.post.mock.calls[0];
+    expect(url).toBe(N8N);
+    expect(sent).toEqual(body);
+    expect(config).toMatchObject({ maxRedirects: 0, httpAgent: ssrfSafeHttpAgent, httpsAgent: ssrfSafeHttpsAgent });
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('tries again while n8n says the execution has not reached its Wait node yet (409)', async () => {
+    mockedAxios.post.mockRejectedValueOnce(answer(409)).mockRejectedValueOnce(answer(409)).mockResolvedValue({ status: 200 });
+    const outcome = await service.postCallback(N8N, body, { sleep, retryDelaysMs: [5, 30, 120] });
+    expect(outcome).toMatchObject({ status: 'delivered', attempts: 3 });
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([5, 30]);
+  });
+
+  it('gives up after the last retry on no answer, a 429 or a 5xx', async () => {
+    mockedAxios.post
+      .mockRejectedValueOnce(new Error('connect ECONNREFUSED'))
+      .mockRejectedValueOnce(answer(429))
+      .mockRejectedValueOnce(answer(502))
+      .mockRejectedValue(answer(503));
+    const outcome = await service.postCallback(N8N, body, { sleep, retryDelaysMs: [1, 2, 3] });
+    expect(outcome).toMatchObject({ status: 'failed', statusCode: 503, attempts: 4 });
+    expect(mockedAxios.post).toHaveBeenCalledTimes(4);
+  });
+
+  it('a name that resolves to a private address is blocked at connect, and not tried again', async () => {
+    mockedAxios.post.mockRejectedValue(Object.assign(new Error('Blocked private address 10.0.0.8'), { code: 'ERR_SSRF_BLOCKED' }));
+    const outcome = await service.postCallback('https://n8n.internal-but-public-looking.example/webhook-waiting/42', body, { sleep });
+    expect(outcome).toMatchObject({ status: 'blocked', attempts: 1 });
+    expect(sleep).not.toHaveBeenCalled();
+  });
+  it('does not try again on any other answer (a 404: the execution is gone; a 401: wrong token)', async () => {
+    for (const status of [404, 401, 400]) {
+      mockedAxios.post.mockReset();
+      mockedAxios.post.mockRejectedValue(answer(status));
+      const outcome = await service.postCallback(N8N, body, { sleep });
+      expect(outcome).toMatchObject({ status: 'failed', statusCode: status, attempts: 1 });
+      expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    }
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'http://127.0.0.1:5678/webhook-waiting/42',
+    'http://localhost:5678/webhook-waiting/42',
+    'http://10.0.0.8/webhook-waiting/42',
+    'http://192.168.1.20:5678/webhook-waiting/42',
+    'http://169.254.169.254/latest/meta-data',
+    'http://[::1]:5678/webhook-waiting/42',
+  ])('refuses a private or loopback URL without sending anything: %s', async (url) => {
+    const outcome = await service.postCallback(url, body, { sleep });
+    expect(outcome).toMatchObject({ status: 'blocked', attempts: 0 });
+    expect(outcome.error).toMatch(/Blocked/);
+    expect(mockedAxios.post).not.toHaveBeenCalled();
+  });
+});

@@ -200,6 +200,17 @@ export class AgentRun {
   @Column({ type: 'timestamptz', nullable: true })
   deliveredAt: Date | null;
 
+  /**
+   * Where the run's result is POSTed when it ends (completed, failed,
+   * cancelled, timed out), given by whoever started it through the API
+   * (`callbackUrl` on POST /agents/:id/runs; run-callback.service.ts).
+   * Claimed through `deliveredAt`, so it is posted once. Not selected by
+   * default: the URL may carry the receiver's own token (n8n's resume URL
+   * does), so it is not read back with the run.
+   */
+  @Column({ type: 'text', nullable: true, select: false })
+  callbackUrl?: string | null;
+
   @Column({ type: 'json', nullable: true })
   limits: {
     maxSteps?: number;

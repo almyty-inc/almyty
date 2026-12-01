@@ -12,6 +12,7 @@ import { safeErrorMessage } from '../llm-providers/llm-providers.service';
 import { AgentExecutionEngine } from './agent-execution.engine';
 import { SettledCodeStep, WorkflowWaitState, settledCodeStep, settledHeldCall } from './workflow-approval';
 import { HELD_CALL_SETTLED } from '../tools/tool-approval-gate.service';
+import { RunCallbackService } from './run-callback.service';
 
 /**
  * Carries a workflow run on once a person has decided what its Code steps
@@ -51,6 +52,9 @@ export class WorkflowApprovalResumeService implements OnModuleInit {
     @Optional()
     @Inject(forwardRef(() => CodeModeService))
     private readonly codeMode?: CodeModeService,
+    // Posts the run's result to the callback URL its caller gave, should it end here.
+    @Optional()
+    private readonly callbacks?: RunCallbackService,
   ) {}
 
   onModuleInit(): void {
@@ -171,6 +175,7 @@ export class WorkflowApprovalResumeService implements OnModuleInit {
         { id: execution.id, status: AgentExecutionStatus.RUNNING },
         { status: AgentExecutionStatus.FAILED, error: `Could not carry on after the approval: ${safeErrorMessage(err)}` },
       );
+      void this.callbacks?.deliverExecution(execution.id);
       this.logger.warn(`Workflow run ${execution.id} could not carry on after its approval: ${err?.message ?? err}`);
       return null;
     }

@@ -390,6 +390,73 @@ describe('runAgent when the run needs a person', () => {
 	});
 });
 
+describe('runAgent with Resume a Wait Node', () => {
+	const RESUME = 'https://n8n.example.test/webhook-waiting/77?signature=tok';
+
+	it('starts an autonomous run with the resume URL as its callback and returns at once, without polling', async () => {
+		const api = fakeApi(AUTONOMOUS, { id: 'run-9', status: 'running' }, [{ id: 'run-9', status: 'completed', output: 'never read' }]);
+		const clock = fakeClock();
+		const result = await runAgent(api.request, {
+			baseUrl: BASE,
+			agentId: 'a-1',
+			input: 'Refund order 1042',
+			waitForResult: true,
+			ifRunNeedsPerson: 'resumeWaitNode',
+			resumeUrl: RESUME,
+			...clock,
+		});
+		expect(result).toEqual({
+			runId: 'run-9',
+			status: 'running',
+			runStatus: 'running',
+			runUrl: 'https://app.example.test/agents/a-1/runs/run-9',
+		});
+		expect(api.calls).toHaveLength(2);
+		expect(api.calls[1]).toMatchObject({ method: 'POST', url: 'https://api.example.test/agents/a-1/runs', body: { input: 'Refund order 1042', callbackUrl: RESUME } });
+		expect(clock.sleep).not.toHaveBeenCalled();
+	});
+
+	it('hands a workflow agent the resume URL too', async () => {
+		const api = fakeApi(WORKFLOW, { id: 'exec-3', status: 'waiting_approval' });
+		const result = await runAgent(api.request, {
+			baseUrl: BASE,
+			agentId: 'w-1',
+			input: 'Summarise',
+			waitForResult: true,
+			ifRunNeedsPerson: 'resumeWaitNode',
+			resumeUrl: RESUME,
+			...fakeClock(),
+		});
+		expect(api.calls[1]).toMatchObject({ url: 'https://api.example.test/agents/w-1/invoke', body: { input: { message: 'Summarise' }, callbackUrl: RESUME } });
+		expect(result).toMatchObject({ runId: 'exec-3', status: 'waiting_approval' });
+	});
+
+	it('a start that already failed still fails the step', async () => {
+		const api = fakeApi(AUTONOMOUS, { id: 'run-9', status: 'failed', error: 'Out of credit' });
+		await expect(
+			runAgent(api.request, { baseUrl: BASE, agentId: 'a-1', input: 'hi', waitForResult: true, ifRunNeedsPerson: 'resumeWaitNode', resumeUrl: RESUME, ...fakeClock() }),
+		).rejects.toThrow('Out of credit');
+	});
+
+	it('with no resume URL starts nothing and says why', async () => {
+		for (const resumeUrl of [undefined, '', 'https://n8n.example.test/webhook-waiting/__UNKNOWN__']) {
+			const api = fakeApi(AUTONOMOUS, { id: 'run-9', status: 'running' });
+			await expect(
+				runAgent(api.request, { baseUrl: BASE, agentId: 'a-1', input: 'hi', waitForResult: true, ifRunNeedsPerson: 'resumeWaitNode', resumeUrl, ...fakeClock() }),
+			).rejects.toThrow('no resume URL');
+			expect(api.calls).toHaveLength(0);
+		}
+	});
+
+	it('the other choices send no callback URL', async () => {
+		for (const ifRunNeedsPerson of ['returnStatus', 'keepWaiting'] as const) {
+			const api = fakeApi(AUTONOMOUS, { id: 'run-9', status: 'completed', output: 'x' });
+			await runAgent(api.request, { baseUrl: BASE, agentId: 'a-1', input: 'hi', waitForResult: true, ifRunNeedsPerson, resumeUrl: RESUME, ...fakeClock() });
+			expect(api.calls[1].body).toEqual({ input: 'hi' });
+		}
+	});
+});
+
 describe('mapRun', () => {
 	it('treats cancelled and timeout as failures', () => {
 		expect(() => mapRun({ id: 'r', status: 'cancelled' }, 'a', 'https://app.x')).toThrow('The run ended with status "cancelled".');
