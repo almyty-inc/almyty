@@ -54,9 +54,9 @@ function writeJson(file, value) {
 
 /**
  * Every @almyty/* package under packages/ the release publishes, as
- * { dir, abs, manifest }. Others there (the n8n community node) have their
- * own version and are published on their own, so a release neither bumps
- * nor publishes them.
+ * { dir, abs, manifest }. The n8n community node (a manifest with an `n8n`
+ * field) has its own version and is published on its own, so a release
+ * neither bumps nor publishes it.
  */
 function publishable(root = repoRoot) {
   const base = path.join(root, 'packages');
@@ -64,7 +64,7 @@ function publishable(root = repoRoot) {
     .readdirSync(base, { withFileTypes: true })
     .filter((e) => e.isDirectory() && fs.existsSync(path.join(base, e.name, 'package.json')))
     .map((e) => ({ dir: e.name, abs: path.join(base, e.name), manifest: readJson(path.join(base, e.name, 'package.json')) }))
-    .filter((p) => p.manifest.private !== true && String(p.manifest.name || '').startsWith('@almyty/'))
+    .filter((p) => p.manifest.private !== true && String(p.manifest.name || '').startsWith('@almyty/') && !p.manifest.n8n)
     .sort((a, b) => a.dir.localeCompare(b.dir));
 }
 

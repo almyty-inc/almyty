@@ -21,7 +21,7 @@ function executeContext(params: Record<string, unknown>, handler: Handler, conti
 		getInputData: () => [{ json: {} }],
 		getCredentials: vi.fn(async () => CREDENTIALS),
 		getNodeParameter: (name: string, _i: number, fallback?: unknown) => (name in params ? params[name] : fallback),
-		getNode: () => ({ id: 'n1', name: 'almyty', type: 'n8n-nodes-almyty.almyty', typeVersion: 1, position: [0, 0], parameters: {} }),
+		getNode: () => ({ id: 'n1', name: 'almyty', type: '@almyty/n8n-nodes-almyty.almyty', typeVersion: 1, position: [0, 0], parameters: {} }),
 		continueOnFail: () => continueOnFail,
 		helpers: { httpRequestWithAuthentication: http },
 	};
