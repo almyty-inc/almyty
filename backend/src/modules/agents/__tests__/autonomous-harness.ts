@@ -343,7 +343,8 @@ export async function runAgent(opts: {
     toolRepository: fakeRepository([
       { id: 'tool-crm', organizationId: 'org-1', name: 'crm_lookup', description: 'Look up an order', parameters: { type: 'object', properties: { account: { type: 'string' } } } },
       ...(opts.tools ?? []),
-    ]),
+    // Active unless a case says otherwise: only active tools are offered (agent-tool-scope.ts).
+    ].map((t: any) => ({ status: 'active', ...t }))),
     agentRepository: fakeRepository([agent, ...(opts.otherAgents ?? [])]),
     executionAccess: access.executionAccess,
     misc: {

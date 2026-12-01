@@ -112,6 +112,26 @@ function SectionHeading({ title, hint }: { title: string; hint: string }) {
 
 /* ── Tools and APIs ─────────────────────────────────────────────────── */
 
+/**
+ * Why the agent does not use a tool it was given, or null when it does. Only
+ * an active tool is offered to its model (the server's agent-tool-scope.ts);
+ * `undefined` is a tool no longer listed: deleted, or out of your reach.
+ */
+function inactiveToolNote(tool: { status?: string } | undefined): string | null {
+  if (!tool) return 'Deleted or no longer available. The agent does not use it.'
+  if (tool.status && tool.status !== 'active') return 'Not turned on in Tools. The agent does not use it until it is.'
+  return null
+}
+
+function InactiveToolBadge({ note }: { note: string | null }) {
+  if (!note) return null
+  return (
+    <Badge variant="warning" className="px-1 py-0 text-[10px] font-medium" title={note}>
+      Inactive
+    </Badge>
+  )
+}
+
 interface ApiRow {
   id: string
   name: string
@@ -178,14 +198,21 @@ function ToolsAndApis({
               </button>
             </Badge>
           ))}
-          {toolIds.map((id) => (
-            <Badge key={`tool-${id}`} variant="secondary" className="text-xs gap-1 pr-1">
-              {toolName(id)}
-              <button type="button" aria-label={`Remove ${toolName(id)}`} onClick={() => toggleTool(id, false)} className="ml-0.5 rounded-full hover:bg-muted-foreground/20 p-0.5">
-                <X className="h-3 w-3" />
-              </button>
-            </Badge>
-          ))}
+          {toolIds.map((id) => {
+            // Listed until the person removes it, so nothing is lost; the agent
+            // stops using it the moment it is turned off or deleted. A deleted
+            // tool is no longer listed, so it is only known once the list loaded.
+            const note = tools.length > 0 ? inactiveToolNote(tools.find((t) => t.id === id)) : null
+            return (
+              <Badge key={`tool-${id}`} variant="secondary" className="text-xs gap-1 pr-1">
+                {toolName(id)}
+                <InactiveToolBadge note={note} />
+                <button type="button" aria-label={`Remove ${toolName(id)}`} onClick={() => toggleTool(id, false)} className="ml-0.5 rounded-full hover:bg-muted-foreground/20 p-0.5">
+                  <X className="h-3 w-3" />
+                </button>
+              </Badge>
+            )
+          })}
         </div>
       )}
       {tools.length === 0 && apis.length === 0 ? (
@@ -252,7 +279,10 @@ function ToolsAndApis({
                           />
                           <div className="min-w-0">
                             {/* People read what it does; the machine name is what the model and the approvals log call it. */}
-                            <p className="text-sm truncate">{readableToolName(t)}</p>
+                            <p className="text-sm truncate flex items-center gap-1.5">
+                              {readableToolName(t)}
+                              <InactiveToolBadge note={inactiveToolNote(t)} />
+                            </p>
                             <p className="font-mono text-[11px] text-muted-foreground truncate">{t.name}</p>
                           </div>
                         </label>

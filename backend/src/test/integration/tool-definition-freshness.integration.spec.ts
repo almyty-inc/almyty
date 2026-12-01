@@ -36,6 +36,9 @@ import { AgentStepProcessor } from '../../modules/agents/agent-step-processor';
 import { McpChangeBus } from '../../modules/mcp-events/mcp-change-bus.service';
 import { mcpToolsListKey, utcpManualKey } from '../../modules/mcp-events/tool-list-cache-keys';
 import { ToolsService } from '../../modules/tools/tools.service';
+import { CodeModeService } from '../../modules/code-mode/code-mode.service';
+import { AgentNodeExecutor } from '../../modules/agents/agent-node-executor';
+import { AgentTemplateResolver } from '../../modules/agents/agent-template-resolver';
 
 const SHOULD_RUN = process.env.RUN_DB_INTEGRATION === '1';
 const describeIfDb = SHOULD_RUN ? describe : describe.skip;
@@ -182,6 +185,45 @@ describeIfDb('tool definitions stay current across replicas (real Postgres + Red
     expect(await names(b)).toContain('payouts_list');
     await a.tools.deleteTool(apiToolId, orgId, userId);
     expect(await names(b)).not.toContain('payouts_list');
+  });
+
+  it('a tool given to the agent singly, turned off then deleted, is gone from the next step, a script\'s scope, and a tool step', async () => {
+    // Only an API's tools used to be filtered by status; a tool picked
+    // singly stayed in front of the model whatever happened to it.
+    const single = await a.ds.getRepository(Tool).save(a.ds.getRepository(Tool).create({
+      name: 'ledger_close', description: 'Closes the ledger', type: ToolType.FUNCTION, status: ToolStatus.ACTIVE,
+      parameters: { type: 'object', properties: {} }, version: '1.0.0', organizationId: orgId, createdBy: userId,
+    } as any)) as unknown as Tool;
+    const held = { ...agent, toolIds: [...agent.toolIds, single.id] };
+    const step = async (r: Replica) => ((await (r.processor as any).resolveTools(held)) as Tool[]).map((t) => t.name);
+    const codeScope = Object.create(CodeModeService.prototype) as CodeModeService;
+    (codeScope as any).executions = b.ds.getRepository(ToolExecution);
+    const script = async () => (await codeScope.agentScope(held)).map((t) => t.name);
+    const nodes = new AgentNodeExecutor(
+      new AgentTemplateResolver(), {} as any, { executeTool: jest.fn() } as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      undefined, undefined, undefined, b.ds.getRepository(Tool),
+    );
+    const toolStep = () => (nodes as any).executeToolCallNode(
+      { id: 'tool_1', type: 'tool_call', data: { toolId: single.id } }, { input: {}, nodes: {} }, { organizationId: orgId, userId },
+    );
+
+    expect(await step(b)).toContain('ledger_close');
+    expect(await script()).toContain('ledger_close');
+
+    await a.tools.deactivateTool(single.id, orgId, userId);
+    expect(await step(b)).not.toContain('ledger_close');
+    expect(await script()).not.toContain('ledger_close');
+    await expect(toolStep()).rejects.toThrow('The tool "Closes the ledger" is turned off. Turn it back on in Tools, or pick another tool for the step.');
+
+    await a.tools.deleteTool(single.id, orgId, userId);
+    expect(await step(b)).not.toContain('ledger_close');
+    expect(await script()).not.toContain('ledger_close');
+    await expect(toolStep()).rejects.toThrow('The tool "Closes the ledger" was deleted. Pick another tool for the step.');
+
+    // Removed from the table altogether: still not offered, and the step says so.
+    await a.ds.getRepository(Tool).delete(single.id);
+    expect(await step(b)).not.toContain('ledger_close');
+    await expect(toolStep()).rejects.toThrow('The tool this step runs was deleted. Pick another tool for the step.');
   });
 
   it("an edit drops the gateway's cached MCP tools/list pages and UTCP manuals, whichever replica wrote them", async () => {

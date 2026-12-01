@@ -45,7 +45,7 @@ describe('every tool lookup is scoped to an organization', () => {
       scope: 'organizationId: agent.organizationId',
     },
     {
-      file: 'modules/agents/agent-step-processor.ts',
+      file: 'modules/agents/agent-tool-scope.ts',
       needle: 'In(agent.toolIds)',
       scope: 'organizationId: agent.organizationId',
     },
