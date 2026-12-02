@@ -10,6 +10,7 @@ import { join } from 'path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EXIT, EXIT_CODE_HELP, exitCodeFor } from '../exit-codes';
+import { startWithoutToken } from '../auth';
 import {
   DiscoverySource,
   ToolCatalog,
@@ -381,6 +382,14 @@ describe('exit codes', () => {
 
   it('leaves with AUTH when there is no credential at all', () => {
     expect(source).toMatch(/no authentication token found[\s\S]{0,200}process\.exit\(EXIT\.AUTH\)/);
+  });
+
+  it('starts without a credential only when ALMYTY_START_WITHOUT_TOKEN opts in', () => {
+    expect(startWithoutToken({})).toBe(false);
+    expect(startWithoutToken({ ALMYTY_START_WITHOUT_TOKEN: '0' })).toBe(false);
+    expect(startWithoutToken({ ALMYTY_START_WITHOUT_TOKEN: '1' })).toBe(true);
+    expect(startWithoutToken({ ALMYTY_START_WITHOUT_TOKEN: 'true' })).toBe(true);
+    expect(source).toMatch(/if \(!startWithoutToken\(\)\)[\s\S]{0,200}process\.exit\(EXIT\.AUTH\)/);
   });
 
   it('treats the auth-subcommand redirect as a usage error', () => {

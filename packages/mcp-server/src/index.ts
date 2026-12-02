@@ -40,7 +40,7 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
-import { resolveCredentials } from './auth.js';
+import { resolveCredentials, startWithoutToken } from './auth.js';
 import { AlmytyProxy, upstreamEraFromEnv } from './proxy.js';
 import { ToolCatalog, searchResultText, uniquePromptNames, upstreamErrorText } from './catalog.js';
 import { EXIT, EXIT_CODE_HELP, exitCodeFor } from './exit-codes.js';
@@ -406,13 +406,20 @@ function buildServer(era: 'legacy' | 'modern', deps: ServerDeps, discoveredAlrea
 
 async function main() {
   // Resolve token: env var > ~/.almyty/credentials.json
-  const creds = resolveCredentials();
+  let creds = resolveCredentials();
   if (!creds) {
-    log(
-      'no authentication token found.\n' +
-      '  Set ALMYTY_TOKEN, or run: npx @almyty/auth login',
-    );
-    process.exit(EXIT.AUTH);
+    if (!startWithoutToken()) {
+      log(
+        'no authentication token found.\n' +
+        '  Set ALMYTY_TOKEN, or run: npx @almyty/auth login',
+      );
+      process.exit(EXIT.AUTH);
+    }
+    // Catalogs (Docker MCP Catalog, Glama) start a server without credentials
+    // to read its tool list. Opted in, the server starts and every call that
+    // reaches almyty answers with how to sign in.
+    log('no authentication token found; starting anyway (ALMYTY_START_WITHOUT_TOKEN). Set ALMYTY_TOKEN, or run: npx @almyty/auth login');
+    creds = { url: process.env.ALMYTY_URL || 'https://api.almyty.com', token: '' };
   }
 
   const ALMYTY_URL = creds.url;
@@ -501,6 +508,7 @@ Authentication:
 
 Environment:
   ALMYTY_URL         Base URL (default: https://api.almyty.com)
+  ALMYTY_START_WITHOUT_TOKEN=1  Start without a token (for catalogs that read the tool list); calls answer with how to sign in
   ALMYTY_TOKEN       Token (otherwise read from ~/.almyty/credentials.json)
   ALMYTY_GATEWAY_ID  Gateway as "orgSlug/gatewaySlug" (alternative to the positional arg)
   ALMYTY_MODE        "skill-first" (default) | "full"
