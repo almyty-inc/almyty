@@ -93,10 +93,11 @@ describe('corrected vendor surfaces (verified 2026-09-09)', () => {
     expect(headers['x-goog-api-key']).toBe('test-key');
   });
 
-  it('uses the current OpenRouter app-attribution header', () => {
+  it('uses the current OpenRouter app-attribution headers', () => {
     const headers = makeProvider(LlmProviderType.OPENROUTER).getAuthHeaders();
     expect(headers['X-OpenRouter-Title']).toBe('almyty');
     expect(headers['HTTP-Referer']).toBe('https://almyty.com');
+    expect(headers['X-OpenRouter-Categories']).toBe('general-chat,personal-agent');
   });
 
   it('never emits the Vertex credential as a bearer token', () => {

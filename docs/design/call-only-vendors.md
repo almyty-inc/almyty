@@ -60,7 +60,7 @@ call, not what every model behind it supports.
 
 | Type | Chat base (default) | Auth | Model list | Tools | Stream | Source (read 2026-09-09) |
 |---|---|---|---|---|---|---|
-| `openrouter` | `https://openrouter.ai/api/v1` | Bearer + `HTTP-Referer` + `X-OpenRouter-Title` | `GET /api/v1/models` (unauthenticated) | yes | yes | https://openrouter.ai/docs/app-attribution |
+| `openrouter` | `https://openrouter.ai/api/v1` | Bearer + `HTTP-Referer` + `X-OpenRouter-Title` + `X-OpenRouter-Categories` | `GET /api/v1/models` (unauthenticated) | yes | yes | https://openrouter.ai/docs/app-attribution |
 | `groq` | `https://api.groq.com/openai/v1` | `Authorization: Bearer` | `GET /openai/v1/models` | yes | yes | https://console.groq.com/docs/api-reference |
 | `together` | `https://api.together.ai/v1` | `Authorization: Bearer` | `GET /v1/models` (bare array) | yes | yes | https://docs.together.ai/docs/quickstart |
 | `fireworks` | `https://api.fireworks.ai/inference/v1` | `Authorization: Bearer` | not documented on the OpenAI surface | yes | yes | https://docs.fireworks.ai/tools-sdks/openai-compatibility |

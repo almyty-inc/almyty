@@ -816,8 +816,13 @@ export const PROVIDER_PROFILES: ProviderProfile[] = [
         auth: {
           scheme: 'bearer',
         // App attribution. X-OpenRouter-Title superseded X-Title, which is
-        // still accepted for backwards compatibility.
-          extraHeaders: { 'HTTP-Referer': 'https://almyty.com', 'X-OpenRouter-Title': 'almyty' },
+        // still accepted for backwards compatibility. Categories take at
+        // most two values from OpenRouter's fixed list.
+          extraHeaders: {
+            'HTTP-Referer': 'https://almyty.com',
+            'X-OpenRouter-Title': 'almyty',
+            'X-OpenRouter-Categories': 'general-chat,personal-agent',
+          },
         },
         path: '/chat/completions',
         listingPath: '/models',

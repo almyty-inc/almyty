@@ -907,8 +907,10 @@ export class LlmProvider {
           headers['Authorization'] = `Bearer ${apiKey}`;
           // App attribution. X-OpenRouter-Title superseded X-Title, which
           // is still accepted for backwards compatibility (2026-09-09).
+          // Categories take at most two values from OpenRouter's fixed list.
           headers['HTTP-Referer'] = 'https://almyty.com';
           headers['X-OpenRouter-Title'] = 'almyty';
+          headers['X-OpenRouter-Categories'] = 'general-chat,personal-agent';
         }
         break;
 
