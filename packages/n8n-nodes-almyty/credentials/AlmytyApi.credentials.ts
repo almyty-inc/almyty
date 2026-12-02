@@ -41,7 +41,7 @@ export class AlmytyApi implements ICredentialType {
 			name: 'appUrl',
 			type: 'string',
 			default: '',
-			placeholder: 'https://app.almyty.com',
+			placeholder: 'e.g. https://app.almyty.com',
 			description:
 				'Where people open almyty in the browser, used for links to runs. Leave empty to work it out from the base URL.',
 		},

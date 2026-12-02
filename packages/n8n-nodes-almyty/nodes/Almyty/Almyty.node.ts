@@ -291,9 +291,9 @@ export class Almyty implements INodeType {
 						returnData.push({ json: error.result, pairedItem: { item: i } });
 						continue;
 					}
-					throw new NodeOperationError(this.getNode(), `The agent run failed: ${error.message}`, {
+					throw new NodeOperationError(this.getNode(), `The agent run did not complete: ${error.message}`, {
 						itemIndex: i,
-						description: error.result.runUrl ? `See the run: ${String(error.result.runUrl)}` : undefined,
+						description: error.result.runUrl ? `Open the run in almyty to see what happened: ${String(error.result.runUrl)}` : 'Open the run in almyty to see what happened.',
 					});
 				}
 				if (this.continueOnFail()) {

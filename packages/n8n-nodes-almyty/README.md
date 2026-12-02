@@ -216,6 +216,58 @@ tag: travel
 A value that is a list or an object is written out as JSON on its line.
 has not answered by then, the step fails.
 
+## Example workflow
+
+Copy this into n8n (select the canvas and paste). It runs an agent on a
+schedule and keeps its answer. Pick your credential and agent in the
+almyty step after pasting.
+
+```json
+{
+  "nodes": [
+    {
+      "parameters": { "rule": { "interval": [{ "field": "days", "triggerAtHour": 8 }] } },
+      "name": "Every morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "operation": "runAgent",
+        "input": "Summarise yesterday's new support tickets in five bullet points."
+      },
+      "name": "almyty",
+      "type": "@almyty/n8n-nodes-almyty.almyty",
+      "typeVersion": 1,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "summary", "name": "summary", "value": "={{ $json.output }}", "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Keep the answer",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [440, 0]
+    }
+  ],
+  "connections": {
+    "Every morning": { "main": [[{ "node": "almyty", "type": "main", "index": 0 }]] },
+    "almyty": { "main": [[{ "node": "Keep the answer", "type": "main", "index": 0 }]] }
+  }
+}
+```
+
+Replace **Keep the answer** with whatever should get the summary: a Slack
+or email step, a row in a sheet. For a run that may need someone to
+approve first, see [Pause the workflow with a Wait node](#pause-the-workflow-with-a-wait-node).
+
 ## Development
 
 ```bash
