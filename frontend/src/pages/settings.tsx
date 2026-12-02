@@ -32,6 +32,7 @@ import { ConnectionsGovernanceSection } from '@/components/connections-governanc
 import { NotificationPreferences } from '@/components/settings/notification-preferences'
 import { ApiKeysSettings } from '@/components/settings/api-keys-settings'
 import { DEFAULT_TIME_ZONE, TimeZoneSelect } from '@/components/settings/time-zone-select'
+import { CurrencyLimitsField, limitsFromRows, rowsFromLimits, type CurrencyLimitRow } from '@/components/settings/currency-limits-field'
 import { BillingTab } from '@/components/BillingTab'
 import { PageHeader } from '@/components/layout/page-header'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -232,6 +233,7 @@ function OrganizationTab({ organization }: { organization: any }) {
   const [defaultMaxCost, setDefaultMaxCost] = useState<number | ''>('')
   const [defaultMaxSteps, setDefaultMaxSteps] = useState<number | ''>('')
   const [orgCurrency, setOrgCurrency] = useState<string>('USD')
+  const [currencyLimits, setCurrencyLimits] = useState<CurrencyLimitRow[]>([])
 
   // Fetch full organization details (store may not include createdAt from auth response)
   const { data: orgDetails } = useQuery({
@@ -258,6 +260,7 @@ function OrganizationTab({ organization }: { organization: any }) {
       setDefaultRules(fullOrg.agentDefaults.rules || '')
       setDefaultMaxCost(fullOrg.agentDefaults.maxCostPerRun ?? '')
       setDefaultMaxSteps(fullOrg.agentDefaults.maxStepsPerRun ?? '')
+      setCurrencyLimits(rowsFromLimits(fullOrg.agentDefaults.maxCostPerRunByCurrency))
     }
   }, [fullOrg?.agentDefaults])
   React.useEffect(() => {
@@ -332,6 +335,11 @@ function OrganizationTab({ organization }: { organization: any }) {
   }
 
   const handleSaveAgentDefaults = () => {
+    const other = limitsFromRows(currencyLimits)
+    if ('error' in other) {
+      error('Check the limits in other currencies', other.error)
+      return
+    }
     updateAgentDefaultsMutation.mutate({
       agentDefaults: {
         ...(fullOrg?.agentDefaults ?? {}),
@@ -339,6 +347,7 @@ function OrganizationTab({ organization }: { organization: any }) {
         rules: defaultRules.trim() || undefined,
         maxCostPerRun: defaultMaxCost !== '' ? Number(defaultMaxCost) : undefined,
         maxStepsPerRun: defaultMaxSteps !== '' ? Number(defaultMaxSteps) : undefined,
+        maxCostPerRunByCurrency: other.limits,
       },
       currency: orgCurrency,
     })
@@ -503,6 +512,7 @@ function OrganizationTab({ organization }: { organization: any }) {
             </div>
           </div>
 
+          <CurrencyLimitsField rows={currencyLimits} onChange={setCurrencyLimits} orgCurrency={orgCurrency} />
           <Button onClick={handleSaveAgentDefaults} disabled={updateAgentDefaultsMutation.isPending}>
             {updateAgentDefaultsMutation.isPending ? 'Saving...' : 'Save agent defaults'}
           </Button>

@@ -65,13 +65,22 @@ export function sumCostsJsonSql(alias: string, legacy: LegacyUsdUnit = 'dollars'
  * One atomic statement that adds a map ($1, jsonb) to a row's `costs`
  * ($2 is the row id), currency by currency, for counters that are grown in
  * place rather than saved from memory (a conversation, a provider).
+ *
+ * A row whose map is still empty (written before it had one) starts from
+ * its USD column, cents of a dollar on both tables, so no backfill is
+ * needed. Run it before the statement that grows `totalCost` by the same
+ * call, so the start is what the row had before this call.
  */
 export function addToCostsColumnSql(table: string): string {
   if (!/^[a-z_]+$/.test(table)) throw new Error(`Not a table: ${table}`);
+  const usd = `(COALESCE("totalCost", 0)::numeric / 100.0)`;
+  const start =
+    `(CASE WHEN COALESCE("costs", '{}'::jsonb) = '{}'::jsonb AND ${usd} <> 0 ` +
+    `THEN jsonb_build_object('USD', ROUND(${usd}, 10)) ELSE COALESCE("costs", '{}'::jsonb) END)`;
   return (
     `UPDATE "${table}" SET "costs" = (SELECT COALESCE(jsonb_object_agg(k, s), '{}'::jsonb) FROM (` +
     `SELECT k, ROUND(SUM(v), 10) AS s FROM (` +
-    `SELECT key AS k, value::numeric AS v FROM jsonb_each_text(COALESCE("costs", '{}'::jsonb)) ` +
+    `SELECT key AS k, value::numeric AS v FROM jsonb_each_text(${start}) ` +
     `UNION ALL SELECT key, value::numeric FROM jsonb_each_text($1::jsonb)) AS x GROUP BY k) AS y) ` +
     `WHERE "id" = $2`
   );

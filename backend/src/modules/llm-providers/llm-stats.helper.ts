@@ -39,6 +39,8 @@ export class LlmStatsHelper {
     const input = Number(delta.inputTokens) || 0;
     const output = Number(delta.outputTokens) || 0;
     const cost = Number(delta.cost) || 0;
+    // Before the counters: a row with no map yet starts from what it had (addToCostsColumnSql).
+    await this.addCosts(this.conversationRepository, 'conversations', sessionId, delta.costs);
     await this.conversationRepository
       .createQueryBuilder()
       .update(Conversation)
@@ -57,7 +59,6 @@ export class LlmStatsHelper {
       })
       .where('id = :id', { id: sessionId })
       .execute();
-    await this.addCosts(this.conversationRepository, 'conversations', sessionId, delta.costs);
   }
   /**
    * Atomic provider counter bump. Same pattern as session — a
@@ -70,6 +71,8 @@ export class LlmStatsHelper {
   ): Promise<void> {
     const tokens = Number(delta.tokens) || 0;
     const cost = Number(delta.cost) || 0;
+    // Before the counters: a row with no map yet starts from what it had (addToCostsColumnSql).
+    await this.addCosts(this.llmProviderRepository, 'llm_providers', providerId, delta.costs);
     await this.llmProviderRepository
       .createQueryBuilder()
       .update(LlmProvider)
@@ -88,7 +91,6 @@ export class LlmStatsHelper {
       })
       .where('id = :id', { id: providerId })
       .execute();
-    await this.addCosts(this.llmProviderRepository, 'llm_providers', providerId, delta.costs);
   }
 
   /** The row's `costs` map grown by `costs`, in place (the column is never saved from memory). */

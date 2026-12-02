@@ -26,7 +26,14 @@ export enum UserRole {
 export interface OrganizationAgentDefaults {
   personality?: string
   rules?: string
+  /** In the organization's currency (settings.currency), whole units. */
   maxCostPerRun?: number
+  /**
+   * Per-run limits in other currencies, whole units of each ({ EUR: 1 }).
+   * Nothing is converted: an agent uses a model priced in EUR only with a
+   * EUR limit, its own or this default.
+   */
+  maxCostPerRunByCurrency?: Record<string, number>
   maxStepsPerRun?: number
 }
 
