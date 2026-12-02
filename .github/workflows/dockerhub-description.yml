@@ -1,0 +1,47 @@
+name: Docker Hub descriptions
+
+# Keeps the Docker Hub page of every public almyty/* image in step with
+# images/dockerhub/<repo>.md, the one place those pages are written.
+#
+# The short description is the same for every image: the first clause of
+# the one-liner, because Docker Hub caps it at 100 characters and the whole
+# sentence is 120. Each overview opens with the full sentence.
+#
+# Runs when master changes those files (master is the release trunk, so the
+# pages describe what is released) and on demand. DOCKERHUB_TOKEN must be
+# allowed to edit repository settings (read, write and delete scope).
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'images/dockerhub/**'
+      - '.github/workflows/dockerhub-description.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockerhub-description
+  cancel-in-progress: false
+
+jobs:
+  describe:
+    name: Describe almyty/${{ matrix.repo }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: [almyty, api, frontend, docs, runner-env]
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Update the Docker Hub page
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: almyty/${{ matrix.repo }}
+          short-description: "Build your team's AI assistant with the models and tools you choose"
+          readme-filepath: ./images/dockerhub/${{ matrix.repo }}.md

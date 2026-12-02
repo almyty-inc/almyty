@@ -23,6 +23,11 @@
   "keywords": [
     "almyty",
     "credentials",
+    "api-keys",
+    "oauth",
+    "secrets",
+    "ai-agents",
+    "terminal",
     "cli"
   ],
   "author": "almyty",

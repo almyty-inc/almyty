@@ -22,7 +22,13 @@
   },
   "keywords": [
     "almyty",
+    "llm",
     "models",
+    "model-catalog",
+    "model-registry",
+    "model-deployment",
+    "ai-agents",
+    "terminal",
     "cli"
   ],
   "author": "almyty",

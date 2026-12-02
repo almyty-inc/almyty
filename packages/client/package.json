@@ -20,7 +20,11 @@
   "keywords": [
     "almyty",
     "client",
-    "sdk"
+    "sdk",
+    "http-client",
+    "credentials",
+    "ai-agents",
+    "cli"
   ],
   "author": "almyty",
   "license": "Apache-2.0",
