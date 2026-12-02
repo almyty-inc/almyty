@@ -1,5 +1,14 @@
 # @almyty/acp-server
 
+## 1.5.18
+
+### Patch Changes
+
+- 1898ef4: Start without an agent argument or a login, as the ACP Registry runs it: `initialize` answers right away and offers a terminal login (`almyty-acp --login`, the browser login of @almyty/auth); sessions start on the most recently edited active agent and switch with their Agent option.
+- Updated dependencies [5937417]
+  - @almyty/client@1.5.18
+  - @almyty/auth@1.5.18
+
 ## 1.5.17
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @almyty/models
 
+## 1.5.18
+
+### Patch Changes
+
+- 5937417: List more npm keywords so the packages turn up in searches for AI agents, LLMs and their CLIs.
+- Updated dependencies [5937417]
+  - @almyty/client@1.5.18
+
 ## 1.5.17
 
 ### Patch Changes
