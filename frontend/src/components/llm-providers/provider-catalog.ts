@@ -8,6 +8,7 @@
  */
 import { LlmProviderType } from '@/types'
 import { providerKeyUrls, providerTypeLabels } from './provider-type-config'
+import type { ProviderConfigField } from './schema'
 
 export interface ProviderTileGroup {
   id: 'vendors' | 'fleet' | 'clouds' | 'own'
@@ -54,6 +55,9 @@ export const PROVIDER_TILE_GROUPS: ProviderTileGroup[] = [
       LlmProviderType.BASETEN,
       LlmProviderType.NEBIUS,
       LlmProviderType.SAMBANOVA,
+      LlmProviderType.HETZNER,
+      LlmProviderType.INFOMANIAK,
+      LlmProviderType.PRIVATEMODE,
       LlmProviderType.STRAITLY,
     ],
   },
@@ -68,6 +72,7 @@ export const PROVIDER_TILE_GROUPS: ProviderTileGroup[] = [
       LlmProviderType.DIGITALOCEAN,
       LlmProviderType.RUNPOD,
       LlmProviderType.MODAL,
+      LlmProviderType.EXOSCALE,
       LlmProviderType.HUGGINGFACE,
     ],
   },
@@ -120,6 +125,10 @@ export const NO_MODEL_LIST_TYPES: ReadonlySet<string> = new Set([
 export interface ProviderTypeInfo {
   type: string
   listsModels?: boolean
+  /** What connecting it asks for besides the key, from its profile on the server. */
+  fields?: ProviderConfigField[]
+  /** Set when the vendor's own price list is old: the date it was last checked. */
+  priceListChecked?: string | null
 }
 
 /** Whether connecting this type needs the model named up front. */

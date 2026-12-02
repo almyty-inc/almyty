@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { LlmProviderType } from '../../entities/llm-provider-type';
 import { replaceDelimited } from '../../common/security/linear-text';
 
@@ -136,6 +137,12 @@ export interface ProtocolBinding {
    * the surface documents none. Absent is the normal answer today.
    */
   scoring?: ScoringBinding;
+  /**
+   * The model a call on this binding uses when the provider names none.
+   * Set on an embeddings binding, where the vendor serves one model that
+   * memory can use without anyone choosing it.
+   */
+  defaultModel?: string;
 }
 
 export interface ProviderProfile {
@@ -160,9 +167,145 @@ export interface ProviderProfile {
   docsUrl: string;
   /** The date this vendor's surface was last checked against its docs. */
   verified: string;
+  /**
+   * The vendor refuses an image given as a link, for every model it
+   * serves, and takes only inline (base64 data URL) images. A linked
+   * image is then described in text rather than sent and refused.
+   */
+  inlineImagesOnly?: boolean;
+  /**
+   * The status the vendor answers a model it does not serve (or the key may
+   * not use) with, when that is not a 404. Hetzner answers 401, the same as
+   * a refused key, so on such a 401 the runner asks for the model list to
+   * tell the two apart (llm-chat-runner refusedTheModelNotTheKey).
+   */
+  unknownModelStatus?: 401;
+  /**
+   * How this vendor says the account's quota is used up, when its words
+   * are its own: a response with this status whose body matches `pattern`
+   * (and not `unless`) means out of credits, not a rate limit. Consulted
+   * for this vendor only (model-errors isOutOfCreditsResponse).
+   */
+  quotaExhausted?: { status: number; pattern: RegExp; unless?: RegExp };
+  /**
+   * The vendor's own published price list, for a vendor neither price feed
+   * carries. Prices stay in the currency the vendor charges in; nothing
+   * converts them. Cards it prices carry pricingSource 'vendor_list'.
+   * A list whose `checked` date is older than PRICE_LIST_STALE_DAYS is
+   * still used, and said to be old (priceListStale).
+   */
+  prices?: VendorPriceList;
+  /**
+   * What connecting this vendor asks for besides the key: the values its
+   * base template reads (`path` is where the value goes in the
+   * configuration), or `apiUrl` for an address that replaces the base.
+   * The one mechanism for such values: the connect form and the edit
+   * page render these as they are, and validateProviderConfiguration
+   * checks them (connectFieldErrors).
+   */
+  fields?: ProviderConfigField[];
+}
+
+/** One value the connect form asks for, as the profile describes it. */
+export interface ProviderConfigField {
+  path: string;
+  label: string;
+  placeholder?: string;
+  hint?: string;
+  required: boolean;
+  /** A fixed choice, shown as a select. */
+  options?: Array<{ value: string; label: string }>;
+  /**
+   * What a value must look like (a regular expression's source, anchored),
+   * checked on the server and in the form. A value that goes into a host
+   * name or a path has one, so it cannot change where the key is sent.
+   */
+  pattern?: string;
+  /** Said when a required value is missing. A plain sentence. */
+  missingMessage?: string;
+  /** Said when a value does not match `pattern`. A plain sentence. */
+  invalidMessage?: string;
+}
+
+/** A vendor's published per-token prices, in the currency it bills in. */
+export interface VendorPriceList {
+  /** ISO 4217 code, e.g. 'EUR', 'CHF'. */
+  currency: string;
+  /** Where the numbers were read, and when. */
+  source: string;
+  checked: string;
+  /** Per million tokens, keyed by the model id the vendor's /models lists. */
+  models: Record<string, { inPerMTok: number; outPerMTok: number }>;
 }
 
 const BEARER: ProviderAuth = { scheme: 'bearer' };
+
+/** The region a Bedrock key calls in: it picks the host and which models are there. */
+const BEDROCK_REGION_FIELD: ProviderConfigField = {
+  path: 'bedrock.region',
+  label: 'AWS region',
+  placeholder: 'us-east-1',
+  required: true,
+  hint: 'Selects the bedrock-runtime host and which models are available there.',
+  missingMessage: 'Add the AWS region your Bedrock models are in, such as us-east-1.',
+};
+
+/** Azure's resource and the name the customer gave the model (the `model` a call sends). */
+function azureFields(resourcePlaceholder: string, deploymentPlaceholder: string): ProviderConfigField[] {
+  return [
+    {
+      path: 'azure.resourceName',
+      label: 'Resource name',
+      placeholder: resourcePlaceholder,
+      required: true,
+      missingMessage: 'Add the name of your Azure resource. It is the first part of the resource\'s address in the Azure portal.',
+    },
+    {
+      path: 'azure.deploymentName',
+      label: 'Model name in Azure',
+      placeholder: deploymentPlaceholder,
+      required: true,
+      hint: 'The name you gave the model when you set it up in Azure. Calls use it as the model.',
+      missingMessage: 'Add the name you gave the model when you set it up in Azure.',
+    },
+  ];
+}
+
+/** Every RunPod URL carries an endpoint; there is no shared base without one. */
+const RUNPOD_ENDPOINT_FIELD: ProviderConfigField = {
+  path: 'runpod.endpointId',
+  label: 'Endpoint',
+  placeholder: 'gpt-oss-120b',
+  required: true,
+  hint: 'A public model slug (ready to use as is) or your own serverless endpoint id.',
+  missingMessage: 'Add the RunPod endpoint: a public model slug such as gpt-oss-120b, or the id of your own serverless endpoint.',
+};
+
+/**
+ * What connecting a vendor without a profile row asks for. Azure OpenAI
+ * and Vertex AI build their URLs and auth in code of their own (a
+ * deployment-scoped surface, a minted Google token), so they have no row;
+ * their fields are still data, read through the same connectFields.
+ */
+const FIELDS_WITHOUT_PROFILE: Partial<Record<LlmProviderType, ProviderConfigField[]>> = {
+  [LlmProviderType.AZURE_OPENAI]: azureFields('my-openai-resource', 'gpt-4o'),
+  [LlmProviderType.VERTEX_AI]: [
+    {
+      path: 'vertex.projectId',
+      label: 'Google Cloud project ID',
+      placeholder: 'my-project-123',
+      required: true,
+      missingMessage: 'Add your Google Cloud project ID. It decides whose quota the calls use.',
+    },
+    {
+      path: 'vertex.location',
+      label: 'Location',
+      placeholder: 'global',
+      required: false,
+      hint: 'global (default) or a region such as us-central1.',
+    },
+  ],
+};
 
 /**
  * The built-in vendors. Ordered as the create form offers them.
@@ -521,6 +664,7 @@ export const PROVIDER_PROFILES: ProviderProfile[] = [
     key: LlmProviderType.AWS_BEDROCK,
     displayName: 'AWS Bedrock',
     blurb: 'Bedrock models in your own AWS account',
+    fields: [BEDROCK_REGION_FIELD],
     protocols: [
       {
         protocol: 'chat_completions',
@@ -542,6 +686,7 @@ export const PROVIDER_PROFILES: ProviderProfile[] = [
     key: LlmProviderType.AZURE_AI_FOUNDRY,
     displayName: 'Azure AI Foundry',
     blurb: 'Foundry model deployments in your own Azure subscription',
+    fields: azureFields('my-foundry-resource', 'deepseek-v3'),
     protocols: [
       {
         protocol: 'chat_completions',
@@ -562,6 +707,7 @@ export const PROVIDER_PROFILES: ProviderProfile[] = [
     key: LlmProviderType.RUNPOD,
     displayName: 'RunPod',
     blurb: 'Your own serverless vLLM worker',
+    fields: [RUNPOD_ENDPOINT_FIELD],
     protocols: [
       {
         protocol: 'chat_completions',
@@ -579,6 +725,232 @@ export const PROVIDER_PROFILES: ProviderProfile[] = [
     keyUrl: 'https://www.runpod.io/console/user/settings',
     docsUrl: 'https://docs.runpod.io',
     verified: '2026-09-09',
+  },
+  {
+    key: LlmProviderType.HETZNER,
+    displayName: 'Hetzner',
+    blurb: 'Open models run in Germany, prompts not stored',
+    protocols: [
+      {
+        protocol: 'chat_completions',
+        preferred: true,
+        // One host for every model; GET /models answers {data:[{id,
+        // max_model_len}]}. An unknown or unauthorised model id answers
+        // 401 rather than 404 (see model-errors.ts).
+        baseUrl: 'https://inference.hetzner.com/v1',
+        auth: BEARER,
+        path: '/chat/completions',
+        listingPath: '/models',
+      },
+      {
+        // Anthropic Messages on the same token. Bearer only: the host
+        // refuses x-api-key.
+        protocol: 'anthropic_messages',
+        baseUrl: 'https://inference.hetzner.com',
+        auth: BEARER,
+        path: '/v1/messages',
+        listingPath: '/v1/models',
+      },
+      {
+        protocol: 'embeddings',
+        baseUrl: 'https://inference.hetzner.com/v1',
+        auth: BEARER,
+        path: '/embeddings',
+        listingPath: '/models',
+        defaultModel: 'BAAI/bge-m3',
+      },
+    ],
+    pricing: null,
+    prices: {
+      currency: 'EUR',
+      source: 'https://docs.hetzner.com/ai/inference-api/',
+      checked: '2026-12-01',
+      models: {
+        'zai-org/GLM-5.3': { inPerMTok: 0.63, outPerMTok: 2.52 },
+        'zai-org/GLM-5.3-Flash': { inPerMTok: 0.1, outPerMTok: 0.4 },
+        'Aleph-Alpha/Kolibri-1': { inPerMTok: 0.07, outPerMTok: 0.28 },
+        'BAAI/bge-m3': { inPerMTok: 0.01, outPerMTok: 0 },
+      },
+    },
+    capabilities: ['Tool Use', 'Streaming', 'Vision', 'Embeddings'],
+    // Hetzner's compatibility page lists, for all endpoints: "The API
+    // rejects images from external URLs with status code 400". That is
+    // the whole API, not one model (GLM-5.3-Flash is the only vision
+    // model today), so it is a vendor fact.
+    inlineImagesOnly: true,
+    unknownModelStatus: 401,
+    // A 429 that is a usage cap rather than a rate limit: "ResourceExhausted
+    // - token limit exceeded" once the project's monthly token limit is
+    // used up, "... rate limit exceeded" for a per-minute limit that
+    // clears on its own. Only the first is out of quota.
+    quotaExhausted: { status: 429, pattern: /\btoken limit exceeded\b/i, unless: /\brate limit\b/i },
+    keyUrl: 'https://console.hetzner.com/create/inference-token',
+    docsUrl: 'https://docs.hetzner.com/ai/inference-api/',
+    verified: '2026-12-01',
+  },
+  {
+    key: LlmProviderType.INFOMANIAK,
+    displayName: 'Infomaniak',
+    blurb: 'Open models run in Switzerland',
+    fields: [
+      {
+        path: 'infomaniak.productId',
+        label: 'AI product ID',
+        placeholder: '104857',
+        required: true,
+        hint: 'The number of your AI Tools product, shown in the Infomaniak Manager under AI Tools.',
+        pattern: '^\\d+$',
+        missingMessage: 'Add your Infomaniak AI product ID. You find it in the Infomaniak Manager under AI Tools.',
+        invalidMessage: 'The Infomaniak AI product ID is a number. You find it in the Infomaniak Manager under AI Tools.',
+      },
+    ],
+    protocols: [
+      {
+        protocol: 'chat_completions',
+        preferred: true,
+        // The v2 surface. Its base always carries the account's AI product
+        // id, an integer GET https://api.infomaniak.com/1/ai returns; there
+        // is no shared base without one.
+        baseUrl: 'https://api.infomaniak.com/2/ai/{infomaniak.productId}/openai/v1',
+        auth: BEARER,
+        path: '/chat/completions',
+        listingPath: '/models',
+      },
+    ],
+    pricing: null,
+    // Keyed by the ids the models page names. Where /models answers other
+    // ids, those models stay unpriced rather than guessed.
+    prices: {
+      currency: 'CHF',
+      source: 'https://www.infomaniak.com/en/hosting/ai-services/prices',
+      checked: '2026-12-01',
+      models: {
+        'moonshotai/Kimi-K2.6': { inPerMTok: 0.6, outPerMTok: 3 },
+        'Qwen/Qwen3.5-397B-A17B-FP8': { inPerMTok: 0.8, outPerMTok: 3.6 },
+        'Qwen/Qwen3.8-27B-FP8': { inPerMTok: 0.4, outPerMTok: 3 },
+        'mistralai/Mistral-Small-4-119B-2603': { inPerMTok: 0.2, outPerMTok: 0.75 },
+        'swiss-ai/Apertus-v1.5-70B': { inPerMTok: 0.7, outPerMTok: 2.5 },
+        'google/gemma-4-31B-it': { inPerMTok: 0.2, outPerMTok: 0.4 },
+        'mistralai/Ministral-3-14B-Instruct-2512': { inPerMTok: 0.3, outPerMTok: 0.4 },
+        'Qwen/Qwen3-Embedding-8B': { inPerMTok: 0.07, outPerMTok: 0 },
+      },
+    },
+    capabilities: ['Tool Use', 'Streaming', 'Vision'],
+    keyUrl: 'https://manager.infomaniak.com/v3/ng/profile/user/token/list',
+    docsUrl: 'https://developer.infomaniak.com/docs/api/post/2/ai/%7Bproduct_id%7D/openai/v1/chat/completions',
+    verified: '2026-12-01',
+  },
+  {
+    key: LlmProviderType.EXOSCALE,
+    displayName: 'Exoscale',
+    blurb: 'Your dedicated inference deployments, or the shared on-demand endpoint',
+    fields: [
+      {
+        path: 'exoscale.kind',
+        label: 'Endpoint',
+        required: false,
+        options: [
+          { value: 'on_demand', label: 'On-demand inference (shared)' },
+          { value: 'dedicated', label: 'A dedicated deployment' },
+        ],
+      },
+      {
+        path: 'exoscale.deploymentId',
+        label: 'Deployment ID',
+        placeholder: '3f2a9c1e-...',
+        required: false,
+        hint: 'For a dedicated deployment: the first part of its address, https://<id>.inference.<zone>.exoscale-cloud.com/v1',
+        pattern: '^[a-z0-9-]+$',
+        missingMessage: "Add the ID of your Exoscale deployment. It is the first part of the deployment's address in the Exoscale portal.",
+        invalidMessage: "A deployment ID has only lowercase letters, digits and dashes. Copy it from the deployment's address in the Exoscale portal.",
+      },
+      {
+        path: 'exoscale.zone',
+        label: 'Zone',
+        placeholder: 'de-fra-1',
+        required: false,
+        hint: 'Where the deployment runs. On-demand inference is in at-vie-2.',
+        pattern: '^[a-z0-9-]+$',
+        missingMessage: 'Add the zone your Exoscale deployment runs in, such as de-fra-1.',
+        invalidMessage: 'A zone has only lowercase letters, digits and dashes, such as de-fra-1.',
+      },
+    ],
+    protocols: [
+      {
+        protocol: 'chat_completions',
+        preferred: true,
+        // Two products on one key type (an AI API key, as a bearer), both
+        // vLLM. On-demand is one shared host per zone (preview, at-vie-2
+        // only today); a dedicated deployment has a host of its own in the
+        // zone it runs in. Its model id is the Hugging Face repo it serves.
+        baseUrl: 'https://inference.{exoscale.zone||at-vie-2}.exoscale-cloud.com/v1',
+        bases: {
+          on_demand: 'https://inference.{exoscale.zone||at-vie-2}.exoscale-cloud.com/v1',
+          dedicated: 'https://{exoscale.deploymentId}.inference.{exoscale.zone}.exoscale-cloud.com/v1',
+        },
+        basesField: 'exoscale.kind',
+        auth: BEARER,
+        path: '/chat/completions',
+        listingPath: '/models',
+      },
+    ],
+    // A dedicated deployment is billed per GPU-hour, not per token, and
+    // on-demand prices are still marked tentative, so no price list yet.
+    pricing: null,
+    capabilities: ['Tool Use', 'Streaming'],
+    keyUrl: 'https://portal.exoscale.com',
+    docsUrl: 'https://community.exoscale.com/product/concrete-ai/dedicated-inference/quick-start/',
+    verified: '2026-12-01',
+  },
+  {
+    key: LlmProviderType.PRIVATEMODE,
+    displayName: 'Privatemode',
+    blurb: 'Open models on confidential-computing hardware',
+    fields: [
+      {
+        path: 'apiUrl',
+        label: 'Proxy address',
+        placeholder: 'http://privatemode-proxy:8080/v1',
+        required: false,
+        hint:
+          "Leave empty to use Privatemode's API directly. almyty doesn't check that Privatemode's servers " +
+          'are the confidential ones; run their proxy next to almyty and enter its address here if you need that check.',
+      },
+    ],
+    protocols: [
+      {
+        protocol: 'chat_completions',
+        preferred: true,
+        // The proxyless API: prompts are processed in encrypted memory,
+        // but nothing on our side checks the hardware's attestation. That
+        // check is what privatemode-proxy does; a customer who runs it
+        // next to almyty sets its address as the base, and the proxy
+        // passes our bearer key through unchanged.
+        baseUrl: 'https://proxyless-api.privatemode.ai/v1',
+        auth: BEARER,
+        path: '/chat/completions',
+        listingPath: '/models',
+      },
+    ],
+    pricing: null,
+    prices: {
+      currency: 'EUR',
+      source: 'https://docs.privatemode.ai/pricing/',
+      checked: '2026-12-01',
+      models: {
+        'glm-5.3': { inPerMTok: 1.55, outPerMTok: 5.74 },
+        'glm-latest': { inPerMTok: 1.55, outPerMTok: 5.74 },
+        'glm-5.3-flash': { inPerMTok: 0.2, outPerMTok: 0.65 },
+        'glm-flash-latest': { inPerMTok: 0.2, outPerMTok: 0.65 },
+        'gpt-oss-120b': { inPerMTok: 0.2, outPerMTok: 0.65 },
+        'deepseek-ocr-2': { inPerMTok: 0.77, outPerMTok: 1.27 },
+        'qwen3-embedding-4b': { inPerMTok: 0.13, outPerMTok: 0 },
+      },
+    },
+    capabilities: ['Tool Use', 'Streaming', 'Vision'],
+    keyUrl: 'https://portal.privatemode.ai',
+    docsUrl: 'https://docs.privatemode.ai/api/proxyless-api/',
+    verified: '2026-12-01',
   },
   {
     key: LlmProviderType.OPENAI,
@@ -915,11 +1287,59 @@ function at(configuration: Record<string, any> | undefined, path: string): strin
   return typeof value === 'string' ? value : undefined;
 }
 
-/** Fill `{dotted.path||default}` placeholders from the configuration. */
-function fill(template: string, configuration: Record<string, any>): string {
+/**
+ * What any value filled into a base URL must look like when its field
+ * names no stricter pattern: dot-separated runs of letters, digits, `_`
+ * and `-`. No `/`, `@`, `:`, `?`, `#` or `%`, so a value can name a
+ * resource inside the vendor's host or path and never a different host.
+ */
+const SAFE_URL_VALUE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
+
+/** A configured value that would change where a base URL points. */
+export class UnsafeProviderConfigValueError extends Error {
+  constructor(readonly path: string, message: string) {
+    super(message);
+    this.name = 'UnsafeProviderConfigValueError';
+  }
+}
+
+/** Every field the configuration can carry, by path, across all vendors. */
+function fieldByPath(): Map<string, ProviderConfigField> {
+  if (!FIELD_BY_PATH) {
+    FIELD_BY_PATH = new Map();
+    for (const field of [...PROVIDER_PROFILES.flatMap((p) => p.fields ?? []), ...Object.values(FIELDS_WITHOUT_PROFILE).flat()]) {
+      if (field && !FIELD_BY_PATH.has(field.path)) FIELD_BY_PATH.set(field.path, field);
+    }
+  }
+  return FIELD_BY_PATH;
+}
+let FIELD_BY_PATH: Map<string, ProviderConfigField> | null = null;
+
+/** Why a value is not allowed at `path`, or null when it is. */
+function unsafeValueReason(path: string, value: string): string | null {
+  const field = fieldByPath().get(path);
+  const pattern = field?.pattern ? new RegExp(field.pattern) : SAFE_URL_VALUE;
+  if (pattern.test(value)) return null;
+  return field?.invalidMessage ?? `${field?.label ?? path} has characters an address cannot carry.`;
+}
+
+/**
+ * Fill `{dotted.path||default}` placeholders from the configuration. A
+ * base URL (`url`) is filled only with values that pass their field's
+ * pattern, so a stored value cannot send the key to another host; the
+ * save path refuses such a value first (connectFieldErrors), this is the
+ * same check where the URL is made.
+ */
+function fill(template: string, configuration: Record<string, any>, url = false): string {
   return replaceDelimited(template, '{', '}', (_match, path: string) => {
     const [dotted, fallback = ''] = path.split('||');
-    return at(configuration, dotted.trim()) ?? fallback.trim();
+    const value = at(configuration, dotted.trim());
+    if (value === undefined) return fallback.trim();
+    if (url) {
+      const reason = unsafeValueReason(dotted.trim(), value);
+      if (reason) throw new UnsafeProviderConfigValueError(dotted.trim(), reason);
+    }
+    return value;
   });
 }
 
@@ -939,7 +1359,7 @@ export function bindingBaseUrl(binding: ProtocolBinding, configuration: Record<s
     const selected = at(configuration, binding.basesField);
     if (selected && binding.bases[selected]) template = binding.bases[selected];
   }
-  return fill(template, configuration);
+  return fill(template, configuration, true);
 }
 
 /** The base URL this profile resolves to on its preferred protocol. */
@@ -985,4 +1405,157 @@ export function profileAuthHeaders(
   configuration: Record<string, any> = {},
 ): Record<string, string> {
   return bindingAuthHeaders(preferredBinding(profile), apiKey, configuration);
+}
+
+/**
+ * The configuration fields the preferred base still needs: placeholders
+ * in the selected template with no `||` default and nothing configured.
+ * Empty when a stored apiUrl supplies the whole base. This is how a
+ * template base (an account's product id, a deployment's host) is
+ * validated without a case per vendor.
+ */
+export function missingBaseFields(profile: ProviderProfile, configuration: Record<string, any> = {}): string[] {
+  if (typeof configuration.apiUrl === 'string' && configuration.apiUrl.length > 0) return [];
+  const binding = preferredBinding(profile);
+  let template = binding.baseUrl;
+  if (binding.bases && binding.basesField) {
+    const selected = at(configuration, binding.basesField);
+    if (selected && binding.bases[selected]) template = binding.bases[selected];
+  }
+  const missing: string[] = [];
+  for (const match of template.matchAll(/\{([^{}]+)\}/g)) {
+    const [dotted, fallback] = match[1].split('||');
+    if (fallback !== undefined) continue;
+    const value = at(configuration, dotted.trim());
+    if (!value || !value.trim()) missing.push(dotted.trim());
+  }
+  return missing;
+}
+
+/**
+ * What connecting a vendor asks for besides the key: its profile's
+ * `fields`, or for a vendor without a row (Azure OpenAI, Vertex AI) the
+ * same data kept beside the rows. The one list the connect form, the
+ * edit page (GET /llm-providers/provider-types) and validation read.
+ */
+export function connectFields(type: LlmProviderType | string): ProviderConfigField[] {
+  return BY_KEY.get(type as LlmProviderType)?.fields ?? FIELDS_WITHOUT_PROFILE[type as LlmProviderType] ?? [];
+}
+
+/** One field a configuration gets wrong, in words the form can show. */
+export interface ConnectFieldError {
+  path: string;
+  message: string;
+}
+
+/**
+ * Everything wrong with a configuration's connect fields, in field order:
+ * a required value missing, a value that does not match its pattern or
+ * is not one of its options, and a value the vendor's base address needs
+ * that is not there (an Exoscale dedicated deployment's id and zone).
+ * Empty when the configuration can be used.
+ */
+export function connectFieldErrors(type: LlmProviderType | string, configuration: Record<string, any> = {}): ConnectFieldError[] {
+  const errors: ConnectFieldError[] = [];
+  const seen = new Set<string>();
+  const fields = connectFields(type);
+  const missingMessage = (path: string) => {
+    const field = fields.find((f) => f.path === path) ?? fieldByPath().get(path);
+    return field?.missingMessage ?? `Add the ${field?.label ?? path}.`;
+  };
+  for (const field of fields) {
+    const raw = path(configuration, field.path);
+    const value = typeof raw === 'string' ? raw.trim() : raw;
+    if (value === undefined || value === null || value === '') {
+      if (field.required) {
+        errors.push({ path: field.path, message: missingMessage(field.path) });
+        seen.add(field.path);
+      }
+      continue;
+    }
+    if (typeof value !== 'string') {
+      errors.push({ path: field.path, message: field.invalidMessage ?? `${field.label} must be text.` });
+      seen.add(field.path);
+      continue;
+    }
+    if (field.options && !field.options.some((o) => o.value === value)) {
+      errors.push({ path: field.path, message: `Choose one of: ${field.options.map((o) => o.label).join(', ')}.` });
+      seen.add(field.path);
+      continue;
+    }
+    if (field.pattern && !new RegExp(field.pattern).test(value)) {
+      errors.push({ path: field.path, message: field.invalidMessage ?? `${field.label} is not in the expected form.` });
+      seen.add(field.path);
+    }
+  }
+  const profile = BY_KEY.get(type as LlmProviderType);
+  if (profile) {
+    for (const missing of missingBaseFields(profile, configuration)) {
+      if (!seen.has(missing)) errors.push({ path: missing, message: missingMessage(missing) });
+    }
+  }
+  return errors;
+}
+
+/** Any value at a dotted path, not only strings (`at` reads strings). */
+function path(configuration: Record<string, any> | undefined, dotted: string): unknown {
+  return dotted.split('.').reduce<any>((acc, part) => (acc == null ? acc : acc[part]), configuration);
+}
+
+/** A model's price from its vendor's published list, in that list's currency. */
+export interface VendorListPrice {
+  inPerMTok: number;
+  outPerMTok: number;
+  currency: string;
+  source: string;
+  checked: string;
+}
+
+/**
+ * The vendor's own price for a model, when its profile carries a price
+ * list and the list names the model (ids compared case-insensitively).
+ */
+export function vendorListPrice(type: string, vendorModelId: string): VendorListPrice | null {
+  const prices = BY_KEY.get(type as LlmProviderType)?.prices;
+  if (!prices || !vendorModelId) return null;
+  const wanted = vendorModelId.toLowerCase();
+  const hit = Object.entries(prices.models).find(([id]) => id.toLowerCase() === wanted);
+  if (!hit) return null;
+  warnIfPriceListStale(type);
+  return { ...hit[1], currency: prices.currency, source: prices.source, checked: prices.checked };
+}
+
+const STALE_PRICE_LISTS_WARNED = new Set<string>();
+const priceListLogger = new Logger('VendorPriceList');
+
+/** Log, once per vendor per process, that a price list in use is older than PRICE_LIST_STALE_DAYS. */
+function warnIfPriceListStale(type: string, now: Date = new Date()): void {
+  if (STALE_PRICE_LISTS_WARNED.has(type)) return;
+  const checked = staleVendorPriceListChecked(type, now);
+  if (!checked) return;
+  STALE_PRICE_LISTS_WARNED.add(type);
+  priceListLogger.warn(
+    `The ${type} price list in provider-profile.ts was last checked ${checked}, more than ${PRICE_LIST_STALE_DAYS} days ago. ` +
+      'Its prices are still used; check them against the vendor and update the date.',
+  );
+}
+
+/** For specs: forget which stale lists were already logged. */
+export function resetStalePriceListWarnings(): void {
+  STALE_PRICE_LISTS_WARNED.clear();
+}
+
+/**
+ * After this many days a vendor's own price list is still used, and said
+ * to be old: the UI shows when it was checked, the backend logs it once.
+ */
+export const PRICE_LIST_STALE_DAYS = 60;
+
+/** The date a vendor's price list was checked when that is longer ago than PRICE_LIST_STALE_DAYS, else null. */
+export function staleVendorPriceListChecked(type: string, now: Date = new Date()): string | null {
+  const prices = BY_KEY.get(type as LlmProviderType)?.prices;
+  if (!prices) return null;
+  const checked = Date.parse(prices.checked);
+  if (!Number.isFinite(checked)) return prices.checked;
+  return now.getTime() - checked > PRICE_LIST_STALE_DAYS * 86_400_000 ? prices.checked : null;
 }

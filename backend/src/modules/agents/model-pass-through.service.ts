@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Charge, chargeCosts, normaliseCurrency, usdPart } from '../../common/money';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import type { Request, Response } from 'express';
@@ -218,7 +219,9 @@ export class ModelPassThroughService {
   private async record(apiKey: ApiKey, protocol: HostedModelCallProtocol, r: Resolved, status: number, stream: boolean, usage: Usage, durationMs: number): Promise<void> {
     const a = hostedAttributionOf(apiKey)!;
     const pricing = r.card.effectivePricing();
-    const cost = pricing ? (usage.inputTokens * pricing.inPerMTok + usage.outputTokens * pricing.outPerMTok) / 1_000_000 : 0;
+    const amount = pricing ? (usage.inputTokens * pricing.inPerMTok + usage.outputTokens * pricing.outPerMTok) / 1_000_000 : 0;
+    const charge: Charge = { amount, currency: normaliseCurrency(pricing?.currency) };
+    const cost = usdPart(charge);
     try {
       await this.calls.insert({
         organizationId: apiKey.organizationId,
@@ -235,7 +238,10 @@ export class ModelPassThroughService {
         stream,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
+        // The price per currency, never converted; totalCost is its USD
+        // entry for the older reads (common/money.ts).
         totalCost: cost,
+        costs: chargeCosts(charge),
         durationMs,
       });
     } catch (err: any) {

@@ -26,7 +26,14 @@ export enum UserRole {
 export interface OrganizationAgentDefaults {
   personality?: string
   rules?: string
+  /** In the organization's currency (settings.currency), whole units. */
   maxCostPerRun?: number
+  /**
+   * Per-run limits in other currencies, whole units of each ({ EUR: 1 }).
+   * Nothing is converted: an agent uses a model priced in EUR only with a
+   * EUR limit, its own or this default.
+   */
+  maxCostPerRunByCurrency?: Record<string, number>
   maxStepsPerRun?: number
 }
 
@@ -89,6 +96,12 @@ export interface OrganizationSettings {
    * top-level column, which is where this used to be declared.
    */
   allowUserScopedConnections?: boolean
+  /**
+   * The currency the organization works in (ISO 4217, USD when unset). A
+   * spending limit with no currency of its own is in it, and "cheapest"
+   * routing ranks models priced in it first. Nothing is converted into it.
+   */
+  currency?: string
 }
 
 export interface BillingInfo {
@@ -564,6 +577,10 @@ export enum LlmProviderType {
   DIGITALOCEAN = 'digitalocean',
   RUNPOD = 'runpod',
   MODAL = 'modal',
+  HETZNER = 'hetzner',
+  INFOMANIAK = 'infomaniak',
+  EXOSCALE = 'exoscale',
+  PRIVATEMODE = 'privatemode',
   CUSTOM = 'custom',
 }
 

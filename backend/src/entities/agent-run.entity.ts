@@ -102,7 +102,9 @@ export class AgentRun {
     role?: { key: string; name: string; purpose: string; kind: 'model' | 'agent' };
     input?: any;
     output?: any;
+    /** USD; `costs` is the step's spend per currency (common/money.ts). */
     cost?: number;
+    costs?: Record<string, number>;
     tokens?: { input: number; output: number };
     duration?: number;
     timestamp: string;
@@ -126,6 +128,15 @@ export class AgentRun {
 
   @Column({ type: 'float', default: 0 })
   totalCost: number;
+
+  /**
+   * Spend per currency, whole units of each ({ USD: 0.4, EUR: 1.24 }),
+   * USD included (common/money.ts). totalCost above is its USD entry, kept
+   * for older reads. Added to on the same path as totalCost and saved in
+   * the same fenced write, so it is counted exactly once.
+   */
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  costs: Record<string, number>;
 
   @Column({ default: 0 })
   totalTokens: number;
@@ -215,7 +226,12 @@ export class AgentRun {
   limits: {
     maxSteps?: number;
     maxDurationMs?: number;
+    /** In the organization's currency (run-limits.ts organizationCurrency). */
     maxCostCents?: number;
+    /** Limits in other currencies, cents of each (common/cost-caps.ts). */
+    maxCostCentsByCurrency?: Record<string, number>;
+    /** Only these currencies: what a child run carries from its parent. */
+    costCurrencies?: string[];
     maxTokens?: number;
     maxToolCalls?: number;
     maxRecursionDepth?: number;

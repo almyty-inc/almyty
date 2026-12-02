@@ -136,6 +136,14 @@ export class Message {
   @Column({ type: 'float', default: 0 })
   cost: number;
 
+  /**
+   * The call's full price in the currency it was priced in. `cost` above
+   * is cents of USD only, so a call priced in EUR has cost 0 and its price
+   * here (common/money.ts).
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  charge: { amount: number; currency: string } | null;
+
   @Column({ nullable: true })
   responseTime: number;
 

@@ -81,6 +81,7 @@ export class CreateOrganizationDto {
     personality?: string;
     rules?: string;
     maxCostPerRun?: number;
+    maxCostPerRunByCurrency?: Record<string, number>;
     maxStepsPerRun?: number;
   };
 }

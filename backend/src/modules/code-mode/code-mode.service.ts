@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, OnModuleInit, Optional, forwardRef } from '@nestjs/common';
+import { Costs, usdOf } from '../../common/money';
 import { ModuleRef } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -84,6 +85,8 @@ export interface RunCodeOutcome {
   committed: Array<{ tool: string; toolId: string; arguments: Record<string, any> }>;
   grantsUsed: Record<string, number>;
   extractCost: number;
+  /** extract() spend per currency; extractCost is its USD entry. */
+  extractCosts: Costs;
   extractTokens: number;
   cpuMs: number;
   durationMs: number;
@@ -302,7 +305,8 @@ export class CodeModeService implements OnModuleInit {
       staged,
       committed,
       grantsUsed: broker.grantsUsed,
-      extractCost: broker.extractCost,
+      extractCost: usdOf(broker.extractCosts),
+      extractCosts: broker.extractCosts,
       extractTokens: broker.extractTokens,
       cpuMs: sandboxed.cpuMs,
       durationMs,

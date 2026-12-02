@@ -10,6 +10,7 @@
  * model first. The call is attributed and charged like any other routed
  * call; its cost goes to the run.
  */
+import { Costs, Spent, spentCosts } from '../../common/money';
 import type { RoutingPolicy } from '../model-catalog/routing/model-router';
 import { jsonSchema2020CompileError, outputSchemaViolation } from '../mcp/core/output-schema-check';
 import type { ExtractFn } from './code-broker';
@@ -24,7 +25,7 @@ export interface ExtractChat {
       maxTokens?: number;
       routing?: RoutingPolicy;
     },
-  ): Promise<{ message?: { content?: string | null }; cost?: number; usage?: { totalTokens?: number } }>;
+  ): Promise<{ message?: { content?: string | null }; cost?: number; costs?: Costs; usage?: { totalTokens?: number } }>;
 }
 
 export interface ExtractSettings {
@@ -93,6 +94,6 @@ export function buildExtract(input: {
     const parsed = parseJsonAnswer(String(text));
     const violation = outputSchemaViolation(schema, parsed);
     if (violation) throw new Error(`the answer does not match the schema: ${violation}`);
-    return { value: parsed, cost: Number(response.cost ?? 0), tokens: Number(response.usage?.totalTokens ?? 0) };
+    return { value: parsed, cost: Number(response.cost ?? 0), costs: spentCosts(response as Spent), tokens: Number(response.usage?.totalTokens ?? 0) };
   };
 }

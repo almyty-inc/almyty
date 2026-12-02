@@ -177,7 +177,7 @@ describe('autonomous strategies drive the loop, role by role', () => {
       expect(seen.bodies.map((b) => [b.model, b.body.temperature, b.body.max_tokens])).toEqual([['claude-sonnet-5', 0.2, 800]]);
       expect(story(seen.run)).toEqual([['llm_call', 'main', 'completed']]);
       expect(seen.run.metadata.roleCosts).toEqual({
-        main: { name: 'Main', purpose: 'main', kind: 'model', cost: dear(100, 8), tokens: 108, calls: 1 },
+        main: { name: 'Main', purpose: 'main', kind: 'model', cost: dear(100, 8), costs: { USD: dear(100, 8) }, tokens: 108, calls: 1 },
       });
     });
 

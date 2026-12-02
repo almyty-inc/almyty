@@ -17,6 +17,7 @@ export type RunChange = Partial<
     | 'status'
     | 'currentStep'
     | 'totalCost'
+    | 'costs'
     | 'totalTokens'
     | 'toolCallCount'
     | 'executionTime'
@@ -288,6 +289,7 @@ export function runStateOf(run: AgentRun): RunChange {
     status: run.status,
     currentStep: run.currentStep,
     totalCost: run.totalCost,
+    costs: run.costs,
     totalTokens: run.totalTokens,
     toolCallCount: run.toolCallCount,
     executionTime: run.executionTime,

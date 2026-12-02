@@ -17,6 +17,8 @@ import { AdapterRegistry } from './adapters/adapter.registry';
 import { ActualState, EndpointRef, ModelProviderAdapter } from './adapters/adapter.interface';
 import { MODEL_RECONCILE_JOB, MODEL_RECONCILE_QUEUE, ModelDeploymentsService } from './model-deployments.service';
 import type { ModelCatalogService } from '../model-catalog/model-catalog.service';
+import { normaliseCurrency } from '../../common/money';
+import { budgetReached } from '../../common/cost-caps';
 
 const REPEAT_JOB_ID = 'model-reconcile-sweep';
 const SWEEP_JOB = 'sweep';
@@ -546,7 +548,13 @@ export class ModelDeploymentsProcessor implements OnApplicationBootstrap {
     if (!d.budgetId) return;
     const budget = await this.budgets.findOne({ where: { id: d.budgetId, organizationId: d.organizationId } });
     if (!budget || !budget.active) return;
-    if (snapshot.spentCents >= budget.limitCents && (d.desired.replicas ?? 1) > 0) {
+    // The adapters report what a deployment costs in USD, the currency the
+    // hosting vendors bill in. A budget in another currency cannot hold
+    // that spend (nothing is converted), so it counts as reached: fail
+    // closed, with a sentence that says to give the deployment a USD budget.
+    const budgetCurrency = normaliseCurrency(budget.currency);
+    const otherCurrency = budgetCurrency !== 'USD';
+    if ((otherCurrency || budgetReached(snapshot.spentCents, budget)) && (d.desired.replicas ?? 1) > 0) {
       await adapter.scale(d.externalRef, 0, creds);
       // The cap is one of the two places the reconcile loop does own a
       // desired-state change, so it merges into the row as it stands
@@ -564,7 +572,7 @@ export class ModelDeploymentsProcessor implements OnApplicationBootstrap {
           organizationId: d.organizationId,
           userIds: d.createdBy ? [d.createdBy] : [],
           title: 'Hosted model scaled to zero: budget reached',
-          body: `${d.modelRef ?? d.modelBase ?? 'Hosted model'} on ${d.providerType} spent ${formatSpendCents(snapshot.spentCents)} of its ${formatSpendCents(budget.limitCents)} budget.`,
+          body: `${d.modelRef ?? d.modelBase ?? 'Hosted model'} on ${d.providerType} spent ${formatSpendCents(snapshot.spentCents)} of its ${formatSpendCents(budget.limitCents, budgetCurrency)} budget.` + (otherCurrency ? ` The provider bills it in USD and the budget is in ${budgetCurrency}, so the budget cannot hold it: give the deployment a USD budget.` : ''),
         } as any)
         .catch(() => undefined);
     }

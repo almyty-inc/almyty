@@ -122,6 +122,21 @@ Every row below was checked against the vendor's current documentation on 2026-0
 | `runpod` | RunPod | `https://api.runpod.ai/v2/{endpoint}/openai/v1` | `Authorization: Bearer rpa_...` | yes, scoped to that endpoint | per-model | yes |
 | `modal` | Modal | `https://inference.us-west.modal.direct/v1` | `Authorization: Bearer wk-<id>.ws-<secret>` | yes, scoped to the token | implied, not shown | implied, not shown |
 
+#### European inference services
+
+| Type | Vendor | Default base URL | Auth | Live model list | Tools | Stream |
+|---|---|---|---|---|---|---|
+| `hetzner` | Hetzner | `https://inference.hetzner.com/v1` (Anthropic Messages at `https://inference.hetzner.com/v1/messages`) | `Authorization: Bearer hit_...` (an inference token from the Hetzner Console) | yes, with each model's context window (`max_model_len`) | yes | yes |
+| `infomaniak` | Infomaniak | `https://api.infomaniak.com/2/ai/{product id}/openai/v1` | `Authorization: Bearer` (an API token from the Infomaniak Manager) | yes | per model | yes |
+| `exoscale` | Exoscale | On-demand: `https://inference.at-vie-2.exoscale-cloud.com/v1`; a dedicated deployment: `https://{deployment}.inference.{zone}.exoscale-cloud.com/v1` | `Authorization: Bearer` (an AI API key) | yes on vLLM, not documented by Exoscale | per deployment | yes |
+| `privatemode` | Privatemode | `https://proxyless-api.privatemode.ai/v1`, or the address of the privatemode-proxy you run | `Authorization: Bearer` (the proxy passes it through) | yes | yes | yes |
+
+- **Hetzner** keeps data in Germany and stores no prompts. Images have to be attached; a linked image is described in text instead, because the service refuses image links. Its embedding model (`BAAI/bge-m3`) serves memory when it is the embedding provider. When the project's monthly token limit is reached, the provider's models are taken out of the lists with a "no credits" reason until the limit resets or is raised; a per-minute rate limit is retried after the wait the service asks for.
+- **Infomaniak** asks for your AI product ID, the number of your AI Tools product in the Infomaniak Manager.
+- **Exoscale** asks which endpoint to use: on-demand inference (shared, in preview) or one of your dedicated deployments, by its ID and zone.
+- **Privatemode** without a proxy address uses Privatemode's API directly: your prompts are processed in encrypted memory, but almyty doesn't check that Privatemode's servers are the confidential ones. If you need that check, run Privatemode's proxy next to almyty and enter its address as the proxy address. The proxy uses almyty's key, so it needs no key of its own. A proxy on a private address has to be allowed: add its host to your organization's egress allowlist (that opens this one host), or set `LLM_ALLOW_PRIVATE_URLS=true` on the almyty server (that opens every private address). Neither opens the cloud metadata service.
+- Prices: Hetzner and Privatemode are priced in EUR and Infomaniak in CHF, from each vendor's published list. Costs stay in that currency; they are shown beside dollar costs, never added to them. An agent uses a model priced in EUR or CHF only once it has a spending limit in that currency (Run limits > Spending caps in other currencies), and a channel with visitor spending limits needs one in that currency too. Your organization's currency (Settings) is the one plain limits are in and the one "cheapest" routing prefers. When a list was last checked more than 60 days ago, the provider's page says when, since the prices may have changed. Exoscale bills dedicated deployments per GPU-hour, so its models show no per-token price.
+
 #### Local and generic
 
 | Type | Vendor | Default base URL | Auth | Live model list | Tools | Stream |

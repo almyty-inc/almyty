@@ -39,6 +39,13 @@ export interface OrganizationSettings {
    * profile time zone, then UTC (llm-providers/organization-time-zone.service.ts).
    */
   timezone?: string;
+  /**
+   * The currency the organization works in (ISO 4217, USD when unset).
+   * A spending limit that names no currency is in it, and "cheapest"
+   * routing ranks models priced in it first. Nothing is converted into it
+   * (common/money.ts).
+   */
+  currency?: string;
   defaultRouting?: RoutingPolicy | null;
   /**
    * Hosts this organization may reach even though they resolve to a
@@ -117,7 +124,10 @@ export class Organization {
   agentDefaults: {
     personality?: string;
     rules?: string;
+    /** In the organization's currency (settings.currency), whole units. */
     maxCostPerRun?: number;
+    /** Run cost limits in other currencies, whole units of each ({ EUR: 0.8 }). */
+    maxCostPerRunByCurrency?: Record<string, number>;
     maxStepsPerRun?: number;
   };
 

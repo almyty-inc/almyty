@@ -505,12 +505,15 @@ export class ModelCatalogService {
    * feed. It is usable at once when the provider's key check has passed
    * (see providerChecked); otherwise it waits for that check.
    */
-  private newProviderCard(provider: LlmProvider, listed: { id: string; name?: string }, metadata: Record<string, any>): Model {
+  private newProviderCard(provider: LlmProvider, listed: { id: string; name?: string; contextLength?: number }, metadata: Record<string, any>): Model {
     const checked = providerChecked(provider);
     const card = this.models.create({
       organizationId: provider.organizationId,
       name: listed.name || listed.id,
       vendorModelId: listed.id,
+      // What the vendor's listing says the window is (max_model_len on a
+      // vLLM host); the feed fills it in otherwise.
+      contextLength: listed.contextLength ?? null,
       providerId: provider.id,
       providerType: provider.type,
       capabilities: {},

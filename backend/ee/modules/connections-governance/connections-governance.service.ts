@@ -44,6 +44,8 @@ import {
   GovernanceUseContext,
 } from './seams';
 import { publishForNotification } from '../../../src/modules/connections/connection-events';
+import { normaliseCurrency } from '../../../src/common/money';
+import { budgetReached } from '../../../src/common/cost-caps';
 
 /** How long an org's enabled policy list is served from memory. */
 export const POLICY_CACHE_TTL_MS = 30_000;
@@ -300,11 +302,13 @@ export class ConnectionsGovernanceService {
       organizationId,
       agentId: budget.agentId ?? agentId ?? undefined,
       from: startOfPeriod(budget.periodType, now),
-    });
-    if (spentCents >= budget.limitCents) {
+      // In the budget's own currency: spend in another neither fills it nor trips it.
+    }, normaliseCurrency(budget.currency));
+    if (budgetReached(spentCents, budget)) {
       throw new ForbiddenException({
         code: 'CONNECTION_BUDGET_EXHAUSTED',
-        message: `the grant's budget is exhausted (${spentCents} of ${budget.limitCents} cents this ${budget.periodType})`,
+        message: `the grant's budget is exhausted (${spentCents} of ${budget.limitCents} cents of ${normaliseCurrency(budget.currency)} this ${budget.periodType})`,
+        currency: normaliseCurrency(budget.currency),
         budgetId: budget.id,
         spentCents,
         limitCents: budget.limitCents,

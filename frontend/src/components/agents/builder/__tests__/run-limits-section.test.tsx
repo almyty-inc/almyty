@@ -22,6 +22,31 @@ const renderSection = (
   return onChange
 }
 
+describe('spending caps in other currencies', () => {
+  it('names each cap in its currency in the line', () => {
+    expect(runLimitsSummary({ maxCostCentsByCurrency: { EUR: 80 } }, undefined, 'USD')).toBe(
+      'Stops after 50 steps, $1, €0.80 or 15 minutes, whichever comes first.',
+    )
+    expect(runLimitsSummary({}, undefined, 'EUR')).toBe('Stops after 50 steps, €1 or 15 minutes, whichever comes first.')
+  })
+
+  it('adds a EUR cap the agent may then spend in', () => {
+    const onChange = renderSection({})
+    expect(screen.getByText('Spending cap (USD)')).toBeInTheDocument()
+    expect(screen.getByText(/models priced in that currency are not used by this agent/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add a cap in EUR' }))
+    fireEvent.change(screen.getByLabelText('Spending cap (EUR)'), { target: { value: '0.8' } })
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ maxCostCentsByCurrency: { EUR: 80 } }))
+  })
+
+  it('shows a cap it has and lets it go', () => {
+    const onChange = renderSection({ maxCostCentsByCurrency: { EUR: 80 } })
+    expect(screen.getByTestId('currency-cap-EUR')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ maxCostCentsByCurrency: null }))
+  })
+})
+
 describe('RunLimitsSection', () => {
   it('says what the limits are in one line, with the fields closed', () => {
     renderSection({}, vi.fn(), undefined, { open: false })
@@ -59,25 +84,25 @@ describe('RunLimitsSection', () => {
   it('leaves fields empty so nothing silently becomes this agent ceiling', () => {
     renderSection()
     expect(screen.getByLabelText('Max steps')).toHaveValue('')
-    expect(screen.getByLabelText('Spending cap ($)')).toHaveValue('')
+    expect(screen.getByLabelText('Spending cap (USD)')).toHaveValue('')
   })
 
   it('shows the inherited value so empty is legible', () => {
     renderSection({}, vi.fn(), { maxSteps: 50, maxCostCents: 100 })
     expect(screen.getByLabelText('Max steps')).toHaveAttribute('placeholder', 'Inherited: 50')
-    expect(screen.getByLabelText('Spending cap ($)')).toHaveAttribute('placeholder', 'Inherited: $1')
+    expect(screen.getByLabelText('Spending cap (USD)')).toHaveAttribute('placeholder', 'Inherited: $1')
   })
 
   it('takes the spending cap in dollars and stores cents', () => {
     const onChange = renderSection()
-    fireEvent.change(screen.getByLabelText('Spending cap ($)'), { target: { value: '2.5' } })
+    fireEvent.change(screen.getByLabelText('Spending cap (USD)'), { target: { value: '2.5' } })
     expect(onChange).toHaveBeenLastCalledWith({ maxCostCents: 250 })
-    expect(screen.getByLabelText('Spending cap ($)')).toHaveValue('2.5')
+    expect(screen.getByLabelText('Spending cap (USD)')).toHaveValue('2.5')
   })
 
   it('renders an existing cap back in dollars', () => {
     renderSection({ maxCostCents: 150 })
-    expect(screen.getByLabelText('Spending cap ($)')).toHaveValue('1.5')
+    expect(screen.getByLabelText('Spending cap (USD)')).toHaveValue('1.5')
   })
 
   it('reports a number the operator typed', () => {

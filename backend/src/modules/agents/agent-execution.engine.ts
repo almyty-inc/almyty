@@ -1,5 +1,7 @@
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { formatCost } from '../../common/utils/format';
+import { Costs, addCosts, costsOf, normaliseCurrency, parseCosts, setSpend, spentCosts, usdOf } from '../../common/money';
+import { CapTrip, CostCap, addCostGate, capCurrencies, capTrip } from '../../common/cost-caps';
 import { findModelNotFound } from '../llm-providers/model-errors';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Not, Repository } from 'typeorm';
@@ -16,7 +18,7 @@ import { StreamEvent } from './stream-event.types';
 import { streamableAnswerNode } from './answer-node';
 import { NotificationsService } from '../notifications/notifications.service';
 import { Organization } from '../../entities/organization.entity';
-import { resolveRunLimits } from './run-limits';
+import { ResolvedRunLimits, costCapOf, resolveRunLimits } from './run-limits';
 import { BudgetsService } from '../budgets/budgets.service';
 import { resourceOwnerId } from '../../common/authorization/access-policy.service';
 import { AgentExecutionCancellationService } from './agent-execution-cancellation.service';
@@ -115,7 +117,7 @@ import {
 } from './agent-execution-graph.helper';
 import { StrategyPipelineResolver } from './strategies/strategy-pipeline.resolver';
 import { AgentRolesService } from './agent-roles.service';
-import { evaluateBudget } from './strategies/budget-policy';
+import { budgetProjection, evaluateBudget } from './strategies/budget-policy';
 import { capPersistedPayload } from './persist-cap';
 import {
   APPROVAL_REJECTED_CODE,
@@ -141,6 +143,26 @@ import {
 // callers.
 export { ExecutionErrorType } from './agent-execution-validators.helper';
 
+/**
+ * A workflow run's cost cap per currency (common/cost-caps.ts): the run
+ * limits' cap, with the agent's `budgetLimit` (whole units of the
+ * organization's currency) tightening that currency's entry.
+ */
+export function workflowCostCap(limits: ResolvedRunLimits, budgetLimit: number | null | undefined): CostCap {
+  const cap = { ...costCapOf(limits) };
+  const currency = normaliseCurrency(limits.currency);
+  if (typeof budgetLimit === 'number' && Number.isFinite(budgetLimit) && budgetLimit >= 0) {
+    cap[currency] = Math.min(cap[currency] ?? Infinity, budgetLimit * 100);
+  }
+  return cap;
+}
+
+/** The message a workflow run fails with when its cost cap trips. */
+export function budgetExceededMessage(trip: CapTrip): string {
+  return trip.noLimit
+    ? `Budget limit exceeded: spent ${formatCost(trip.spentCents / 100, { currency: trip.currency })} with no ${trip.currency} limit`
+    : `Budget limit (${formatCost(trip.limitCents / 100, { currency: trip.currency })}) exceeded: ${formatCost(trip.spentCents / 100, { currency: trip.currency })}`;
+}
 @Injectable()
 export class AgentExecutionEngine {
   private readonly logger = new Logger(AgentExecutionEngine.name);
@@ -218,6 +240,21 @@ export class AgentExecutionEngine {
     organizationId: string,
     userId: string,
     options: ExecuteAgentOptions = {},
+    onEvent?: (event: StreamEvent) => void,
+    internalOptions?: EngineInternalOptions,
+  ): Promise<AgentExecution> {
+    // Every run in a scope of its own, whatever started it (a request, the
+    // scheduler's queue, an approval sweep, a websocket): its run id, its
+    // actor and its spending-limit gates live there and end with it. A
+    // sub-agent's scope nests in its parent's and keeps the parent's gates.
+    return runWithRequestContext({}, () => this.executeInScope(agent, organizationId, userId, options, onEvent, internalOptions));
+  }
+
+  private async executeInScope(
+    agent: Agent,
+    organizationId: string,
+    userId: string,
+    options: ExecuteAgentOptions,
     onEvent?: (event: StreamEvent) => void,
     internalOptions?: EngineInternalOptions,
   ): Promise<AgentExecution> {
@@ -327,6 +364,9 @@ export class AgentExecutionEngine {
     // always saved these, which is what made the crash path's omission a
     // bug rather than a decision.
     const nodeResults: Record<string, any> = {};
+    // What the run spent, per currency (common/money.ts): every node's
+    // result adds its map here, and totalCost is its USD entry.
+    let totalCosts: Costs = {};
     let totalCost = 0;
     let totalTokens = 0;
     // Kept alongside totalTokens rather than derived from it: a run mixes
@@ -469,7 +509,7 @@ export class AgentExecutionEngine {
       // What the layer just finished cost, used as the estimate for the
       // next one. A projection has to come from somewhere, and the last
       // layer is the only honest signal available between stages.
-      let lastLayerCost = 0;
+      let lastLayerCosts: Costs = {};
       let finalOutput: any = null;
       // Track whether an `output` node actually ran. Distinguishes
       // "no output node was reached" (failure) from "output node ran and
@@ -501,10 +541,16 @@ export class AgentExecutionEngine {
         agent.settings?.maxExecutionTime || 300000, // 5 minutes default
         runLimits.maxDurationMs,
       );
-      // Use ?? not || so a user-supplied budgetLimit of 0 ("don't spend
-      // anything") is honoured instead of being silently replaced with Infinity.
-      // maxCostCents is in cents and the run's cost is in dollars.
-      const budgetLimit = Math.min(agent.settings?.budgetLimit ?? Infinity, runLimits.maxCostCents / 100);
+      // The cost cap per currency (common/cost-caps.ts): the run limits'
+      // cap, with the agent's budgetLimit (whole units of the
+      // organization's currency; ?? so a budgetLimit of 0 is honoured)
+      // tightening that currency's entry.
+      const runCurrency = normaliseCurrency(runLimits.currency);
+      const costCap = workflowCostCap(runLimits, agent.settings?.budgetLimit);
+      // Fail closed: from here on a model priced in a currency this run has
+      // no limit for is refused before it is called, in this run and in
+      // every sub-agent it starts.
+      addCostGate({ currencies: capCurrencies(costCap), owner: 'agent' });
 
       // 5. Process each layer
       for (const layer of layers) {
@@ -517,7 +563,7 @@ export class AgentExecutionEngine {
           execution.status = AgentExecutionStatus.CANCELLED;
           execution.error = 'Execution cancelled';
           execution.executionTime = Date.now() - startTime;
-          execution.totalCost = totalCost;
+          setSpend(execution, totalCosts);
           execution.totalTokens = totalTokens;
           execution.inputTokens = totalInputTokens;
           execution.outputTokens = totalOutputTokens;
@@ -562,11 +608,9 @@ export class AgentExecutionEngine {
         // ran out of money — and the recorded reason should say which.
         // An agent with no budget policy is unaffected: evaluateBudget
         // returns continue for an absent policy.
-        const budgetVerdict = evaluateBudget(agent.settings?.budget as any, {
-          spentCents: Math.round(totalCost * 100),
-          // The layer just run is the closest estimate of the next one.
-          nextStageCents: Math.round(lastLayerCost * 100),
-        });
+        // The policy's numbers are in the organization's currency: only
+        // spend in that currency counts toward them (common/cost-caps.ts).
+        const budgetVerdict = evaluateBudget(agent.settings?.budget as any, budgetProjection(totalCosts, lastLayerCosts, runCurrency));
         if (budgetVerdict.action === 'stop') {
           execution.status = AgentExecutionStatus.COMPLETED;
           execution.metadata = {
@@ -574,7 +618,7 @@ export class AgentExecutionEngine {
             budgetStop: { reason: budgetVerdict.reason, projection: budgetVerdict.projection },
           };
           execution.executionTime = Date.now() - startTime;
-          execution.totalCost = totalCost;
+          setSpend(execution, totalCosts);
           execution.totalTokens = totalTokens;
           execution.inputTokens = totalInputTokens;
           execution.outputTokens = totalOutputTokens;
@@ -585,12 +629,13 @@ export class AgentExecutionEngine {
           return execution;
         }
 
-        // Check budget
-        if (totalCost > budgetLimit) {
+        // Check budget, per currency.
+        const over = capTrip(totalCosts, costCap);
+        if (over) {
           execution.status = AgentExecutionStatus.FAILED;
-          execution.error = `Budget limit ($${budgetLimit}) exceeded: ${formatCost(totalCost)}`;
+          execution.error = budgetExceededMessage(over);
           execution.executionTime = Date.now() - startTime;
-          execution.totalCost = totalCost;
+          setSpend(execution, totalCosts);
           execution.totalTokens = totalTokens;
           execution.inputTokens = totalInputTokens;
           execution.outputTokens = totalOutputTokens;
@@ -648,7 +693,7 @@ export class AgentExecutionEngine {
           if (runSignal.aborted) layerAbort.abort();
           else runSignal.addEventListener('abort', forwardCallerAbort, { once: true });
         }
-        let layerRunningCost = totalCost;
+        let layerRunningCosts: Costs = { ...totalCosts };
 
         // Execute all nodes in this layer in parallel — each wrapped in try/catch
         const layerPromises = activeNodes.map(async (nodeId) => {
@@ -666,6 +711,9 @@ export class AgentExecutionEngine {
               result: {
                 output: prior.output,
                 cost: prior.cost || 0,
+                // Replayed per currency, so a resumed run's totals are
+                // rebuilt from its steps exactly as they were.
+                costs: spentCosts(prior),
                 tokens: prior.tokens || 0,
                 executionTime: prior.executionTime || 0,
                 resolvedInput: prior.input,
@@ -784,8 +832,9 @@ export class AgentExecutionEngine {
 
             // Accumulate this node's cost and trip the layer abort if we've
             // crossed the budget, so any still-running siblings stop early.
-            layerRunningCost += result.cost || 0;
-            if (budgetLimit !== Infinity && layerRunningCost > budgetLimit) {
+            // Per currency, each against its own limit.
+            layerRunningCosts = addCosts(layerRunningCosts, spentCosts(result));
+            if (capTrip(layerRunningCosts, costCap)) {
               layerAbort.abort();
             }
 
@@ -837,6 +886,9 @@ export class AgentExecutionEngine {
               attemptedModel: err?.attemptedModel as string | undefined,
               // A Code step whose changes wait for a person (workflow-approval.ts).
               waiting: err?.waiting as WaitingCodeStep | undefined,
+              // What a failing node had spent, when it can say (a sub-agent
+              // that failed after its model calls): counted, never dropped.
+              failedCosts: parseCosts(err?.costs),
               startedAt: nodeStartedAt,
               completedAt: nodeCompletedAt,
             };
@@ -894,13 +946,13 @@ export class AgentExecutionEngine {
               `node(s) (${unaccounted.join(', ')}) could not be determined`
             : `Execution timed out after ${maxExecutionTime}ms`;
           execution.executionTime = Date.now() - startTime;
-          execution.totalCost = layerRunningCost;
+          setSpend(execution, layerRunningCosts);
           execution.totalTokens = totalTokens;
           execution.inputTokens = totalInputTokens;
           execution.outputTokens = totalOutputTokens;
           execution.nodeResults = nodeResults;
-          if (!(await this.commitTerminal(execution, agent.id, onEvent, layerRunningCost))) return execution;
-          await this.state.bumpAgentStats(agent.id, false, Date.now() - startTime, layerRunningCost);
+          if (!(await this.commitTerminal(execution, agent.id, onEvent, execution.totalCost))) return execution;
+          await this.state.bumpAgentStats(agent.id, false, Date.now() - startTime, execution.totalCost);
 
           this.state.emitEvent(onEvent, {
             type: 'execution.failed',
@@ -916,7 +968,7 @@ export class AgentExecutionEngine {
         runSignal?.removeEventListener('abort', forwardCallerAbort);
 
         // Process layer results
-        let layerCost = 0;
+        let layerCosts: Costs = {};
         for (const item of layerResults) {
           if (!item) continue;
           const { nodeId, node, result, error, errorType, errorCode, errorModel, errorProviderId, startedAt, completedAt } = item;
@@ -975,10 +1027,15 @@ export class AgentExecutionEngine {
               ...(item.attemptedProviderId ? { providerId: item.attemptedProviderId } : {}),
               ...(item.attemptedModel ? { model: item.attemptedModel } : {}),
               startedAt,
-
               completedAt,
               executionTime: completedAt - startedAt,
+              // What it spent before it failed (a sub-agent that ran out of
+              // budget), per currency: billed all the same.
+              ...(Object.keys((item as { failedCosts?: Costs }).failedCosts ?? {}).length ? { costs: (item as { failedCosts?: Costs }).failedCosts } : {}),
             };
+            totalCosts = addCosts(totalCosts, (item as { failedCosts?: Costs }).failedCosts);
+            totalCost = usdOf(totalCosts);
+            layerCosts = addCosts(layerCosts, (item as { failedCosts?: Costs }).failedCosts);
             // Marked, not just blanked: a downstream node reading upstream state must be able to tell a failure from a legitimate undefined.
             context.nodes[nodeId] = { output: undefined, status: 'failed' };
 
@@ -1008,6 +1065,9 @@ export class AgentExecutionEngine {
             // is rewritten whole on every terminal write.
             output: capPersistedPayload(result.output),
             cost: result.cost || 0,
+            // What the step spent per currency: the record a resumed run
+            // replays its totals from (common/money.ts).
+            costs: spentCosts(result),
             tokens: result.tokens || 0,
             executionTime: result.executionTime || 0,
             startedAt,
@@ -1032,8 +1092,10 @@ export class AgentExecutionEngine {
           };
 
 
-          totalCost += result.cost || 0;
-          layerCost += result.cost || 0;
+          // Per currency, never across currencies (common/money.ts).
+          totalCosts = addCosts(totalCosts, spentCosts(result));
+          totalCost = usdOf(totalCosts);
+          layerCosts = addCosts(layerCosts, spentCosts(result));
           totalTokens += result.tokens || 0;
           totalInputTokens += result.inputTokens || 0;
           totalOutputTokens += result.outputTokens || 0;
@@ -1052,6 +1114,7 @@ export class AgentExecutionEngine {
             nodeType: node.type,
             data: {
               cost: result.cost || 0,
+              costs: spentCosts(result),
               tokens: result.tokens || 0,
               executionTime: result.executionTime || 0,
             },
@@ -1107,18 +1170,19 @@ export class AgentExecutionEngine {
 
         // Carried to the next iteration's budget check: the layer just
         // finished is the closest thing to an estimate of the next one.
-        lastLayerCost = layerCost;
+        lastLayerCosts = layerCosts;
       }
 
       // Final budget check. The between-layer check only fires before a NEXT
       // layer, so a last layer that crossed the limit (mid-flight abort or
       // not) is classified here as BUDGET_EXCEEDED instead of falling through
       // to the generic node-failure path below.
-      if (totalCost > budgetLimit) {
+      const over = capTrip(totalCosts, costCap);
+      if (over) {
         execution.status = AgentExecutionStatus.FAILED;
-        execution.error = `Budget limit ($${budgetLimit}) exceeded: ${formatCost(totalCost)}`;
+        execution.error = budgetExceededMessage(over);
         execution.executionTime = Date.now() - startTime;
-        execution.totalCost = totalCost;
+        setSpend(execution, totalCosts);
         execution.totalTokens = totalTokens;
         execution.inputTokens = totalInputTokens;
         execution.outputTokens = totalOutputTokens;
@@ -1156,7 +1220,7 @@ export class AgentExecutionEngine {
         execution.output = finalOutput;
         execution.nodeResults = nodeResults;
         execution.executionTime = executionTime;
-        execution.totalCost = totalCost;
+        setSpend(execution, totalCosts);
         execution.totalTokens = totalTokens;
         execution.inputTokens = totalInputTokens;
         execution.outputTokens = totalOutputTokens;
@@ -1186,7 +1250,7 @@ export class AgentExecutionEngine {
         execution.output = null;
         execution.nodeResults = nodeResults;
         execution.executionTime = executionTime;
-        execution.totalCost = totalCost;
+        setSpend(execution, totalCosts);
         execution.totalTokens = totalTokens;
         execution.inputTokens = totalInputTokens;
         execution.outputTokens = totalOutputTokens;
@@ -1223,7 +1287,7 @@ export class AgentExecutionEngine {
         execution.output = null;
         execution.nodeResults = nodeResults;
         execution.executionTime = executionTime;
-        execution.totalCost = totalCost;
+        setSpend(execution, totalCosts);
         execution.totalTokens = totalTokens;
         execution.inputTokens = totalInputTokens;
         execution.outputTokens = totalOutputTokens;
@@ -1253,7 +1317,7 @@ export class AgentExecutionEngine {
         execution.output = null;
         execution.nodeResults = nodeResults;
         execution.executionTime = executionTime;
-        execution.totalCost = totalCost;
+        setSpend(execution, totalCosts);
         execution.totalTokens = totalTokens;
         execution.inputTokens = totalInputTokens;
         execution.outputTokens = totalOutputTokens;
@@ -1277,7 +1341,7 @@ export class AgentExecutionEngine {
       execution.output = finalOutput;
       execution.nodeResults = nodeResults;
       execution.executionTime = executionTime;
-      execution.totalCost = totalCost;
+      setSpend(execution, totalCosts);
       execution.totalTokens = totalTokens;
       execution.inputTokens = totalInputTokens;
       execution.outputTokens = totalOutputTokens;
@@ -1297,6 +1361,7 @@ export class AgentExecutionEngine {
           output: finalOutput,
           executionTime,
           totalCost,
+          costs: totalCosts,
           totalTokens,
         },
         timestamp: Date.now(),
@@ -1319,7 +1384,7 @@ export class AgentExecutionEngine {
       execution.error = safeErrorMessage(error);
       execution.executionTime = executionTime;
       execution.nodeResults = nodeResults;
-      execution.totalCost = totalCost;
+      setSpend(execution, totalCosts);
       execution.totalTokens = totalTokens;
       execution.inputTokens = totalInputTokens;
       execution.outputTokens = totalOutputTokens;
@@ -1442,6 +1507,9 @@ export class AgentExecutionEngine {
         nodeResults: execution.nodeResults,
         executionTime: execution.executionTime,
         totalCost: execution.totalCost,
+        // In the same guarded write as totalCost: the run's spend per
+        // currency lands once, with the outcome that won.
+        costs: costsOf(execution),
         totalTokens: execution.totalTokens,
         inputTokens: execution.inputTokens,
         outputTokens: execution.outputTokens,

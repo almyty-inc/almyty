@@ -7,7 +7,7 @@
  */
 import { loadAgentRunStats, withRunStats } from '../agent-run-stats';
 
-type Row = { agentId: string; status: string; executionTime: number; totalCost: number; verdict?: string; unavailable?: boolean };
+type Row = { agentId: string; status: string; executionTime: number; totalCost: number; currency?: string; verdict?: string; unavailable?: boolean };
 
 /** A manager whose query answers the two grouped aggregates over in-memory rows. */
 function fakeManager(runs: Row[], executions: Row[]) {
@@ -28,10 +28,24 @@ function fakeManager(runs: Row[], executions: Row[]) {
     // Postgres hands back numeric strings for some types; the loader copes.
     return [...by.values()].map((g) => ({ ...g, runs: String(g.runs), ...(withChecks ? {} : { checked: undefined, checksPassed: undefined }) }));
   };
+  // What the runs cost, one row per agent and currency, as the costs query groups it.
+  const costs = (rows: Row[], ids: string[], statuses: string[]) => {
+    const by = new Map<string, any>();
+    for (const r of rows) {
+      if (!ids.includes(r.agentId) || !statuses.includes(r.status) || !r.totalCost) continue;
+      const key = `${r.agentId}:${r.currency ?? 'USD'}`;
+      const g = by.get(key) ?? { agentId: r.agentId, currency: r.currency ?? 'USD', amount: 0 };
+      g.amount += r.totalCost;
+      by.set(key, g);
+    }
+    return [...by.values()].map((g) => ({ ...g, amount: String(g.amount) }));
+  };
   return {
-    query: jest.fn(async (sql: string, [ids, statuses]: [string[], string[]]) =>
-      sql.includes('"agent_runs"') ? aggregate(runs, ids, statuses, true) : aggregate(executions, ids, statuses, false),
-    ),
+    query: jest.fn(async (sql: string, [ids, statuses]: [string[], string[]]) => {
+      const table = sql.includes('"agent_runs"') ? runs : executions;
+      if (sql.includes('jsonb_each_text')) return costs(table, ids, statuses);
+      return aggregate(table, ids, statuses, sql.includes('"agent_runs"'));
+    }),
   };
 }
 
@@ -46,7 +60,7 @@ describe('loadAgentRunStats', () => {
     ];
     const manager = fakeManager(runs, []);
 
-    expect((await loadAgentRunStats(manager, ['a'])).get('a')).toEqual({
+    expect((await loadAgentRunStats(manager, ['a'])).get('a')).toMatchObject({
       runs: 4,
       completed: 3,
       checked: 2,
@@ -58,7 +72,7 @@ describe('loadAgentRunStats', () => {
     // Delete run / erasure / retention: the first and the failed run go.
     runs.splice(2, 1);
     runs.splice(0, 1);
-    expect((await loadAgentRunStats(manager, ['a'])).get('a')).toEqual({
+    expect((await loadAgentRunStats(manager, ['a'])).get('a')).toMatchObject({
       runs: 2,
       completed: 2,
       checked: 1,
@@ -68,7 +82,7 @@ describe('loadAgentRunStats', () => {
     });
 
     runs.length = 0;
-    expect((await loadAgentRunStats(manager, ['a'])).get('a')).toEqual({
+    expect((await loadAgentRunStats(manager, ['a'])).get('a')).toMatchObject({
       runs: 0, completed: 0, checked: 0, checksPassed: 0, averageRunTimeMs: 0, totalCost: 0,
     });
   });
@@ -82,12 +96,26 @@ describe('loadAgentRunStats', () => {
       ],
     );
     const stats = await loadAgentRunStats(manager, ['a', 'b', 'a', 'c']);
-    expect(stats.get('a')).toEqual({ runs: 2, completed: 1, checked: 0, checksPassed: 0, averageRunTimeMs: 2000, totalCost: expect.closeTo(0.3, 6) });
-    expect(stats.get('b')).toEqual({ runs: 1, completed: 1, checked: 0, checksPassed: 0, averageRunTimeMs: 500, totalCost: 0.05 });
+    expect(stats.get('a')).toMatchObject({ runs: 2, completed: 1, checked: 0, checksPassed: 0, averageRunTimeMs: 2000, totalCost: expect.closeTo(0.3, 6) });
+    expect(stats.get('b')).toMatchObject({ runs: 1, completed: 1, checked: 0, checksPassed: 0, averageRunTimeMs: 500, totalCost: 0.05 });
     expect(stats.get('c')?.runs).toBe(0);
-    // One grouped query per table for the whole page, ids de-duplicated.
-    expect(manager.query).toHaveBeenCalledTimes(2);
+    // One grouped query per table for the whole page, ids de-duplicated,
+    // and one per table for what the runs cost in other currencies.
+    expect(manager.query).toHaveBeenCalledTimes(4);
     expect(manager.query.mock.calls[0][1][0]).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps what the runs cost per currency, never adding EUR to the dollars', async () => {
+    const manager = fakeManager(
+      [
+        { agentId: 'a', status: 'completed', executionTime: 1000, totalCost: 0.1 },
+        { agentId: 'a', status: 'completed', executionTime: 1000, totalCost: 0.4, currency: 'EUR' },
+      ],
+      [{ agentId: 'a', status: 'completed', executionTime: 1000, totalCost: 0.2, currency: 'EUR' }],
+    );
+    const stats = (await loadAgentRunStats(manager, ['a'])).get('a')!;
+    expect(stats.totalCost).toBeCloseTo(0.1, 6);
+    expect(stats.costs).toEqual({ USD: 0.1, EUR: 0.6 });
   });
 
   it('asks nothing for no agents', async () => {

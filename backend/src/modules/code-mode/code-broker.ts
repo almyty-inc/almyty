@@ -17,6 +17,7 @@
  *      an amount rule's hold becomes a staged entry with the rule shown;
  *   5. hand the script the data, or make its stub throw.
  */
+import { Costs, addCosts, spentCosts } from '../../common/money';
 import { Tool } from '../../entities/tool.entity';
 import type { ChangeSetEntry } from '../../entities/code-execution.entity';
 import { CodeCall, CodeCallError } from '../tools/node-sandbox/types';
@@ -64,7 +65,8 @@ export class CodeBroker {
   readonly calls: BrokeredCall[] = [];
   /** Tool id -> calls a grant let through in this script. */
   readonly grantsUsed: Record<string, number> = {};
-  extractCost = 0;
+  /** What extract() spent, per currency (common/money.ts). */
+  extractCosts: Costs = {};
   extractTokens = 0;
   private used = 0;
   private inFlight = 0;
@@ -151,7 +153,7 @@ export class CodeBroker {
         if (!schema || typeof schema !== 'object' || Array.isArray(schema)) throw new CodeCallError('extract() needs a JSON Schema object as its second argument.', 'extract');
         try {
           const out = await this.deps.extract(call.value, schema as Record<string, any>);
-          this.extractCost += out.cost;
+          this.extractCosts = addCosts(this.extractCosts, spentCosts(out));
           this.extractTokens += out.tokens;
           this.calls.push({ op: 'extract', target, outcome: 'ran', ms: Date.now() - started });
           return out.value;

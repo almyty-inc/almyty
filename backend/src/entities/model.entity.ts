@@ -30,6 +30,8 @@ export type ModelPricingSource =
   | 'feed:litellm'
   | 'feed:openrouter'
   | 'native'
+  /** The vendor's published price list on its provider profile, in its own currency. */
+  | 'vendor_list'
   | 'adapter'
   | 'manual'
   | 'unpriced';

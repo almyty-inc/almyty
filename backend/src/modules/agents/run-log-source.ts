@@ -5,6 +5,7 @@ import { EntityManager, MoreThan, Repository } from 'typeorm';
 import { AgentRun } from '../../entities/agent-run.entity';
 import { AgentRunEvent } from '../../entities/agent-run-event.entity';
 import { RunEventRecord, RunProjection, RunState, asStored, foldRunEvents } from './run-events';
+import { costsOf } from '../../common/money';
 
 /**
  * The log is the source of truth, durable runs step 5
@@ -55,6 +56,7 @@ export const RUN_STATE_FIELDS: ReadonlyArray<keyof RunState> = [
   'status',
   'currentStep',
   'totalCost',
+  'costs',
   'totalTokens',
   'toolCallCount',
   'executionTime',
@@ -142,6 +144,8 @@ export function rowField(row: Partial<AgentRun>, field: keyof RunState): any {
       return row[field] ?? 0;
     case 'steps':
       return row.steps ?? [];
+    case 'costs':
+      return costsOf(row);
     default:
       return (row as any)[field] ?? null;
   }

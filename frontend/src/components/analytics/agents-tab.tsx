@@ -14,7 +14,7 @@ import type { Agent, AgentExecution } from '@/types'
 
 import { TABLE_HEAD_CLASS as TH } from './constants'
 import { formatDate, formatMs, formatNumber } from './format'
-import { costTitle, formatCost } from '@/lib/format'
+import { costTitle, formatCosts } from '@/lib/format'
 import { StatCard } from './stat-card'
 
 /** A share's card tint: none from 90%, amber from 70%, red below. Both halves: a light-only tint is invisible in dark mode. */
@@ -311,7 +311,7 @@ export function AgentsTab() {
                       <td className="px-4 py-3 text-right text-muted-foreground">{formatMs(avgTime)}</td>
                     )}
                     <td className="px-4 py-3 text-right text-muted-foreground" title={costTitle(runNumbers(agent).totalCost)}>
-                      {formatCost(runNumbers(agent).totalCost)}
+                      {formatCosts(runNumbers(agent).costs, runNumbers(agent).totalCost)}
                     </td>
                   </tr>
                 ))}

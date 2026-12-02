@@ -1,4 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BASE_CURRENCY, Costs, centsIn, costsInCents, normaliseCurrency, parseCosts } from '../../common/money';
+import { sumCostsJsonSql } from '../../common/cost-sql';
 import { safeFetch } from '../../common/security/safe-fetch';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -45,8 +47,12 @@ export interface ReconciliationRow {
   providerName: string;
   providerType: string;
   capabilitySupported: boolean;
-  /** Our internal estimate for the window, integer cents. */
+  /** The currency the row compares in: the vendor's report's, else the estimate's. */
+  currency: string;
+  /** Our internal estimate for the window, integer cents of `currency`. */
   estimateCents: number;
+  /** What the estimate holds in any other currency, cents of each; never in the delta. */
+  otherEstimateCents?: Record<string, number>;
   estimateTokens: number;
   /** Provider-actual for the window (null when no snapshots / unsupported). */
   actualCents: number | null;
@@ -431,9 +437,11 @@ export class ProviderUsageService {
   // ── Reconciliation ─────────────────────────────────────────────────
 
   /**
-   * Per-provider: our internal estimate (summed Conversation.totalCost,
-   * stored in dollars → *100 cents, mirroring SpendService) vs the
-   * provider-actual (summed snapshots) over [from,to), plus the delta.
+   * Per-provider: our internal estimate (the provider's conversations'
+   * spend, per currency, common/cost-sql.ts) vs the provider-actual
+   * (summed snapshots, in the currency the vendor reported) over
+   * [from,to), plus the delta. The two are compared only in the same
+   * currency: an estimate in EUR against an actual in USD has no delta.
    */
   async getReconciliation(
     organizationId: string,
@@ -451,23 +459,31 @@ export class ProviderUsageService {
     ]);
 
     return providers.map((p) => {
-      const est = estimates.get(p.id) ?? { cents: 0, tokens: 0 };
+      const est = estimates.get(p.id) ?? { costs: {}, tokens: 0 };
       const act = actuals.get(p.id);
       const capability = this.getCapability(p.type);
+      // The currency the row is read in: the vendor's report's, else the
+      // one the estimate is in, else USD.
+      const estimated = Object.keys(est.costs);
+      const currency = act?.currency ?? (estimated.length === 1 ? estimated[0] : BASE_CURRENCY);
+      const estimateCents = Math.round(centsIn(est.costs, currency));
+      const otherEstimateCents = costsInCents(Object.fromEntries(Object.entries(est.costs).filter(([c]) => c !== currency)));
       const actualCents = act ? act.cents : null;
       const actualTokens = act ? act.tokens : null;
-      const deltaCents = actualCents === null ? null : actualCents - est.cents;
+      const deltaCents = actualCents === null ? null : actualCents - estimateCents;
       const deltaPct =
-        deltaCents === null || est.cents === 0
+        deltaCents === null || estimateCents === 0
           ? null
-          : Math.round((deltaCents / est.cents) * 1000) / 10;
+          : Math.round((deltaCents / estimateCents) * 1000) / 10;
 
       return {
         llmProviderId: p.id,
         providerName: p.name,
         providerType: p.type,
         capabilitySupported: capability.supported,
-        estimateCents: est.cents,
+        currency,
+        estimateCents,
+        ...(Object.keys(otherEstimateCents).length ? { otherEstimateCents } : {}),
         estimateTokens: est.tokens,
         actualCents,
         actualTokens,
@@ -486,11 +502,11 @@ export class ProviderUsageService {
     organizationId: string,
     from: Date,
     to: Date | undefined,
-  ): Promise<Map<string, { cents: number; tokens: number }>> {
+  ): Promise<Map<string, { costs: Costs; tokens: number }>> {
     const qb = this.conversationRepo
       .createQueryBuilder('c')
       .select('c.providerId', 'providerId')
-      .addSelect('COALESCE(SUM(c.totalCost), 0)', 'cost')
+      .addSelect(sumCostsJsonSql('c', 'cents'), 'costs')
       .addSelect(
         'COALESCE(SUM(c.totalInputTokens + c.totalOutputTokens), 0)',
         'tokens',
@@ -503,45 +519,48 @@ export class ProviderUsageService {
 
     const rows = await qb.getRawMany<{
       providerId: string;
-      cost: string;
+      costs: Record<string, number> | string | null;
       tokens: string;
     }>();
-    const map = new Map<string, { cents: number; tokens: number }>();
+    const map = new Map<string, { costs: Costs; tokens: number }>();
     for (const r of rows) {
       map.set(r.providerId, {
-        cents: dollarsToCents(r.cost),
+        costs: parseCosts(r.costs),
         tokens: parseInt(r.tokens, 10) || 0,
       });
     }
     return map;
   }
 
+  /** The vendor-reported totals per provider, in the currency each reported (the most-reported one when there are several). */
   private async actualByProvider(
     organizationId: string,
     from: Date,
     to: Date | undefined,
-  ): Promise<Map<string, { cents: number; tokens: number }>> {
+  ): Promise<Map<string, { cents: number; tokens: number; currency: string }>> {
     const qb = this.snapshotRepo
       .createQueryBuilder('s')
       .select('s.llmProviderId', 'providerId')
+      .addSelect('UPPER(s.currency)', 'currency')
       .addSelect('COALESCE(SUM(s.costCents), 0)', 'cents')
       .addSelect('COALESCE(SUM(s.totalTokens), 0)', 'tokens')
       .where('s.organizationId = :orgId', { orgId: organizationId })
       .andWhere('s.periodStart >= :from', { from })
-      .groupBy('s.llmProviderId');
+      .groupBy('s.llmProviderId')
+      .addGroupBy('UPPER(s.currency)');
     if (to) qb.andWhere('s.periodStart < :to', { to });
 
     const rows = await qb.getRawMany<{
       providerId: string;
+      currency: string | null;
       cents: string;
       tokens: string;
     }>();
-    const map = new Map<string, { cents: number; tokens: number }>();
+    const map = new Map<string, { cents: number; tokens: number; currency: string }>();
     for (const r of rows) {
-      map.set(r.providerId, {
-        cents: parseInt(r.cents, 10) || 0,
-        tokens: parseInt(r.tokens, 10) || 0,
-      });
+      const next = { cents: parseInt(r.cents, 10) || 0, tokens: parseInt(r.tokens, 10) || 0, currency: normaliseCurrency(r.currency) };
+      const had = map.get(r.providerId);
+      if (!had || next.cents > had.cents) map.set(r.providerId, next);
     }
     return map;
   }

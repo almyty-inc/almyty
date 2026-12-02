@@ -220,7 +220,7 @@ describe('5. the answer check is in the cost by role, and its input tokens on th
     const run: any = { id: 'r', organizationId: 'o', userId: 'u', input: 'q', steps: [], totalCost: 0.017, totalTokens: 0, metadata: { roleCosts: { main: { name: 'Main', purpose: 'main', kind: 'model', cost: 0.017, tokens: 1, calls: 4 } } } };
     const agent: any = { agentConfig: { verify: { enabled: true, checkers: [{ providerId: 'p', model: 'm' }] } } };
     await (processor as any).runAutonomousVerify(run, agent, 'the answer');
-    expect(run.metadata.roleCosts.answer_check).toEqual({ name: 'Answer check', purpose: 'checker', kind: 'model', cost: 0.0453, tokens: 30_000, calls: 1 });
+    expect(run.metadata.roleCosts.answer_check).toEqual({ name: 'Answer check', purpose: 'checker', kind: 'model', cost: 0.0453, costs: { USD: 0.0453 }, tokens: 30_000, calls: 1 });
     const total = Object.values(run.metadata.roleCosts).reduce((sum: number, l: any) => sum + l.cost, 0);
     expect(total).toBeCloseTo(run.totalCost, 6);
   });

@@ -108,6 +108,81 @@ template filled from the configuration.
 
 None of those is a reason to exclude a vendor.
 
+More quirks that are fields on the row rather than code:
+
+- `fields`: what connecting the vendor asks for besides the key. This is
+  the one mechanism for such values, for every vendor: the connect form
+  and the provider's page render them as given (`GET
+  /llm-providers/provider-types` serves them, `connectFields`), and saving
+  checks them (`connectFieldErrors`, on create, update and connect).
+  Bedrock's region, Azure's resource and model name, RunPod's endpoint and
+  Vertex AI's project are fields like Infomaniak's AI product id
+  (`infomaniak.productId`), Exoscale's shared on-demand host or dedicated
+  deployment (`exoscale.kind` / `exoscale.deploymentId` /
+  `exoscale.zone`, through `bases` / `basesField`) and Privatemode's proxy
+  address (`apiUrl`). Azure OpenAI and Vertex AI build their addresses in
+  code of their own and have no row, so their fields sit beside the rows
+  in the same shape. A field says, in plain words, what to add when it is
+  missing (`missingMessage`) and what it must look like (`pattern`,
+  `invalidMessage`). A value that goes into a base address is checked
+  again when the address is built: Exoscale's deployment id and zone
+  (`^[a-z0-9-]+$`), Infomaniak's product id (`^\d+$`), and any other
+  filled value (letters, digits, `_`, `-` and inner dots, never `/`, `@`,
+  `:`, `?` or `#`). So nobody, including a member using a shared key, can
+  point the key at a host the vendor does not own through a field.
+- `inlineImagesOnly`: the vendor refuses an image given as a link for
+  every model it serves (Hetzner documents that its API rejects images
+  from external URLs with a 400, for all endpoints). A linked image is said
+  in text instead of being sent and refused.
+- `unknownModelStatus: 401`: the vendor answers a model it does not serve
+  with a 401, like a refused key (Hetzner). On such a 401 the runner asks
+  for the model list once: a key that still lists models, without this
+  one, refused the model, which becomes `MODEL_NOT_FOUND`.
+- `quotaExhausted`: the vendor's own words for "the account's quota is
+  used up", consulted for that vendor only. Hetzner answers a 429
+  "token limit exceeded" once the project's monthly token limit is used,
+  and "rate limit exceeded" for a per-minute limit that clears on its own;
+  only the first takes its models out as out of credits. The same words
+  from another vendor are a rate limit.
+- `prices`: the vendor's own price list (see Pricing).
+- An `embeddings` binding with a `defaultModel` lets memory use the
+  vendor for embeddings with nobody choosing a model (Hetzner's
+  `BAAI/bge-m3`, 1024 dimensions), after OpenAI and Mistral and before
+  Ollama.
+
+### Privatemode and its proxy
+
+Privatemode runs open models on confidential-computing hardware. By
+default almyty calls its proxyless API
+(`https://proxyless-api.privatemode.ai/v1`) with the key as a bearer
+token: prompts are processed in encrypted memory, but almyty doesn't
+check that Privatemode's servers are the confidential ones. If you need
+that check, run Privatemode's proxy next to almyty and set its address as
+the provider's proxy address. The proxy checks the servers and encrypts
+prompts before they leave your network. It passes almyty's key through to
+Privatemode, so the key lives only in almyty's credentials store and the
+proxy needs none of its own:
+
+```yaml
+# docker-compose.yml, next to the backend
+privatemode-proxy:
+  image: ghcr.io/edgelesssys/privatemode/privatemode-proxy:latest   # pin a digest in production
+  expose: ["8080"]
+```
+
+On Kubernetes the same container runs as a sidecar in the backend pod
+(address `http://localhost:8080/v1`) or as its own Service
+(`http://privatemode-proxy:8080/v1`). Either address is private, so it
+has to be allowed. Add the proxy's host to the organization's egress
+allowlist first (`settings.egressAllowlist` on the organization, e.g.
+`privatemode-proxy`): that opens this one host and nothing else.
+`LLM_ALLOW_PRIVATE_URLS=true` on the backend also works, but it opens
+every private address a customer types in, for every provider with an
+address of its own. Neither ever opens the cloud metadata service
+(`169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`,
+`100.100.100.200` and the like), by name or by the address a name
+resolves to.
+
 ### Inbound, and native first
 
 The same protocol implementation serves inbound clients and calls outbound
@@ -253,7 +328,36 @@ Every register, validate, price change and route is an audit row (`model_registe
 
 ## Pricing
 
-Automatic. The daily job (`MODEL_PRICE_FEED_CRON`, default 04:00) loads the LiteLLM cost map and cross-checks OpenRouter; a disagreement above 25% is kept on the card in `metadata.pricingDisagreement`. Cards are priced at registration from the cached feed and refreshed by the job; a replica that boots with an empty or day-old cache refreshes at once, and a sync that creates cards the feed cannot price refreshes a stale feed and prices the org's cards in the background (`PriceFeedService.ensureFresh`). A card with no price reads "Price unknown", never $0; only an Ollama server you run is priced free (`native`), since Ollama Cloud bills by plan and is in neither feed. Context length comes from the feed with the price and is left blank when unknown. So do the inputs a model takes besides text: `vision` from LiteLLM's `supports_vision` or an OpenRouter `image` input modality, `pdfInput` from `supports_pdf_input` or a `file` modality. The feed only ever sets these to true, and only on a card that has no value of its own, so an operator's setting stands; they decide whether a file someone sent reaches the model as an image or a document or as text (see `docs/channels.md`, files people send). `pricingSource` says where a number came from: `feed:litellm`, `feed:openrouter`, `native` (provider-reported), `adapter` (a deployment's cost snapshot), `manual` (an override), or `unpriced`. The hand-maintained table in `llm-models.helper.ts` is an offline seed only.
+Automatic. The daily job (`MODEL_PRICE_FEED_CRON`, default 04:00) loads the LiteLLM cost map and cross-checks OpenRouter; a disagreement above 25% is kept on the card in `metadata.pricingDisagreement`. Cards are priced at registration from the cached feed and refreshed by the job; a replica that boots with an empty or day-old cache refreshes at once, and a sync that creates cards the feed cannot price refreshes a stale feed and prices the org's cards in the background (`PriceFeedService.ensureFresh`). A card with no price reads "Price unknown", never $0; only an Ollama server you run is priced free (`native`), since Ollama Cloud bills by plan and is in neither feed. Context length comes from the feed with the price and is left blank when unknown. So do the inputs a model takes besides text: `vision` from LiteLLM's `supports_vision` or an OpenRouter `image` input modality, `pdfInput` from `supports_pdf_input` or a `file` modality. The feed only ever sets these to true, and only on a card that has no value of its own, so an operator's setting stands; they decide whether a file someone sent reaches the model as an image or a document or as text (see `docs/channels.md`, files people send). `pricingSource` says where a number came from: `feed:litellm`, `feed:openrouter`, `native` (provider-reported), `adapter` (a deployment's cost snapshot), `manual` (an override), `vendor_list` (the vendor's own published list, below), or `unpriced`. The hand-maintained table in `llm-models.helper.ts` is an offline seed only.
+
+### A vendor's own price list
+
+A vendor neither feed carries, and that publishes per-token prices, has them on its provider profile (`prices`: the currency it bills in, the source URL, the date checked, and a price per model id as its `/models` lists it). The feed's lookup falls back to that list, and a card priced from it says `vendor_list` ("Provider's price list"). Hetzner (EUR), Infomaniak (CHF) and Privatemode (EUR) are priced this way; Exoscale is not, because a dedicated deployment is billed per GPU-hour and its per-token on-demand prices are still marked tentative. A model the list does not name stays unpriced rather than borrowing another vendor's number. Cached-input prices are not modelled.
+
+Such a list is checked by hand, so it can go out of date. Its `checked` date says when it was last compared with the vendor's page. Once that is more than 60 days ago (`PRICE_LIST_STALE_DAYS`) the prices are still used, and the list is said to be old: the provider's page shows "Prices are from <vendor>'s own price list, checked <date>" above its models (`priceListChecked` on `GET /llm-providers/provider-types`), and the backend logs a warning once per vendor per process. To clear it, compare the list with the vendor's page, update the prices and the `checked` date in `provider-profile.ts`.
+
+A row with no price list of its own (Straitly, Upstage, Writer, Qianfan, Volcengine, Spark) falls back to the cross-vendor table in `llm-models.helper.ts` when no feed prices a model. Exoscale, like the other hosts that serve open models at their own rates, never borrows another vendor's number.
+
+### Currencies
+Nothing converts between currencies. A price stays in the currency the vendor bills in, and so does what a call costs (`common/money.ts`).
+
+**Where a cost lives.** A cost is a map of whole units per currency (`{ "USD": 0.4, "EUR": 1.24 }`), and USD is one entry in it like any other. A call answers with its `charge` (amount and currency) and the same as a map, `costs`. Every step, node result, role line and sub-agent result carries its `costs`, and every total adds the maps currency by currency on the same path it always added the dollar figure: the step's commit (behind the same optimistic fence, so a step processed twice counts once), the durable run log (`step_committed` carries `costs`, so a replay rebuilds it), a workflow's node results (an approval resume replays them), a sub-agent's or strategy child's result folded into its parent. `agent_runs`, `agent_executions`, `conversations`, `llm_providers` and `hosted_model_calls` each have a `costs` column; the older `totalCost` stays, as the USD entry, for existing reads (it is cents of USD on conversations and providers, dollars elsewhere; `costs` is whole units everywhere). A message keeps its call's full price in `charge`.
+
+**Sums.** Every SQL sum over spend is built by `common/cost-sql.ts` and sums one currency at a time. The Cost, Chargeback, LLM and overview analytics, an agent's run numbers and the provider usage reconciliation show each currency in its own ("$1.20 + €0.40"), never one number; the reconciliation compares an estimate with the vendor's report only in the same currency. The spend forecast is USD only.
+
+**The organization's currency.** Settings > Organization > Currency (`settings.currency`, USD unless set). A spending limit that names no currency of its own is in it: the run cost cap (`maxCostCents`, the organization's `maxCostPerRun`), a workflow's `budgetLimit`, a collaboration's `maxTotalCost`, a budget policy's `ceilingPerRun`, a channel's daily and monthly visitor caps.
+
+**Spending limits name their currency, and fail closed.** Each is held against spend in its own currency only. A run uses only models priced in a currency it has a limit for: the run's cost cap is in the organization's currency, and an agent (or the organization) adds a cap in another currency under Run limits > Spending caps in other currencies (`maxCostCentsByCurrency`). A model priced in any other currency is refused before it is called, with a sentence naming the limit to add ("GLM-5.3 is priced in EUR, and this agent's spending limit is in USD only. Add a EUR spending limit to the agent's run limits to use it."), and routing leaves it out of the plan. A channel with visitor spending caps answers only with models priced in a currency it has a cap for (`spendCapsByCurrency` for the others). A model with no known price is let through, as it always was: it adds nothing to any total. A child run (a sub-agent, an explorer, a teammate) may spend only what is left of its parent's cap, and only in its parent's currencies. Spend that still lands in a currency a limit does not name trips that limit. The operator's ceiling is `RUN_LIMIT_MAX_COST_CENTS`, or `RUN_LIMIT_MAX_COST_CENTS_<CODE>` for one currency: a ceiling on each currency's own limit, never a rate between them.
+
+**Asked on connect.** Connecting a provider whose models are priced in a currency the organization has no default per-run limit for asks for one on the connect page, prefilled 1.00 and editable, and saves it to the organization's agent defaults (`agentDefaults.maxCostPerRunByCurrency`, whole units). Every agent can use those models right away, capped at that amount per run. Settings > Agent defaults > Max cost per run in other currencies edits the same values later. Skipping leaves the models refused until a limit exists.
+
+**No backfill.** A row written before it had a `costs` map is read as its `totalCost` in USD, and a conversation's or provider's map starts from its `totalCost` the first time it grows.
+
+**Budgets** (`spend_budgets.currency`, USD unless set) count spend in their own currency only; spend in another neither fills nor trips them. A hosted model deployment's budget must be in USD, the currency the hosting vendors bill in; one in another currency cannot hold that spend and scales the deployment to zero.
+
+**Routing.** `cheapest` ranks models priced in the organization's currency first by price, then each other currency's models by their own price, then unpriced ones; the rationale names the currency ("0.31 EUR/M blended"). A price ceiling in a routing policy (`maxBlendedPricePerMTok`, `budgetHeadroomCents`) is in the organization's currency and leaves out models priced in another.
+
+**Run traces.** A step priced in another currency than USD reads as opaque in a route trace, never as a known $0 (docs/design/layers.md).
 
 ## Routing
 

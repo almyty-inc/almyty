@@ -47,6 +47,8 @@ export interface RoleCost {
   name: string
   purpose: RolePurpose | string
   cost: number
+  /** The role's spend per currency; `cost` is its USD entry. */
+  costs?: Record<string, number>
   tokens: number | { input: number; output: number }
   calls: number
 }

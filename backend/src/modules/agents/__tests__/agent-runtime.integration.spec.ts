@@ -513,7 +513,9 @@ describe('AgentRuntimeService (integration)', () => {
       expect(updatedRun!.error ?? '').not.toMatch(/^BUDGET_EXCEEDED/);
 
       // Now bump to exactly the cap.
+      // The spend per currency is what the cap reads; totalCost is its USD entry.
       updatedRun!.totalCost = 1.0; // $1.00 = 100 cents
+      updatedRun!.costs = { USD: 1.0 };
       updatedRun!.currentStep = 0;
       updatedRun!.status = AgentRunStatus.RUNNING;
       updatedRun!.error = undefined as any;
