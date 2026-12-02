@@ -99,7 +99,35 @@ const CLOUD_METADATA_ADDRESSES: ReadonlyArray<string> = [
   '169.254.169.254', // AWS, GCP, Azure, most others
   '169.254.170.2', // ECS task metadata
   'fd00:ec2::254', // AWS IPv6 IMDS
+  '100.100.100.200', // Alibaba Cloud
+  '192.0.0.192', // Oracle Cloud (classic)
 ];
+
+/** The metadata names on BLOCKED_HOSTNAMES: refused even where private addresses are allowed. */
+const METADATA_HOSTNAMES: ReadonlyArray<string> = [
+  'metadata',
+  'metadata.google.internal',
+  'metadata.google.com',
+  'metadata.aws.internal',
+  'instance-data',
+  'instance-data.ec2.internal',
+  'metadata.azure.com',
+  'metadata.azure.net',
+];
+
+/**
+ * True for a cloud instance-metadata endpoint, by name or by address in
+ * any spelling. Unlike the private ranges, no escape hatch opens these:
+ * an install that allows private addresses (LLM_ALLOW_PRIVATE_URLS and
+ * friends) still never sends a key to the metadata service.
+ */
+export function isCloudMetadataTarget(host: string): boolean {
+  const h = stripBrackets(String(host).trim().toLowerCase()).replace(/(?<!\.)\.+$/, '');
+  if (!h) return false;
+  if (METADATA_HOSTNAMES.some((m) => h === m || h.endsWith(`.${m}`))) return true;
+  const verdict = classifyAddress(h);
+  return verdict.kind === 'blocked' && verdict.metadata;
+}
 
 let blockList: net.BlockList | null = null;
 

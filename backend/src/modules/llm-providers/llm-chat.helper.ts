@@ -9,7 +9,7 @@ import { Message, MessageRole, MessageType, MessageStatus } from '../../entities
 import { Tool, ToolStatus } from '../../entities/tool.entity';
 import { ToolExecutorService } from '../tools/tool-executor.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
-import { LlmModelsHelper } from './llm-models.helper';
+import { LlmModelsHelper, priceWith } from './llm-models.helper';
 import { LlmStatsHelper } from './llm-stats.helper';
 import { LlmChatRunnerHelper } from './llm-chat-runner.helper';
 import { DefaultModelResolver } from './default-model.resolver';
@@ -24,6 +24,7 @@ import { assertModelAllowed } from './allowed-models';
 import { ExecutionAccessService, type ExecutionPrincipal, asPrincipal } from '../../common/authorization/execution-access.service';
 import { withCurrentTime } from '../../common/utils/current-time';
 import { OrganizationTimeZoneService } from './organization-time-zone.service';
+import { Charge, chargeCosts, usdPart } from '../../common/money';
 
 @Injectable()
 export class LlmChatHelper {
@@ -188,6 +189,7 @@ export class LlmChatHelper {
           inputTokens: response.usage.inputTokens,
           outputTokens: response.usage.outputTokens,
           cost: response.cost * 100,
+          charge: response.charge ?? null,
           responseTime: response.responseTime,
           model: response.model,
           finishReason: response.message.finishReason,
@@ -230,6 +232,7 @@ export class LlmChatHelper {
         inputTokens: response.usage.inputTokens,
         outputTokens: response.usage.outputTokens,
         cost: response.cost * 100,
+        charge: response.charge ?? null,
         responseTime: response.responseTime,
         model: response.model,
         finishReason: response.message.finishReason,
@@ -251,6 +254,7 @@ export class LlmChatHelper {
         inputTokens: response.usage.inputTokens,
         outputTokens: response.usage.outputTokens,
         cost: response.cost * 100,
+        costs: response.costs,
         toolCall: hasToolCalls,
         toolCallSuccess: hasToolCalls,
       });
@@ -260,6 +264,7 @@ export class LlmChatHelper {
       await this.stats.bumpProviderStats(provider.id, {
         tokens: response.usage.totalTokens,
         cost: response.cost * 100,
+        costs: response.costs,
         success: true,
       });
 
@@ -454,14 +459,19 @@ export class LlmChatHelper {
       // configured one: a routed stream reassigns request.model to the
       // candidate's vendor id just above, and this closure reads it at
       // call time so the reassignment below is picked up too.
-      const costFn = (p: LlmProvider, inputTokens: number, outputTokens: number) =>
-        this.modelsHelper.calculateProviderCost(p, inputTokens, outputTokens, request.model);
+      let streamCharge: Charge | undefined;
+      const costFn = (p: LlmProvider, inputTokens: number, outputTokens: number) => {
+        streamCharge = priceWith(this.modelsHelper, p, inputTokens, outputTokens, request.model);
+        return usdPart(streamCharge);
+      };
       // Streaming bypasses the runner, so settle the model here the same
       // way: configured, else the vendor's current list. Never a literal.
       if (!request.model) {
         request = { ...request, model: await this.defaultModels.resolve(provider) };
       }
       assertModelAllowed(provider, request.model);
+      // A model priced in a currency no spending limit here covers is refused before the call.
+      this.runner.assertPricedWithinLimits?.(provider, request.model);
       // The files a message refers to, as this model can read them.
       request = await this.runner.resolveAttachments(organizationId, provider, request);
       // As much room to write as the model has, unless the call says less (output-limit.ts).
@@ -503,6 +513,10 @@ export class LlmChatHelper {
       }
       }
 
+      // The full price in its own currency, and the same as a map, the
+      // shape every total adds up (common/money.ts).
+      if (streamCharge) response.charge = streamCharge;
+      response.costs = chargeCosts(streamCharge ?? { amount: response.cost || 0, currency: 'USD' });
       // Save final message to database
       const message = this.messageRepository.create({
         conversationId: session.id,
@@ -513,6 +527,7 @@ export class LlmChatHelper {
         inputTokens: response.usage.inputTokens,
         outputTokens: response.usage.outputTokens,
         cost: response.cost * 100,
+        charge: response.charge ?? null,
         responseTime: response.responseTime,
         model: response.model,
         finishReason: response.message.finishReason,
@@ -527,6 +542,7 @@ export class LlmChatHelper {
         inputTokens: response.usage.inputTokens,
         outputTokens: response.usage.outputTokens,
         cost: response.cost * 100,
+        costs: response.costs,
         toolCall: hasToolCalls,
         toolCallSuccess: hasToolCalls,
       });
@@ -535,6 +551,7 @@ export class LlmChatHelper {
       await this.stats.bumpProviderStats(provider.id, {
         tokens: response.usage.totalTokens,
         cost: response.cost * 100,
+        costs: response.costs,
         success: true,
       });
 

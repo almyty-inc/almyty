@@ -40,11 +40,28 @@ export interface AgentModelIssue {
 }
 
 /** Formats a per-million-token price pair for a table cell. */
+/**
+ * A card's price per million tokens in the currency it is in: "$3.00 in /
+ * $15.00 out", "€0.1 in / €0.4 out", "CHF 0.2 in / CHF 0.75 out". Never
+ * converted: a price in EUR reads in EUR.
+ */
 export function formatModelPrice(pricing: { inPerMTok: number; outPerMTok: number; currency?: string } | null | undefined): string {
   if (!pricing) return 'Price unknown'
   if (pricing.inPerMTok === 0 && pricing.outPerMTok === 0) return 'Free'
-  const unit = pricing.currency && pricing.currency !== 'USD' ? ` ${pricing.currency}` : ''
-  return `$${trimPrice(pricing.inPerMTok)} in / $${trimPrice(pricing.outPerMTok)} out${unit}`
+  const sym = currencyPrefix(pricing.currency)
+  return `${sym}${trimPrice(pricing.inPerMTok)} in / ${sym}${trimPrice(pricing.outPerMTok)} out`
+}
+
+/** "$", "€", "CHF " ... for a currency code; the code and a space when the locale has no symbol. */
+function currencyPrefix(currency?: string): string {
+  const code = (currency || 'USD').toUpperCase()
+  try {
+    const part = new Intl.NumberFormat('en-US', { style: 'currency', currency: code }).formatToParts(1).find((p) => p.type === 'currency')?.value
+    if (!part) return `${code} `
+    return /^[A-Z]{2,}$/.test(part) ? `${part} ` : part
+  } catch {
+    return `${code} `
+  }
 }
 
 function trimPrice(n: number): string {
@@ -58,6 +75,7 @@ export const PRICING_SOURCE_LABELS: Record<string, string> = {
   'feed:litellm': 'LiteLLM feed',
   'feed:openrouter': 'OpenRouter feed',
   native: 'Provider',
+  vendor_list: "Provider's price list",
   adapter: 'Reported by your cloud',
   manual: 'Override',
   unpriced: 'Price unknown',

@@ -35,7 +35,7 @@ describe('LlmModelsHelper pricing with the feed', () => {
 
     expect(feed.lookup).toHaveBeenCalledWith(LlmProviderType.OPENAI, 'gpt-4o');
     expect(cost).toBeCloseTo(2 + 8, 6);
-    expect(helper.getModelPricing('gpt-4o', LlmProviderType.OPENAI)).toEqual({ input: 0.002, output: 0.008 });
+    expect(helper.getModelPricing('gpt-4o', LlmProviderType.OPENAI)).toEqual({ input: 0.002, output: 0.008, currency: 'USD' });
   });
 
   it('falls back to the seed table when the feed has no quote', () => {

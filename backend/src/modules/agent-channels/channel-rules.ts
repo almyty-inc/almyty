@@ -224,10 +224,16 @@ export const DEFAULT_PUBLIC_DAILY_SPEND_CAP_CENTS = 500;
 export const DEFAULT_PUBLIC_MONTHLY_SPEND_CAP_CENTS = 5000;
 
 export interface SpendCaps {
-  /** Null means no daily ceiling. */
+  /** Null means no daily ceiling. In the organization's currency. */
   dailyCents: number | null;
-  /** Null means no monthly ceiling. */
+  /** Null means no monthly ceiling. In the organization's currency. */
   monthlyCents: number | null;
+  /**
+   * Ceilings in other currencies, cents of each (common/cost-caps.ts). A
+   * channel with any ceiling answers only with models priced in a currency
+   * it has a ceiling for.
+   */
+  byCurrency?: Record<string, { dailyCents: number | null; monthlyCents: number | null }>;
 }
 
 function capFrom(value: unknown, fallback: number | null): number | null {
@@ -240,9 +246,16 @@ function capFrom(value: unknown, fallback: number | null): number | null {
 /** The effective spend caps: stored values over the defaults for the auth mode. */
 export function spendCapsFrom(rules: { limits?: VisitorLimits | null; authMode?: VisitorAuthMode | string | null }): SpendCaps {
   const open = isOpenToAnyone(rules.authMode);
+  const byCurrency: NonNullable<SpendCaps['byCurrency']> = {};
+  for (const [code, caps] of Object.entries(rules.limits?.spendCapsByCurrency ?? {})) {
+    const daily = capFrom(caps?.dailySpendCapCents, null);
+    const monthly = capFrom(caps?.monthlySpendCapCents, null);
+    if (daily !== null || monthly !== null) byCurrency[code] = { dailyCents: daily, monthlyCents: monthly };
+  }
   return {
     dailyCents: capFrom(rules.limits?.dailySpendCapCents, open ? DEFAULT_PUBLIC_DAILY_SPEND_CAP_CENTS : null),
     monthlyCents: capFrom(rules.limits?.monthlySpendCapCents, open ? DEFAULT_PUBLIC_MONTHLY_SPEND_CAP_CENTS : null),
+    ...(Object.keys(byCurrency).length ? { byCurrency } : {}),
   };
 }
 
@@ -255,8 +268,8 @@ export const LIMIT_FIELDS = [
   'monthlySpendCapCents',
 ] as const;
 
-/** The spend-cap fields: a channel that sets either has a spend allowance of its own. */
-export const SPEND_CAP_FIELDS = ['dailySpendCapCents', 'monthlySpendCapCents'] as const;
+/** The spend-cap fields: a channel that sets any has a spend allowance of its own. */
+export const SPEND_CAP_FIELDS = ['dailySpendCapCents', 'monthlySpendCapCents', 'spendCapsByCurrency'] as const;
 
 /**
  * Limits as stored: known fields only, each a whole number of zero or
@@ -266,18 +279,32 @@ export const SPEND_CAP_FIELDS = ['dailySpendCapCents', 'monthlySpendCapCents'] a
  */
 export function normalizeLimits(limits: Record<string, any> | null | undefined): VisitorLimits | null {
   if (limits == null) return null;
-  const out: Record<string, number | null> = {};
-  for (const field of LIMIT_FIELDS) {
-    if (!(field in limits)) continue;
-    const value = limits[field];
-    if (value === null) {
-      out[field] = null;
-      continue;
-    }
+  const out: Record<string, any> = {};
+  const whole = (value: unknown): number | null => {
+    if (value === null || value === undefined) return null;
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
       throw new Error('Limits must be whole numbers of zero or more, or empty.');
     }
-    out[field] = Math.floor(value);
+    return Math.floor(value);
+  };
+  for (const field of LIMIT_FIELDS) {
+    if (!(field in limits)) continue;
+    out[field] = whole(limits[field]);
+  }
+  // Spend ceilings in other currencies than the organization's, by ISO 4217 code.
+  if ('spendCapsByCurrency' in limits) {
+    const given = limits.spendCapsByCurrency;
+    if (given === null) {
+      out.spendCapsByCurrency = null;
+    } else {
+      if (typeof given !== 'object' || Array.isArray(given)) throw new Error('Spending limits in other currencies must be listed by currency code.');
+      const byCurrency: Record<string, { dailySpendCapCents: number | null; monthlySpendCapCents: number | null }> = {};
+      for (const [code, caps] of Object.entries(given as Record<string, any>)) {
+        if (!/^[A-Z]{3}$/.test(code)) throw new Error(`${code} is not a currency code. Use three capital letters, such as EUR.`);
+        byCurrency[code] = { dailySpendCapCents: whole(caps?.dailySpendCapCents), monthlySpendCapCents: whole(caps?.monthlySpendCapCents) };
+      }
+      out.spendCapsByCurrency = byCurrency;
+    }
   }
   return out as VisitorLimits;
 }

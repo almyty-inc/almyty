@@ -73,6 +73,7 @@ describe('the spend budget form', () => {
         agentId: null,
         periodType: 'month',
         limitCents: 1234,
+        currency: 'USD',
         behavior: 'warn_log',
         softThresholdPct: 80,
         active: true,

@@ -168,7 +168,7 @@ describe('code broker', () => {
     const extract = jest.fn(async () => ({ value: { n: 1 }, cost: 0.002, tokens: 40 }));
     const { b } = broker({ extract });
     await expect(b.handle({ op: 'extract', value: 'one', schema: { type: 'object' } })).resolves.toEqual({ n: 1 });
-    expect(b.extractCost).toBe(0.002);
+    expect(b.extractCosts).toEqual({ USD: 0.002 });
     await expect(b.handle({ op: 'extract', value: 'one', schema: 'not a schema' as any })).rejects.toThrow(/JSON Schema object/);
   });
 

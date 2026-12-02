@@ -1,6 +1,6 @@
 {
   "name": "@almyty/credentials",
-  "version": "1.5.17",
+  "version": "1.5.18",
   "publishConfig": {
     "access": "public"
   },
@@ -23,6 +23,11 @@
   "keywords": [
     "almyty",
     "credentials",
+    "api-keys",
+    "oauth",
+    "secrets",
+    "ai-agents",
+    "terminal",
     "cli"
   ],
   "author": "almyty",

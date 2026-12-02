@@ -21,12 +21,16 @@ import { SpendService } from './spend.service';
 import { startOfPeriod } from './spend-period.util';
 import { BudgetExceededException } from './budget-exceeded.exception';
 import { formatSpendCents, formatSpendShare } from './budget-format';
+import { normaliseCurrency } from '../../common/money';
+import { budgetReached } from '../../common/cost-caps';
 
 export interface CreateBudgetDto {
   agentId?: string | null;
   llmProviderId?: string | null;
   periodType?: SpendBudgetPeriod;
   limitCents: number;
+  /** ISO 4217; USD when omitted. The budget counts spend in this currency only. */
+  currency?: string;
   behavior?: SpendBudgetBehavior;
   softThresholdPct?: number;
   active?: boolean;
@@ -116,6 +120,7 @@ export class BudgetsService {
       llmProviderId: dto.llmProviderId ?? null,
       periodType: dto.periodType ?? 'month',
       limitCents: Math.floor(dto.limitCents),
+      currency: normaliseCurrency(dto.currency),
       behavior: dto.behavior ?? 'warn_log',
       softThresholdPct: dto.softThresholdPct ?? 80,
       active: dto.active ?? true,
@@ -136,6 +141,7 @@ export class BudgetsService {
     if (dto.llmProviderId !== undefined) budget.llmProviderId = dto.llmProviderId ?? null;
     if (dto.periodType !== undefined) budget.periodType = dto.periodType;
     if (dto.limitCents !== undefined) budget.limitCents = Math.floor(dto.limitCents);
+    if (dto.currency !== undefined) budget.currency = normaliseCurrency(dto.currency);
     if (dto.behavior !== undefined) budget.behavior = dto.behavior;
     if (dto.softThresholdPct !== undefined) budget.softThresholdPct = dto.softThresholdPct;
     if (dto.active !== undefined) budget.active = dto.active;
@@ -336,13 +342,15 @@ export class BudgetsService {
         organizationId,
         agentId: budget.agentId ?? undefined,
         from: periodStart,
-      });
+        // In the budget's own currency: spend in any other currency neither
+        // fills this budget nor trips it (nothing is converted).
+      }, normaliseCurrency(budget.currency));
 
       // Exact, not floored: on a one-cent budget the 80% warning is at
       // 0.8 cents, never at zero spend. Nothing spent warns of nothing.
       const softLimit = (budget.limitCents * budget.softThresholdPct) / 100;
 
-      if (spentCents >= budget.limitCents) {
+      if (budgetReached(spentCents, budget)) {
         await this.recordAlert(budget, 'hard', periodStart, spentCents);
         if (budget.behavior === 'reject') {
           throw new BudgetExceededException({
@@ -426,8 +434,8 @@ export class BudgetsService {
     const recipients = await this.resolveRecipients(budget);
     if (recipients.length === 0) return;
 
-    const spent = formatSpendCents(spentCents);
-    const limit = formatSpendCents(budget.limitCents);
+    const spent = formatSpendCents(spentCents, budget.currency);
+    const limit = formatSpendCents(budget.limitCents, budget.currency);
     const pct = formatSpendShare(spentCents, budget.limitCents);
     const scope = budget.agentId ? 'this agent' : 'your organization';
     const params = {

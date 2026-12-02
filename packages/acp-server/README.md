@@ -5,17 +5,22 @@ ACP (Agent Client Protocol) server for almyty. Exposes any almyty agent over ndj
 ## Quick start
 
 ```bash
-$ npm i -g @almyty/cli
-$ almyty login
-$ almyty acp my-agent
+$ npx @almyty/acp-server --login   # once: browser login, shared by every almyty CLI
+$ npx @almyty/acp-server           # serve
 ```
 
 ## Usage
 
 ```bash
-$ almyty acp <agent>          # agent by name or slug
-$ almyty acp acme/my-agent    # org/slug format
+$ almyty-acp                  # sessions start on your most recently edited active agent
+$ almyty-acp <agent>          # agent by name, slug or id
+$ almyty-acp acme/my-agent    # org/slug format
+$ almyty-acp --login          # log in through the browser, then exit
 ```
+
+Every session has an **Agent** option (an ACP session config option) listing
+your organization's agents; choosing one switches the session to it, and the
+conversation starts over on that agent.
 
 ## Editor integration
 
@@ -27,8 +32,8 @@ Add to your Zed settings:
 {
   "agent_servers": {
     "almyty": {
-      "command": "almyty",
-      "args": ["acp", "my-agent"]
+      "command": "npx",
+      "args": ["@almyty/acp-server"]
     }
   }
 }
@@ -36,7 +41,7 @@ Add to your Zed settings:
 
 ### JetBrains
 
-Configure as an external ACP agent with command `almyty acp <agent>`.
+Configure as an external ACP agent with command `npx @almyty/acp-server`.
 
 ## Environment variables
 
@@ -47,7 +52,17 @@ Configure as an external ACP agent with command `almyty acp <agent>`.
 
 ## Authentication
 
-Requires `almyty login` first. Reads credentials from `~/.almyty/credentials.json`.
+The server starts without credentials and answers `initialize` with two auth
+methods:
+
+- `almyty_login` (`terminal`): the client reruns the server with `--login`,
+  which runs the browser login of `@almyty/auth` and saves
+  `~/.almyty/credentials.json`.
+- `almyty_token` (`env_var`): the API key in `ALMYTY_TOKEN`.
+
+Until there is a login, requests that need almyty answer the ACP
+`auth_required` error (`-32000`). A login made while the server runs is
+picked up without a restart.
 
 ## About almyty
 

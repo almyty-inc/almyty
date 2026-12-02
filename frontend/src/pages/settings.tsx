@@ -8,6 +8,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+
+/** The currencies an organization can work in; the vendors almyty prices bill in these. */
+const ORG_CURRENCIES = ['USD', 'EUR', 'CHF', 'GBP']
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { formatDate } from '@/lib/utils'
@@ -28,6 +32,7 @@ import { ConnectionsGovernanceSection } from '@/components/connections-governanc
 import { NotificationPreferences } from '@/components/settings/notification-preferences'
 import { ApiKeysSettings } from '@/components/settings/api-keys-settings'
 import { DEFAULT_TIME_ZONE, TimeZoneSelect } from '@/components/settings/time-zone-select'
+import { CurrencyLimitsField, limitsFromRows, rowsFromLimits, type CurrencyLimitRow } from '@/components/settings/currency-limits-field'
 import { BillingTab } from '@/components/BillingTab'
 import { PageHeader } from '@/components/layout/page-header'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -227,6 +232,8 @@ function OrganizationTab({ organization }: { organization: any }) {
   const [defaultRules, setDefaultRules] = useState('')
   const [defaultMaxCost, setDefaultMaxCost] = useState<number | ''>('')
   const [defaultMaxSteps, setDefaultMaxSteps] = useState<number | ''>('')
+  const [orgCurrency, setOrgCurrency] = useState<string>('USD')
+  const [currencyLimits, setCurrencyLimits] = useState<CurrencyLimitRow[]>([])
 
   // Fetch full organization details (store may not include createdAt from auth response)
   const { data: orgDetails } = useQuery({
@@ -253,8 +260,12 @@ function OrganizationTab({ organization }: { organization: any }) {
       setDefaultRules(fullOrg.agentDefaults.rules || '')
       setDefaultMaxCost(fullOrg.agentDefaults.maxCostPerRun ?? '')
       setDefaultMaxSteps(fullOrg.agentDefaults.maxStepsPerRun ?? '')
+      setCurrencyLimits(rowsFromLimits(fullOrg.agentDefaults.maxCostPerRunByCurrency))
     }
   }, [fullOrg?.agentDefaults])
+  React.useEffect(() => {
+    setOrgCurrency(fullOrg?.settings?.currency || 'USD')
+  }, [fullOrg?.settings?.currency])
 
   const updateOrgMutation = useMutation({
     mutationFn: (data: { name: string; description?: string }) =>
@@ -281,10 +292,12 @@ function OrganizationTab({ organization }: { organization: any }) {
   })
 
   const updateAgentDefaultsMutation = useMutation({
-    mutationFn: (agentDefaults: any) =>
-      organizationsApi.update(organization.id, { agentDefaults }),
-    onSuccess: async () => {
+    mutationFn: ({ agentDefaults, currency }: { agentDefaults: any; currency: string }) =>
+      organizationsApi.update(organization.id, { agentDefaults, settings: { currency } } as any),
+    onSuccess: async (_updated: any, variables) => {
       success('Agent defaults saved', 'Every agent now follows the new defaults.')
+      // The run limits card reads the currency from the store.
+      upsertOrganization({ ...organization, settings: { ...(organization.settings ?? {}), currency: variables.currency } })
       await queryClient.invalidateQueries({ queryKey: ['organization-details'] })
     },
     onError: (err: any) => {
@@ -322,11 +335,21 @@ function OrganizationTab({ organization }: { organization: any }) {
   }
 
   const handleSaveAgentDefaults = () => {
+    const other = limitsFromRows(currencyLimits)
+    if ('error' in other) {
+      error('Check the limits in other currencies', other.error)
+      return
+    }
     updateAgentDefaultsMutation.mutate({
-      personality: defaultPersonality.trim() || undefined,
-      rules: defaultRules.trim() || undefined,
-      maxCostPerRun: defaultMaxCost !== '' ? Number(defaultMaxCost) : undefined,
-      maxStepsPerRun: defaultMaxSteps !== '' ? Number(defaultMaxSteps) : undefined,
+      agentDefaults: {
+        ...(fullOrg?.agentDefaults ?? {}),
+        personality: defaultPersonality.trim() || undefined,
+        rules: defaultRules.trim() || undefined,
+        maxCostPerRun: defaultMaxCost !== '' ? Number(defaultMaxCost) : undefined,
+        maxStepsPerRun: defaultMaxSteps !== '' ? Number(defaultMaxSteps) : undefined,
+        maxCostPerRunByCurrency: other.limits,
+      },
+      currency: orgCurrency,
     })
   }
 
@@ -441,9 +464,30 @@ function OrganizationTab({ organization }: { organization: any }) {
             <p className="text-xs text-muted-foreground">Rules every agent in the organization follows, on top of its own.</p>
           </div>
 
+          <div className="space-y-2">
+            <Label htmlFor="org-currency" className="text-sm font-medium text-muted-foreground">Currency</Label>
+            <Select value={orgCurrency} onValueChange={setOrgCurrency}>
+              <SelectTrigger id="org-currency" className="w-40" data-testid="org-currency">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ORG_CURRENCIES.map((c) => (
+                  <SelectItem key={c} value={c}>
+                    {c}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              Spending caps without a currency of their own are in this currency, and "cheapest" picks models
+              priced in it first. Nothing is converted: a model priced in another currency needs a cap in that
+              currency before an agent uses it.
+            </p>
+          </div>
+
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="default-max-cost" className="text-sm font-medium text-muted-foreground">Max cost per run ($)</Label>
+              <Label htmlFor="default-max-cost" className="text-sm font-medium text-muted-foreground">Max cost per run ({orgCurrency})</Label>
               <Input
                 id="default-max-cost"
                 type="number"
@@ -468,6 +512,7 @@ function OrganizationTab({ organization }: { organization: any }) {
             </div>
           </div>
 
+          <CurrencyLimitsField rows={currencyLimits} onChange={setCurrencyLimits} orgCurrency={orgCurrency} />
           <Button onClick={handleSaveAgentDefaults} disabled={updateAgentDefaultsMutation.isPending}>
             {updateAgentDefaultsMutation.isPending ? 'Saving...' : 'Save agent defaults'}
           </Button>

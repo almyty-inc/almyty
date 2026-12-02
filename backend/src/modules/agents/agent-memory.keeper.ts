@@ -19,6 +19,7 @@ import { runMayWriteSharedMemory } from './memory-autosave.policy';
 import { principalOfRun } from '../../common/authorization/execution-access.service';
 import type { AgentAccountUse } from '../memory/canonical/memory-accounts.service';
 import type { EarlierItem } from './answer-checks';
+import { Costs, costsOf, subtractCosts } from '../../common/money';
 
 /** The most facts one run adds. */
 export const FACTS_PER_RUN_MAX = 5;
@@ -245,6 +246,8 @@ export interface PreparedSave {
   skipped?: string;
   /** What the model call cost the run; its tokens are on run.totalTokens already. */
   cost: number;
+  /** The same per currency (common/money.ts). */
+  costs?: Costs;
   duration: number;
 }
 
@@ -503,6 +506,7 @@ export class AgentMemoryKeeper {
     const exchange = `Person: ${input}\nAgent: ${output}`;
     const startedAt = Date.now();
     const costBefore = run.totalCost || 0;
+    const costsBefore = costsOf(run);
 
     let entries: string[] = [];
     let dropped = false;
@@ -517,7 +521,7 @@ export class AgentMemoryKeeper {
       if (kept === null) dropped = true;
       else entries = [kept];
     }
-    return { scope, entries, dropped, cost: (run.totalCost || 0) - costBefore, duration: Date.now() - startedAt };
+    return { scope, entries, dropped, cost: (run.totalCost || 0) - costBefore, costs: subtractCosts(costsOf(run), costsBefore), duration: Date.now() - startedAt };
   }
 
   /**
@@ -572,6 +576,7 @@ export class AgentMemoryKeeper {
       input: { save: s.save, scope: p.scope.scope_type, account: s.account },
       output: { saved, ...(savedIds.length ? { memoryIds: savedIds } : {}), ...(p.dropped ? { dropped: 'never-save rules' } : {}) },
       cost: p.cost,
+      costs: p.costs ?? {},
       duration: p.duration + (Date.now() - startedAt),
       timestamp: new Date().toISOString(),
     });

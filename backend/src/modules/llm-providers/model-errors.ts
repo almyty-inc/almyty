@@ -1,4 +1,6 @@
 import { HttpException } from '@nestjs/common';
+import { LlmProviderType } from '../../entities/llm-provider-type';
+import { providerProfile } from './provider-profile';
 /**
  * Vendor "model does not exist" responses, normalised.
  *
@@ -162,11 +164,35 @@ export class ProviderOutOfCreditsError extends Error {
 const NO_CREDITS_TEXT =
   /insufficient[_ ]quota|credit balance is too low|credits? (are |have been |is )?(depleted|exhausted|used up)|prepayment credits|out of credits|no (remaining )?credits|insufficient (credits?|balance|funds)|payment required|billing hard limit/i;
 
-/** Whether a vendor's answer (status and body) says the account has no credits. */
-export function isOutOfCreditsResponse(status: number | undefined, body: unknown): boolean {
+/**
+ * Whether a vendor's answer (status and body) says the account has no
+ * credits. `providerType` adds that vendor's own words for it, when its
+ * profile has them (`quotaExhausted`): Hetzner's 429 "token limit
+ * exceeded" is out of quota there and means nothing anywhere else.
+ */
+export function isOutOfCreditsResponse(status: number | undefined, body: unknown, providerType?: string): boolean {
   if (status === 402) return true;
   const text = bodyText(body);
-  return !!text && NO_CREDITS_TEXT.test(text);
+  if (!text) return false;
+  if (NO_CREDITS_TEXT.test(text)) return true;
+  const own = providerType ? providerProfile(providerType as LlmProviderType)?.quotaExhausted : undefined;
+  return !!own && status === own.status && own.pattern.test(text) && !(own.unless?.test(text) ?? false);
+}
+
+/**
+ * When a call should be tried again after a 429 or 503, from the vendor's
+ * Retry-After header: seconds, or an HTTP date. Undefined when the header
+ * is absent or unreadable.
+ */
+export function retryAfterMs(headers: unknown, now: number = Date.now()): number | undefined {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const h = headers as Record<string, unknown>;
+  const raw = typeof (h as any).get === 'function' ? (h as any).get('retry-after') : (h['retry-after'] ?? h['Retry-After']);
+  if (raw == null) return undefined;
+  const text = String(Array.isArray(raw) ? raw[0] : raw).trim();
+  if (/^\d+(\.\d+)?$/.test(text)) return Math.round(parseFloat(text) * 1000);
+  const at = Date.parse(text);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 
 /**
@@ -175,13 +201,13 @@ export function isOutOfCreditsResponse(status: number | undefined, body: unknown
  * the vendor's words, which the listing and health-check steps keep only
  * in the message.
  */
-export function isOutOfCredits(err: unknown): boolean {
+export function isOutOfCredits(err: unknown, providerType?: string): boolean {
   let cur: any = err;
   for (let depth = 0; cur && depth < 5; depth++) {
     if (cur instanceof ProviderOutOfCreditsError || cur?.code === PROVIDER_NO_CREDITS) return true;
     if (!(cur instanceof HttpException)) {
       const status = cur?.response?.status ?? cur?.status;
-      if (isOutOfCreditsResponse(status, cur?.response?.data ?? cur?.response?.body)) return true;
+      if (isOutOfCreditsResponse(status, cur?.response?.data ?? cur?.response?.body, providerType)) return true;
       const text = cur instanceof Error ? cur.message : typeof cur === 'string' ? cur : '';
       if (text && NO_CREDITS_TEXT.test(text)) return true;
     }

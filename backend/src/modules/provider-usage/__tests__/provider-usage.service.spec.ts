@@ -29,7 +29,7 @@ describe('ProviderUsageService', () => {
 
   function makeQb(rawMany: any[]) {
     const qb: any = {};
-    for (const m of ['select', 'addSelect', 'where', 'andWhere', 'groupBy']) {
+    for (const m of ['select', 'addSelect', 'where', 'andWhere', 'groupBy', 'addGroupBy']) {
       qb[m] = jest.fn(() => qb);
     }
     qb.getRawMany = jest.fn().mockResolvedValue(rawMany);
@@ -250,16 +250,27 @@ describe('ProviderUsageService', () => {
 
     const conversationRepo = {
       createQueryBuilder: jest.fn(() =>
-        makeQb([{ providerId: 'p-openai', cost: '1.00', tokens: '1500' }]),
+        makeQb([
+          { providerId: 'p-openai', costs: { USD: 1 }, tokens: '1500' },
+          // Hetzner bills in EUR and reports nothing: read in EUR.
+          { providerId: 'p-hetzner', costs: { EUR: 2 }, tokens: '900' },
+          // An estimate in EUR against a report in USD: no delta across currencies.
+          { providerId: 'p-mixed', costs: { EUR: 3 }, tokens: '100' },
+        ]),
       ),
     };
     const snapshotRepo = {
       upsert: jest.fn(),
       createQueryBuilder: jest.fn(() =>
-        makeQb([{ providerId: 'p-openai', cents: '120', tokens: '1600' }]),
+        makeQb([
+          { providerId: 'p-openai', currency: 'usd', cents: '120', tokens: '1600' },
+          { providerId: 'p-mixed', currency: 'usd', cents: '50', tokens: '100' },
+        ]),
       ),
     };
-    const providerRepo = { find: jest.fn().mockResolvedValue([openai, groq]) };
+    const hetzner = makeProvider(LlmProviderType.HETZNER, { id: 'p-hetzner', name: 'Hetzner' });
+    const mixed = makeProvider(LlmProviderType.OPENAI, { id: 'p-mixed', name: 'Mixed' });
+    const providerRepo = { find: jest.fn().mockResolvedValue([openai, groq, hetzner, mixed]) };
     const service = makeService({ snapshotRepo, providerRepo, conversationRepo });
 
     const rows = await service.getReconciliation('org-1', { from: new Date('2024-07-01') });
@@ -284,5 +295,8 @@ describe('ProviderUsageService', () => {
       capabilitySupported: false,
     });
     expect(byId['p-groq'].note).toBeTruthy();
+    // Each read in its own currency, never converted.
+    expect(byId['p-hetzner']).toMatchObject({ currency: 'EUR', estimateCents: 200, actualCents: null });
+    expect(byId['p-mixed']).toMatchObject({ currency: 'USD', estimateCents: 0, otherEstimateCents: { EUR: 300 }, actualCents: 50 });
   });
 });

@@ -85,14 +85,14 @@ describe('guard: every dispatch site prices on the request s model', () => {
   it('the runner s dispatch passes request.model into the cost function', () => {
     const source = read('llm-chat-runner.helper.ts');
     const dispatch = source.slice(source.indexOf('async dispatchProviderCall'), source.indexOf('withCallTimeout<T>'));
-    expect(dispatch).toMatch(/const costFn =[\s\S]{0,400}?calculateProviderCost\([^)]*request\.model\)/);
+    expect(dispatch).toMatch(/const costFn =[\s\S]{0,400}?(?:calculateProviderCost|priceCall|priceWith)\([^)]*request\.model\)/);
     // A bare bind() cannot carry the request, so it is the shape to refuse.
     expect(dispatch).not.toContain('calculateProviderCost.bind(');
   });
 
   it('the streaming path passes request.model into the cost function', () => {
     const source = read('llm-chat.helper.ts');
-    expect(source).toMatch(/const costFn =[\s\S]{0,400}?calculateProviderCost\([^)]*request\.model\)/);
+    expect(source).toMatch(/const costFn =[\s\S]{0,400}?(?:calculateProviderCost|priceCall|priceWith)\([^)]*request\.model\)/);
     expect(source).not.toContain('calculateProviderCost.bind(');
   });
 });

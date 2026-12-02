@@ -54,6 +54,7 @@ export interface ModelAnswered {
   compaction?: {
     contextSummary: any;
     cost: number;
+    costs?: Record<string, number>;
     tokens: number;
     folded: number;
     foldedTotal: number;
@@ -71,6 +72,8 @@ export interface CallFinished {
   steps: any[];
   /** What the call added to the run's totals. */
   cost: number;
+  /** The same per currency (common/money.ts); absent on an entry written before it was kept. */
+  costs?: Record<string, number>;
   tokens: number;
   toolCalls: number;
   /** Set when the call changed them: the value it left. */

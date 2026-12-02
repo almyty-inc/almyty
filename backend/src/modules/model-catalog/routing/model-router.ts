@@ -1,4 +1,5 @@
 import type { Model, ModelCapabilities, ModelPrivacyTier } from '../../../entities/model.entity';
+import { normaliseCurrency } from '../../../common/money';
 
 /**
  * Router tier 1: choose which cards may answer a request, in order.
@@ -59,6 +60,19 @@ export interface RoutingPolicy {
    * the same request (set by verify escalation); the plan starts after them.
    */
   skipCandidates?: number;
+  /**
+   * The organization's currency (settings.currency; the router fills it
+   * in). "Cheapest" ranks models priced in it first, and the two price
+   * limits above are in it: a model priced in another currency cannot be
+   * held to them. Nothing is converted (common/money.ts).
+   */
+  currency?: string;
+  /**
+   * Only models priced in these currencies: the currencies the run's
+   * spending limits are in (common/cost-caps.ts). A model with no known
+   * price passes, as it does every spending limit.
+   */
+  allowedCurrencies?: string[];
 }
 
 export interface RouteCandidate {
@@ -76,6 +90,24 @@ function priceScore(card: Model): number | null {
   if (!p) return null;
   // Rough blended cost per million assuming replies are about a third of the prompt.
   return p.inPerMTok * 0.75 + p.outPerMTok * 0.25;
+}
+
+/** Where a card sorts on price: the home currency first, then other currencies by code, then unpriced. */
+function priceRank(card: Model, home: string): { group: number; currency: string; price: number } {
+  const price = priceScore(card);
+  if (price == null) return { group: 2, currency: '', price: Number.POSITIVE_INFINITY };
+  const currency = normaliseCurrency(card.effectivePricing()?.currency);
+  return { group: currency === home ? 0 : 1, currency, price };
+}
+
+/** The blended price as the route's rationale says it, naming the card's own currency. */
+function priceWords(card: Model, home: string): string {
+  const price = priceScore(card);
+  if (price == null) return 'unpriced';
+  const currency = normaliseCurrency(card.effectivePricing()?.currency);
+  return currency === home
+    ? `${price.toFixed(2)} ${currency}/M blended`
+    : `${price.toFixed(2)} ${currency}/M blended, ranked after ${home} prices, not compared with them`;
 }
 
 function matches(card: Model, key: string): boolean {
@@ -112,20 +144,33 @@ export function eligible(card: Model, policy: RoutingPolicy): { ok: true } | { o
       return { ok: false, reason: `context ${card.contextLength} is below the required ${policy.minContextLength}` };
     }
   }
+  // The card's currency, when it has a price; every price comparison below
+  // is in the policy's currency only (common/money.ts).
+  const pricedIn = priceScore(card) == null ? null : normaliseCurrency(card.effectivePricing()?.currency);
+  const home = normaliseCurrency(policy.currency);
+  if (policy.allowedCurrencies && pricedIn && !policy.allowedCurrencies.includes(pricedIn)) {
+    return { ok: false, reason: `priced in ${pricedIn}, and this run has a spending limit in ${policy.allowedCurrencies.join(' and ') || 'no currency'} only` };
+  }
   if (policy.maxBlendedPricePerMTok != null) {
     const score = priceScore(card);
     // Unpriced is not free. An explicit ceiling is a cost statement, and a
     // card with no price cannot prove it sits under one.
     if (score == null) {
-      return { ok: false, reason: `price unknown, policy caps blended price at $${policy.maxBlendedPricePerMTok}/M` };
+      return { ok: false, reason: `price unknown, policy caps blended price at ${policy.maxBlendedPricePerMTok} ${home}/M` };
+    }
+    if (pricedIn !== home) {
+      return { ok: false, reason: `priced in ${pricedIn}, and this policy caps the price in ${home}` };
     }
     if (score > policy.maxBlendedPricePerMTok) {
-      return { ok: false, reason: `blended $${score.toFixed(2)}/M is more than the $${policy.maxBlendedPricePerMTok}/M this policy allows` };
+      return { ok: false, reason: `blended ${score.toFixed(2)} ${home}/M is more than the ${policy.maxBlendedPricePerMTok} ${home}/M this policy allows` };
     }
   }
   if (policy.budgetHeadroomCents != null) {
     const score = priceScore(card);
-    // A million tokens at this price must fit in what is left; unpriced cards are allowed (flagged elsewhere).
+    // A million tokens at this price must fit in what is left, in the same
+    // currency; unpriced cards are allowed (flagged elsewhere), a card
+    // priced in another currency cannot be held to it.
+    if (score != null && pricedIn !== home) return { ok: false, reason: `priced in ${pricedIn}, and the spend limit is in ${home}` };
     if (score != null && score * 100 > policy.budgetHeadroomCents) return { ok: false, reason: 'over the spend limit' };
   }
   return { ok: true };
@@ -194,7 +239,15 @@ export function selectCandidates(cards: Model[], policy: RoutingPolicy = {}): { 
   if (objective === 'fastest') {
     ranked = [...pool].sort((a, b) => (a.measuredLatencyMs?.p50 ?? Number.POSITIVE_INFINITY) - (b.measuredLatencyMs?.p50 ?? Number.POSITIVE_INFINITY));
   } else {
-    ranked = [...pool].sort((a, b) => (priceScore(a) ?? Number.POSITIVE_INFINITY) - (priceScore(b) ?? Number.POSITIVE_INFINITY));
+    // Prices are compared only within one currency; nothing converts them.
+    // Cards priced in the organization's currency rank first by price, then
+    // each other currency's cards by price, then the unpriced ones.
+    const home = normaliseCurrency(policy.currency);
+    ranked = [...pool].sort((a, b) => {
+      const ka = priceRank(a, home);
+      const kb = priceRank(b, home);
+      return ka.group - kb.group || ka.currency.localeCompare(kb.currency) || ka.price - kb.price;
+    });
   }
   // Preference outranks the objective: cost ranks inside a band, never
   // across one. A cheaper model on an account you did not ask for does
@@ -206,13 +259,12 @@ export function selectCandidates(cards: Model[], policy: RoutingPolicy = {}): { 
   }
 
   const candidates = ranked.map((card, i) => {
-    const price = priceScore(card);
     const why =
       objective === 'pinned' && i === 0 && policy.pinnedModel && matches(card, policy.pinnedModel)
         ? 'pinned'
         : objective === 'fastest'
           ? `fastest (p50 ${card.measuredLatencyMs?.p50 ?? 'unknown'} ms), rank ${i + 1}`
-          : `cheapest (${price == null ? 'unpriced' : `$${price.toFixed(2)}/M blended`}), rank ${i + 1}`;
+          : `cheapest (${priceWords(card, normaliseCurrency(policy.currency))}), rank ${i + 1}`;
     return toCandidate(card, why);
   });
   return applySkip(candidates, rejected, policy);

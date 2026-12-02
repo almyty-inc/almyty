@@ -40,6 +40,7 @@ import { BrandIcon } from '@/components/brand-icon'
 import { BASE_URL_PRIVATE_HOST_HINT, buildProviderUpdateBody } from '@/components/llm-providers/schema'
 import { WhoCanUse } from '@/components/connect/who-can-use'
 import { HostedPodAccess } from '@/components/llm-providers/hosted-pod-access'
+import { PriceListCheckedNote, ProviderConnectionSettings } from '@/components/llm-providers/provider-connection-settings'
 import { llmProvidersApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { modelAdaptersApi, modelDeploymentsApi, readAdapterRefusal } from '@/lib/deployments-api'
@@ -282,6 +283,7 @@ export function ProviderPage() {
         </TabsList>
 
         <TabsContent value="models" className="space-y-3 pt-2">
+          <PriceListCheckedNote type={provider.type} />
           {modelsQuery.isError ? (
             <QueryError error={modelsQuery.error} onRetry={() => modelsQuery.refetch()} title="Couldn't load its models" />
           ) : modelsQuery.isLoading ? (
@@ -329,6 +331,8 @@ export function ProviderPage() {
               <p className="mt-1 text-xs text-muted-foreground">Used when an agent picks this connection without naming a model.</p>
             </div>
           </FormSection>
+
+          <ProviderConnectionSettings provider={provider} onSaved={refresh} />
 
           <Advanced provider={provider} models={models} onSaved={refresh} />
 

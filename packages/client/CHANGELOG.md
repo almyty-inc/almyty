@@ -1,5 +1,11 @@
 # @almyty/client
 
+## 1.5.18
+
+### Patch Changes
+
+- 5937417: List more npm keywords so the packages turn up in searches for AI agents, LLMs and their CLIs.
+
 ## 1.5.17
 
 No changes in this release.

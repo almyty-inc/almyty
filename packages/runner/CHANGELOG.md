@@ -1,5 +1,12 @@
 # @almyty/runner
 
+## 1.5.18
+
+### Patch Changes
+
+- Updated dependencies [5937417]
+  - @almyty/client@1.5.18
+
 ## 1.5.17
 
 ### Patch Changes

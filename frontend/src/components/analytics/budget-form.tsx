@@ -41,6 +41,7 @@ import { useOrganizationStore } from '@/store/organization'
 import {
   BEHAVIOR_CONSEQUENCES,
   BEHAVIOR_LABELS,
+  BUDGET_CURRENCIES,
   BUDGET_BEHAVIORS,
   BUDGET_PERIODS,
   PERIOD_LABELS,
@@ -98,6 +99,7 @@ export function BudgetForm({ budget, agents, isSaving, onSubmit }: BudgetFormPro
   const [scope, setScope] = useState<Scope>(initial.scope)
   const [agentId, setAgentId] = useState(initial.agentId)
   const [periodType, setPeriodType] = useState<SpendBudgetPeriod>(initial.periodType)
+  const [currency, setCurrency] = useState<string>(budget?.currency ?? 'USD')
   const [limit, setLimit] = useState(initial.limit)
   const [behavior, setBehavior] = useState<SpendBudgetBehavior>(initial.behavior)
   const [softThresholdPct, setSoftThresholdPct] = useState(initial.softThresholdPct)
@@ -124,7 +126,7 @@ export function BudgetForm({ budget, agents, isSaving, onSubmit }: BudgetFormPro
   const handleSubmit = async () => {
     const next: FormErrors = {}
     if (limitCents === null) {
-      next.limit = 'Enter a limit greater than $0.00.'
+      next.limit = `Enter a limit greater than ${formatBudgetCents(0, currency)}.`
     }
     if (!Number.isInteger(pct) || pct < SOFT_THRESHOLD_MIN || pct > SOFT_THRESHOLD_MAX) {
       next.softThresholdPct = `Enter a whole number between ${SOFT_THRESHOLD_MIN} and ${SOFT_THRESHOLD_MAX}.`
@@ -142,6 +144,7 @@ export function BudgetForm({ budget, agents, isSaving, onSubmit }: BudgetFormPro
         agentId: scope === 'agent' ? agentId : null,
         periodType,
         limitCents: limitCents as number,
+        currency,
         behavior,
         softThresholdPct: pct,
         active,
@@ -195,8 +198,8 @@ export function BudgetForm({ budget, agents, isSaving, onSubmit }: BudgetFormPro
       </FormSection>
 
       <FormSection title="Limit">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field id="budget-limit" label="Limit (USD)" required error={errors.limit}>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <Field id="budget-limit" label={`Limit (${currency})`} required error={errors.limit}>
             <Input
               type="number"
               min="0.01"
@@ -216,6 +219,24 @@ export function BudgetForm({ budget, agents, isSaving, onSubmit }: BudgetFormPro
                 {BUDGET_PERIODS.map((p) => (
                   <SelectItem key={p} value={p}>
                     {PERIOD_LABELS[p]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field
+            id="budget-currency"
+            label="Currency"
+            hint="The budget counts spend in this currency only. Spend in another currency is not converted and does not count against it."
+          >
+            <Select value={currency} onValueChange={setCurrency}>
+              <SelectTrigger id="budget-currency">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {BUDGET_CURRENCIES.map((c) => (
+                  <SelectItem key={c} value={c}>
+                    {c}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -263,7 +284,7 @@ export function BudgetForm({ budget, agents, isSaving, onSubmit }: BudgetFormPro
         {!errors.softThresholdPct && (
           <p data-testid="budget-soft-preview" className="text-xs text-muted-foreground">
             {softCents !== null && limitCents !== null
-              ? `An early alert fires at ${formatBudgetCents(softCents)} of ${formatBudgetCents(limitCents)}. Runs are never blocked at this point.`
+              ? `An early alert fires at ${formatBudgetCents(softCents, currency)} of ${formatBudgetCents(limitCents, currency)}. Runs are never blocked at this point.`
               : 'An early alert fires before the limit is reached. Runs are never blocked at this point.'}
           </p>
         )}

@@ -4,7 +4,24 @@ import { callLlmProviderHttp, llmCallOptionsFor } from './providers/safe-request
 import { LlmProvider, LlmProviderType } from '../../entities/llm-provider.entity';
 import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
 import { PriceFeedService } from '../model-catalog/pricing/price-feed.service';
+import { BASE_CURRENCY, Charge, normaliseCurrency, usdPart } from '../../common/money';
 import { LlmProviderSecretsHelper } from './llm-provider-secrets.helper';
+import { preferredBinding, providerListsModels, providerProfile, vendorListPrice } from './provider-profile';
+
+/** A model as a vendor's listing describes it. */
+export interface ListedModel {
+  id: string;
+  name: string;
+  created?: number;
+  owned_by?: string;
+  /** Context window in tokens, when the listing states it. */
+  contextLength?: number;
+}
+
+function positiveInt(value: unknown): number | undefined {
+  const n = typeof value === 'string' ? Number(value) : value;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : undefined;
+}
 
 @Injectable()
 export class LlmModelsHelper {
@@ -18,12 +35,7 @@ export class LlmModelsHelper {
     @Optional() private readonly secrets?: LlmProviderSecretsHelper,
   ) {}
 
-  async fetchModelsFromProvider(provider: LlmProvider): Promise<Array<{
-    id: string;
-    name: string;
-    created?: number;
-    owned_by?: string;
-  }>> {
+  async fetchModelsFromProvider(provider: LlmProvider): Promise<ListedModel[]> {
     // Warm the org's DEK cache so the sync getDecryptedApiKey reads below can
     // unwrap a customer-managed key. No-op for non-KMS orgs.
     await this.envelopeCrypto.warmOrg(provider.organizationId);
@@ -120,7 +132,17 @@ export class LlmModelsHelper {
         // For these, `configuration.model` must be set; DefaultModelResolver
         // reports NO_MODEL_CONFIGURED with the vendor's own reason instead
         // of naming a model id we cannot know is served.
+        // Straitly's profile names a /models listing, but its models were
+        // never read from it here; the profile-row listing below would
+        // change that silently. Kept as it was until it is checked live.
+        case LlmProviderType.STRAITLY:
+          return this.getDefaultCapabilities(provider.type).supportedModels.map(m => ({ id: m, name: m }));
         default:
+          // A vendor that is a profile row with a listing is asked through
+          // the shared OpenAI-shaped reader, so a new row needs no case here.
+          if (providerProfile(provider.type) && providerListsModels(provider.type)) {
+            return this.fetchOpenAIModels(provider);
+          }
           // For other providers, return the hardcoded defaults
           return this.getDefaultCapabilities(provider.type).supportedModels.map(m => ({
             id: m,
@@ -137,12 +159,7 @@ export class LlmModelsHelper {
     }
   }
 
-  private async fetchOpenAIModels(provider: LlmProvider): Promise<Array<{
-    id: string;
-    name: string;
-    created?: number;
-    owned_by?: string;
-  }>> {
+  private async fetchOpenAIModels(provider: LlmProvider): Promise<ListedModel[]> {
     // Per-type default base URL (api.mistral.ai for Mistral, api.groq.com
     // for Groq, ...). The previous hardcoded api.openai.com fallback broke
     // the models list for every OpenAI-compatible vendor in BOTH paths -
@@ -197,7 +214,15 @@ export class LlmModelsHelper {
         // lists alongside chat models. Codestral chat models
         // ('codestral-latest', 'codestral-2501', ...) pass through.
         if (id.includes('embed') || id.includes('whisper') || id.includes('tts')
-          || id.includes('dall-e') || id.includes('realtime') || id.includes('moderation')) {
+          || id.includes('dall-e') || id.includes('realtime') || id.includes('moderation')
+          // BAAI's bge family is embedding and rerank models only.
+          || /(^|\/)bge-/.test(id) || id.includes('rerank')) {
+          return false;
+        }
+        // Some vendors say what each model does (Privatemode's `tasks`:
+        // generate, tool_calling, vision, embed, transcribe). A model
+        // that says and does not generate text is not a chat model.
+        if (Array.isArray(m.tasks) && m.tasks.length > 0 && !m.tasks.includes('generate')) {
           return false;
         }
         // For OpenAI specifically, only include GPT and o-series models
@@ -213,6 +238,9 @@ export class LlmModelsHelper {
         name: m.id,
         created: m.created,
         owned_by: m.owned_by,
+        // The context window where the listing says it: vLLM-served hosts
+        // (Hetzner, Exoscale) as max_model_len, others as context_length.
+        contextLength: positiveInt(m.max_model_len ?? m.context_length ?? m.context_window),
       }));
 
     return chatModels;
@@ -515,13 +543,33 @@ export class LlmModelsHelper {
           supportedToolFormats: ['openai_responses'],
         };
 
-      default:
+      // Profile rows that had only the base flags before profile rows got
+      // the OpenAI-compatible ones below. Kept as they were: moving them is
+      // its own change, with its own check per vendor.
+      case LlmProviderType.STRAITLY:
+      case LlmProviderType.MINIMAX:
+      case LlmProviderType.UPSTAGE:
+      case LlmProviderType.WRITER:
+      case LlmProviderType.QIANFAN:
+      case LlmProviderType.HUNYUAN:
+      case LlmProviderType.VOLCENGINE:
+      case LlmProviderType.SPARK:
         return baseCapabilities;
+      default: {
+        // A vendor that is a profile row speaking chat completions gets
+        // the OpenAI-compatible flags, vision when its row says so. The
+        // model card carries each model's real context window.
+        const profile = providerProfile(type);
+        if (profile && preferredBinding(profile).protocol === 'chat_completions') {
+          return { ...openaiCompatible, maxTokens: 131072, supportsVision: profile.capabilities.includes('Vision') };
+        }
+        return baseCapabilities;
+      }
     }
   }
 
   /**
-   * Calculate the cost of a provider call in dollars.
+   * What a provider call cost, in the currency it was priced in.
    *
    * `requestedModel` is the id that actually went on the wire: the provider
    * implementations send `request.model || provider.configuration.model`
@@ -531,15 +579,16 @@ export class LlmModelsHelper {
    * request at whatever the provider row happened to be configured with,
    * and priced a provider with no configured model at exactly zero.
    *
-   * Explicit metadata pricing wins, then the live price feed, then the
-   * offline seed table.
+   * Explicit metadata pricing wins, then the live price feed (or the
+   * vendor's own price list on its profile), then the offline seed table.
+   * Nothing is converted: a EUR price gives a EUR charge.
    */
-  calculateProviderCost(
+  priceCall(
     provider: LlmProvider,
     inputTokens: number,
     outputTokens: number,
     requestedModel?: string,
-  ): number {
+  ): Charge {
     const configured = provider.configuration?.model || '';
     const model = (requestedModel || configured).toLowerCase();
 
@@ -552,35 +601,89 @@ export class LlmModelsHelper {
       modelInfo?.outputTokenCost &&
       model === configured.toLowerCase()
     ) {
-      return ((inputTokens / 1000) * modelInfo.inputTokenCost) + ((outputTokens / 1000) * modelInfo.outputTokenCost);
+      return {
+        amount: ((inputTokens / 1000) * modelInfo.inputTokenCost) + ((outputTokens / 1000) * modelInfo.outputTokenCost),
+        currency: normaliseCurrency(modelInfo.currency),
+      };
     }
 
-    // 2. Feed first, seed table second (per 1K tokens, in dollars)
+    // 2. Feed first, seed table second (per 1K tokens)
     const pricing = this.getModelPricing(model, provider.type);
     if (pricing) {
-      return ((inputTokens / 1000) * pricing.input) + ((outputTokens / 1000) * pricing.output);
+      return {
+        amount: ((inputTokens / 1000) * pricing.input) + ((outputTokens / 1000) * pricing.output),
+        currency: pricing.currency,
+      };
     }
 
-    return 0;
+    return { amount: 0, currency: BASE_CURRENCY };
   }
 
   /**
-   * Price for a (model, providerType) pair in dollars per 1K tokens: the
-   * feed's quote when it has one (feed prices are per 1M, hence the
-   * division), else the offline seed table. Identical to the table alone
-   * when no feed is wired in.
+   * The USD part of a call's cost: its price when that is in dollars, and 0
+   * when the call is priced in another currency. Every existing cost
+   * column is dollars, so this is what may be added to one; the call's
+   * full price is priceCall's, recorded per currency.
+   */
+  calculateProviderCost(
+    provider: LlmProvider,
+    inputTokens: number,
+    outputTokens: number,
+    requestedModel?: string,
+  ): number {
+    return usdPart(this.priceCall(provider, inputTokens, outputTokens, requestedModel));
+  }
+
+  /**
+   * The currency a call to this model would be priced in, or null when the
+   * model has no known price. What a spending limit's currency gate reads
+   * before the call (common/cost-caps.ts).
+   */
+  pricedCurrency(provider: LlmProvider, requestedModel?: string): string | null {
+    const configured = provider.configuration?.model || '';
+    const model = (requestedModel || configured).toLowerCase();
+    const modelInfo = provider.metadata?.modelInfo;
+    if (modelInfo?.inputTokenCost && modelInfo?.outputTokenCost && model === configured.toLowerCase()) {
+      return normaliseCurrency(modelInfo.currency);
+    }
+    const pricing = this.getModelPricing(model, provider.type);
+    if (!pricing || (!pricing.input && !pricing.output)) return null;
+    return normaliseCurrency(pricing.currency);
+  }
+
+  /**
+   * Price for a (model, providerType) pair per 1K tokens, with its
+   * currency: the feed's quote when it has one (feed prices are per 1M,
+   * hence the division), else the offline seed table. Identical to the
+   * table alone when no feed is wired in.
    */
   getModelPricing(
     model: string,
     providerType: LlmProviderType,
-  ): { input: number; output: number } | null {
+  ): { input: number; output: number; currency: string } | null {
     if (!model) return null;
     const quote = this.priceFeed?.lookup(providerType, model);
     if (quote) {
-      return { input: quote.inPerMTok / 1000, output: quote.outPerMTok / 1000 };
+      return { input: quote.inPerMTok / 1000, output: quote.outPerMTok / 1000, currency: normaliseCurrency(quote.currency) };
     }
     return getDefaultModelPricing(model, providerType);
   }
+}
+
+/**
+ * A call's charge from a models helper. A helper that only knows the USD
+ * cost (a stand-in built for a spec, an older caller) is read as USD,
+ * which is what its number has always been.
+ */
+export function priceWith(
+  helper: Pick<LlmModelsHelper, 'calculateProviderCost'> & Partial<Pick<LlmModelsHelper, 'priceCall'>>,
+  provider: LlmProvider,
+  inputTokens: number,
+  outputTokens: number,
+  requestedModel?: string,
+): Charge {
+  if (typeof helper.priceCall === 'function') return helper.priceCall(provider, inputTokens, outputTokens, requestedModel);
+  return { amount: helper.calculateProviderCost(provider, inputTokens, outputTokens, requestedModel) || 0, currency: BASE_CURRENCY };
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -867,23 +970,35 @@ export const HOSTED_OPEN_MODEL_TYPES: ReadonlySet<LlmProviderType> = new Set([
   LlmProviderType.MODAL,
   LlmProviderType.AZURE_AI_FOUNDRY,
   LlmProviderType.AWS_BEDROCK,
+  // Exoscale serves Hugging Face repos: a dedicated deployment is billed
+  // per GPU-hour and on-demand per token at its own (tentative) rates.
+  LlmProviderType.EXOSCALE,
 ]);
 
 /**
  * Default pricing lookup for a (model, providerType) pair.
- * Returns { input, output } in dollars per 1K tokens, or null if unknown.
+ * Returns { input, output } per 1K tokens with the currency they are in,
+ * or null if unknown. The hand tables are USD; a vendor whose profile
+ * carries its own price list is priced from that, in its currency.
  */
 export function getDefaultModelPricing(
   model: string,
   providerType: LlmProviderType,
-): { input: number; output: number } | null {
+): { input: number; output: number; currency: string } | null {
   if (!model) return null;
   // Local inference is free: never price an Ollama-served model, and
   // never fall through to the global vendor fallback — a local
   // 'mistral-large' or 'gpt-oss' would otherwise be billed at the
   // hosted vendor's list price. Explicit per-provider overrides via
-  // metadata.modelInfo still apply (handled in calculateProviderCost).
+  // metadata.modelInfo still apply (handled in priceCall).
   if (providerType === LlmProviderType.OLLAMA) return null;
+  // The vendor's own published list, when its profile has one. Such a
+  // vendor is never priced from anybody else's table either: a model it
+  // does not list stays unpriced.
+  if (providerProfile(providerType)?.prices) {
+    const listed = vendorListPrice(providerType, model);
+    return listed ? { input: listed.inPerMTok / 1000, output: listed.outPerMTok / 1000, currency: listed.currency } : null;
+  }
   // Hosted open-model vendors serve the same model ids as each other and
   // as the model authors, at their own rates. Never price them from a
   // vendor table via the fallback ('deepseek-v3' on Novita is not billed
@@ -891,10 +1006,10 @@ export function getDefaultModelPricing(
   if (HOSTED_OPEN_MODEL_TYPES.has(providerType)) return null;
   const rules = DEFAULT_MODEL_PRICING[providerType] ?? [];
   for (const rule of rules) {
-    if (model.includes(rule.match)) return { input: rule.input, output: rule.output };
+    if (model.includes(rule.match)) return { input: rule.input, output: rule.output, currency: BASE_CURRENCY };
   }
   for (const rule of GLOBAL_PRICING_FALLBACK) {
-    if (model.includes(rule.match)) return { input: rule.input, output: rule.output };
+    if (model.includes(rule.match)) return { input: rule.input, output: rule.output, currency: BASE_CURRENCY };
   }
   return null;
 }

@@ -18,9 +18,15 @@ import { ToolCall } from '../../entities/message.entity';
 import { ToolExecutorService, ToolExecutionOptions } from '../tools/tool-executor.service';
 import { ChatRequest, ChatResponse } from './dto/llm-providers.dto';
 import { safeErrorBody, safeErrorMessage } from './llm-providers.service';
-import { LlmModelsHelper } from './llm-models.helper';
+import { LlmModelsHelper, priceWith } from './llm-models.helper';
 import { DefaultModelResolver } from './default-model.resolver';
-import { ModelNotFoundError, ProviderOutOfCreditsError, isModelNotFoundResponse, isOutOfCredits, isOutOfCreditsResponse, vendorMessage } from './model-errors';
+import { ModelNotFoundError, ProviderOutOfCreditsError, isModelNotFoundResponse, isOutOfCredits, isOutOfCreditsResponse, retryAfterMs, vendorMessage } from './model-errors';
+import { Charge, chargeCosts, usdPart } from '../../common/money';
+import { assertCostGates, gateCurrencies } from '../../common/cost-caps';
+import { getRequestContext } from '../../common/request-context';
+
+/** The longest a vendor's Retry-After may ask a call to wait before it is retried, rather than failed. */
+export const MAX_RETRY_AFTER_MS = 20_000;
 import { batchAsync } from '../../common/utils/batch-async';
 
 /**
@@ -39,7 +45,7 @@ import {
 import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
 import { LlmProviderSecretsHelper } from './llm-provider-secrets.helper';
 import { assertModelAllowed } from './allowed-models';
-import { preferredBinding, providerProfile } from './provider-profile';
+import { connectFieldErrors, preferredBinding, providerProfile } from './provider-profile';
 import { MessageAttachmentResolver } from './message-attachments.resolver';
 import { OutputLimitResolver } from './output-limit';
 import { type ActingAs, type ExecutionPrincipal, asPrincipal, userPrincipal } from '../../common/authorization/execution-access.service';
@@ -105,7 +111,7 @@ export class LlmChatRunnerHelper {
     }
     const { routing, ...plain } = request;
     const acting = principal ?? asPrincipal(session.userId ?? null);
-    const plan = await this.router.plan(organizationId, routing, acting);
+    const plan = await this.router.plan(organizationId, this.routingWithinLimits(routing ?? {}), acting);
     if (plan.candidates.length === 0) throw new NoRouteError(plan.rejected);
 
     const tried: Array<{ modelId: string; reason: string }> = [];
@@ -149,7 +155,7 @@ export class LlmChatRunnerHelper {
     if (!this.router) {
       throw new BadRequestException({ code: 'ROUTING_UNAVAILABLE', message: 'Model routing is not available in this deployment' });
     }
-    const plan = await this.router.plan(organizationId, request.routing ?? {}, principal);
+    const plan = await this.router.plan(organizationId, this.routingWithinLimits(request.routing ?? {}), principal);
     if (plan.candidates.length === 0) throw new NoRouteError(plan.rejected);
     return { provider: plan.candidates[0].provider, candidate: plan.candidates[0], rejected: plan.rejected };
   }
@@ -286,8 +292,14 @@ export class LlmChatRunnerHelper {
         // A retired or mistyped model id is not transient: surface it as
         // a typed error the scheduler and UI can act on, forget any
         // cached default so the next call re-asks the vendor, and mark
-        // the model unavailable so no list offers it again.
-        if (isModelNotFoundResponse(statusCode, error.response?.data || error.response?.body)) {
+        // the model unavailable so no list offers it again. A vendor whose
+        // profile says it answers an unknown model with a 401 is asked for
+        // its list once: a key that can list models, in a list without
+        // this one, refused the model and not the key.
+        if (
+          isModelNotFoundResponse(statusCode, error.response?.data || error.response?.body) ||
+          (await this.refusedTheModelNotTheKey(provider, request.model, statusCode))
+        ) {
           this.defaultModels.invalidate(provider.id);
           const notFound = new ModelNotFoundError(
             request.model ?? provider.configuration?.model ?? 'unknown',
@@ -306,7 +318,7 @@ export class LlmChatRunnerHelper {
         // until it is topped up. Take them out of the lists with that
         // reason (the readiness rule), and surface a typed error whose
         // words say so, instead of retrying a 429 insufficient_quota.
-        if (isOutOfCreditsResponse(statusCode, error.response?.data || error.response?.body) || isOutOfCredits(error)) {
+        if (isOutOfCreditsResponse(statusCode, error.response?.data || error.response?.body, provider.type) || isOutOfCredits(error, provider.type)) {
           const noCredits = new ProviderOutOfCreditsError(
             provider.id,
             provider.type,
@@ -323,7 +335,12 @@ export class LlmChatRunnerHelper {
           error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT';
 
         if (isRetryable && attempt < maxRetries) {
-          const delay = backoffDelays[attempt] || 3000;
+          // The vendor's own Retry-After wins over our backoff. One that
+          // asks for longer than a call may wait is not retried here: the
+          // caller gets the 429 now rather than a timeout later.
+          const asked = [429, 503].includes(statusCode) ? retryAfterMs(error.response?.headers) : undefined;
+          if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) throw error;
+          const delay = asked ?? backoffDelays[attempt] ?? 3000;
           this.logger.warn(`Retrying LLM call after ${delay}ms (attempt ${attempt + 2}/${maxRetries + 1})`);
           await this.sleep(delay);
           continue;
@@ -339,7 +356,33 @@ export class LlmChatRunnerHelper {
   }
 
   /**
+   * Refuse, before anything is sent, a model priced in a currency no
+   * spending limit of this scope covers (common/cost-caps.ts: a run's or a
+   * channel's limits). An unpriced model passes, as it always has. Called
+   * on every path that reaches a vendor, streaming included.
+   */
+  assertPricedWithinLimits(provider: LlmProvider, model: string | undefined): void {
+    const gates = getRequestContext()?.costGates;
+    if (!gates?.length) return;
+    const wanted = model || provider.configuration?.model || provider.name;
+    const currency = typeof this.modelsHelper.pricedCurrency === 'function' ? this.modelsHelper.pricedCurrency(provider, model) : null;
+    assertCostGates(wanted, currency, gates);
+  }
+
+  /** A routing policy narrowed to the currencies this scope's spending limits allow. */
+  routingWithinLimits<T extends Record<string, any>>(routing: T): T {
+    const allowed = gateCurrencies(getRequestContext()?.costGates);
+    return allowed ? { ...routing, allowedCurrencies: allowed } : routing;
+  }
+
+  /**
    * Dispatch call to the appropriate provider-specific method.
+   *
+   * The call is priced in the currency its price is in (priceCall). The
+   * response's `cost` is the USD part, kept for the older dollar columns;
+   * `charge` is the full price and `costs` the same as a per-currency map,
+   * which is what every total adds up (common/money.ts). Nothing here
+   * writes a total: the caller adds the response to its own.
    */
   async dispatchProviderCall(
     provider: LlmProvider,
@@ -348,12 +391,30 @@ export class LlmChatRunnerHelper {
     tools: Tool[],
     startTime: number,
   ): Promise<ChatResponse> {
+    this.assertPricedWithinLimits(provider, request.model);
+    let charge: Charge | undefined;
     // Price the call on the model that actually goes on the wire
     // (requireModel: request.model wins over the provider's configured
     // one), not on whatever the provider row is configured with. A routed
     // call and an llm_call node both name their own model here.
-    const costFn = (p: LlmProvider, inputTokens: number, outputTokens: number) =>
-      this.modelsHelper.calculateProviderCost(p, inputTokens, outputTokens, request.model);
+    const costFn = (p: LlmProvider, inputTokens: number, outputTokens: number) => {
+      charge = priceWith(this.modelsHelper, p, inputTokens, outputTokens, request.model);
+      return usdPart(charge);
+    };
+    const response = await this.dispatchPriced(provider, request, session, tools, startTime, costFn);
+    if (charge) response.charge = charge;
+    response.costs = chargeCosts(charge ?? { amount: response.cost || 0, currency: 'USD' });
+    return response;
+  }
+
+  private async dispatchPriced(
+    provider: LlmProvider,
+    request: ChatRequest,
+    session: Conversation,
+    tools: Tool[],
+    startTime: number,
+    costFn: (p: LlmProvider, inputTokens: number, outputTokens: number) => number,
+  ): Promise<ChatResponse> {
     // One implementation per protocol, shared by every vendor that speaks
     // it. This replaced a list of twenty-odd case labels that had to be
     // edited by hand for each new vendor, which is how AWS_BEDROCK ended
@@ -395,6 +456,27 @@ export class LlmChatRunnerHelper {
         return callCustomProvider(provider, request, session, tools, startTime);
       default:
         throw new BadRequestException(`Unsupported LLM provider type: ${provider.type}`);
+    }
+  }
+
+  /**
+   * For a vendor whose profile says it answers an unknown model with a 401
+   * (`unknownModelStatus`), whether this 401 refused the model rather than
+   * the key: the key still lists models, and the model is not among them.
+   * One listing call, made only on such a 401.
+   */
+  async refusedTheModelNotTheKey(provider: LlmProvider, model: string | undefined, statusCode: number): Promise<boolean> {
+    if (!model || statusCode !== 401) return false;
+    if (providerProfile(provider.type)?.unknownModelStatus !== 401) return false;
+    try {
+      // fetchModelsFromProvider answers an empty list when the key is
+      // refused, so an empty list says nothing about the model.
+      const listed = await this.modelsHelper.fetchModelsFromProvider(provider);
+      if (listed.length === 0) return false;
+      const wanted = model.toLowerCase();
+      return !listed.some((m) => m.id.toLowerCase() === wanted);
+    } catch {
+      return false;
     }
   }
 
@@ -563,27 +645,24 @@ export class LlmChatRunnerHelper {
         break;
 
       case LlmProviderType.AZURE_AI_FOUNDRY:
-        // `model` is the customer's deployment name on this surface, so a
-        // resource with no deployment named cannot be called at all.
-        if (!config.apiKey || !config.azure?.resourceName || !config.azure?.deploymentName) {
-          throw new BadRequestException(
-            'Azure AI Foundry provider requires API key, resource name, and deployment name',
-          );
+      case LlmProviderType.AZURE_OPENAI:
+        // `model` is the customer's deployment name on these surfaces, so
+        // a resource with no deployment named cannot be called at all. The
+        // resource and that name are connect fields (provider-profile).
+        if (!config.apiKey) {
+          throw new BadRequestException(`${type === LlmProviderType.AZURE_OPENAI ? 'Azure OpenAI' : 'Azure AI Foundry'} provider requires an API key`);
         }
+        this.assertConnectFields(type, config);
         break;
 
       case LlmProviderType.RUNPOD:
         // Every RunPod URL carries an endpoint: a public catalog slug
         // (nothing to deploy) or the customer's own serverless endpoint id.
-        // There is no shared base without one.
+        // There is no shared base without one (a connect field).
         if (!config.apiKey) {
           throw new BadRequestException('RunPod provider requires an API key');
         }
-        if (!config.runpod?.endpointId) {
-          throw new BadRequestException(
-            'RunPod provider requires an endpoint: a public model slug (e.g. gpt-oss-120b) or your own endpoint id',
-          );
-        }
+        this.assertConnectFields(type, config);
         break;
 
       case LlmProviderType.VERTEX_AI:
@@ -596,9 +675,7 @@ export class LlmChatRunnerHelper {
             'Vertex AI provider requires a Google Cloud service-account JSON key as its credential',
           );
         }
-        if (!config.vertex?.projectId) {
-          throw new BadRequestException('Vertex AI provider requires a Google Cloud project id');
-        }
+        this.assertConnectFields(type, config);
         if (!config.model) {
           throw new BadRequestException(
             'Vertex AI provider requires a model (e.g. google/gemini-3.5-flash): this surface serves no model list to choose from',
@@ -634,24 +711,14 @@ export class LlmChatRunnerHelper {
         break;
       }
 
-      case LlmProviderType.AZURE_OPENAI:
-        // The deployment name is the `model` on the /openai/v1 surface, so
-        // it is still required: it is what a call actually names.
-        if (!config.apiKey || !config.azure?.resourceName || !config.azure?.deploymentName) {
-          throw new BadRequestException('Azure OpenAI provider requires API key, resource name, and deployment name');
-        }
-        break;
-
       case LlmProviderType.AWS_BEDROCK:
-        // Region selects the host and the model set; the Bedrock API key is
-        // the bearer token on the OpenAI-compatible surface. Requiring the
-        // key here is new: before this change Bedrock validated with a
-        // region alone, and then had no dispatch path at all, so a provider
-        // saved cleanly and every chat through it threw "Unsupported LLM
-        // provider type".
-        if (!config.bedrock?.region) {
-          throw new BadRequestException('AWS Bedrock provider requires region');
-        }
+        // Region selects the host and the model set (a connect field); the
+        // Bedrock API key is the bearer token on the OpenAI-compatible
+        // surface. Requiring the key here is new: before this change
+        // Bedrock validated with a region alone, and then had no dispatch
+        // path at all, so a provider saved cleanly and every chat through
+        // it threw "Unsupported LLM provider type".
+        this.assertConnectFields(type, config);
         if (!config.apiKey) {
           throw new BadRequestException('AWS Bedrock provider requires a Bedrock API key');
         }
@@ -662,6 +729,34 @@ export class LlmChatRunnerHelper {
           throw new BadRequestException('Custom provider requires API URL');
         }
         break;
+
+      default: {
+        // Every other vendor is a profile row: it needs a key, and its
+        // connect fields (an account's product id, a deployment's id and
+        // zone) present and well formed. Read off the row, so a new vendor
+        // needs no case here. Straitly lands here too: it is a bearer
+        // aggregator, so saving it without a key is refused like every
+        // other keyed vendor (it was the one keyed vendor that was not).
+        const profile = providerProfile(type);
+        if (!profile) break;
+        if (!config.apiKey) {
+          throw new BadRequestException(`${profile.displayName} provider requires an API key`);
+        }
+        this.assertConnectFields(type, config);
+        break;
+      }
     }
+  }
+
+  /**
+   * The provider's connect fields (provider-profile connectFields), checked
+   * the one way for every vendor: the first thing wrong, in the words the
+   * form shows. A value that would go into the base address must match its
+   * field's pattern, so a configuration cannot point the key at a host the
+   * vendor does not own.
+   */
+  private assertConnectFields(type: LlmProviderType, config: LlmProviderConfig): void {
+    const [first] = connectFieldErrors(type, config as Record<string, any>);
+    if (first) throw new BadRequestException(first.message);
   }
 }

@@ -61,7 +61,7 @@ export class SessionManager {
   /**
    * Update fields on an existing session.
    */
-  update(sessionId: string, patch: Partial<Pick<Session, 'conversationId' | 'activeRunId' | 'abortController' | 'userMode'>>): void {
+  update(sessionId: string, patch: Partial<Pick<Session, 'agentId' | 'mode' | 'conversationId' | 'activeRunId' | 'abortController' | 'userMode'>>): void {
     const session = this.sessions.get(sessionId);
     if (!session) return;
     Object.assign(session, patch);

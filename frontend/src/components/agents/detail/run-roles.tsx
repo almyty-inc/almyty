@@ -16,7 +16,7 @@ import type { AutonomousStrategyKey, RoleCost, RolePurpose } from '@/types/agent
 import type { RouteAttribution } from '@/types/models'
 import { RoutingAttribution } from './routing-attribution'
 import { pluralized } from '@/lib/utils'
-import { costTitle, formatCost } from '@/lib/format'
+import { addCosts, costsOf, costsTitle, formatCosts } from '@/lib/format'
 
 function purposeLabel(purpose: string): string {
   return PURPOSE_LABELS[purpose as RolePurpose] ?? purpose
@@ -141,13 +141,16 @@ export function StepRoleLine({ step }: { step: AgentRunStep }) {
  */
 function unchargedChecks(run: AgentRun, roleCosts: Record<string, RoleCost>): RoleCost | null {
   if (roleCosts.answer_check) return null
-  const steps = (Array.isArray(run.steps) ? run.steps : []).filter((s) => s?.type === 'verify' && !s.role && (s.cost || 0) > 0)
+  const steps = (Array.isArray(run.steps) ? run.steps : []).filter((s) => s?.type === 'verify' && !s.role && Object.keys(costsOf(s)).length > 0)
   if (steps.length === 0) return null
+  // Per currency: a check priced in EUR is added to the EUR spend, never to the dollars.
+  const costs = steps.reduce<Record<string, number>>((sum, s) => addCosts(sum, costsOf(s)), {})
   return {
     name: 'Answer check',
     purpose: 'checker',
     calls: steps.length,
-    cost: steps.reduce((sum, s) => sum + (s.cost || 0), 0),
+    cost: costs.USD ?? 0,
+    costs,
     tokens: steps.reduce((sum, s) => sum + tokenCount(s.tokens as RoleCost['tokens']), 0),
   }
 }
@@ -188,7 +191,7 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
                 <td className="px-2 py-1.5">{purposeLabel(line?.purpose ?? '')}</td>
                 <td className="px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
                 <td className="px-2 py-1.5 text-right">{tokenCount(line?.tokens).toLocaleString()}</td>
-                <td className="px-2 py-1.5 text-right font-mono" title={costTitle(line?.cost)}>{formatCost(line?.cost)}</td>
+                <td className="px-2 py-1.5 text-right font-mono" title={costsTitle(line?.costs, line?.cost)}>{formatCosts(line?.costs, line?.cost)}</td>
               </tr>
             ))}
           </tbody>

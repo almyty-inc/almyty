@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
+import { Costs, spentCosts } from '../../common/money';
 
 import { AgentRun } from '../../entities/agent-run.entity';
 import { LlmProvidersService } from '../llm-providers/llm-providers.service';
@@ -57,6 +58,8 @@ export interface ContextSummaryCache {
 export interface CompactionResult {
   messages: any[];
   cost: number;
+  /** What summarizing spent, per currency (common/money.ts). */
+  costs?: Costs;
   tokens: number;
   /** A summary is in the context (folded this step or earlier). */
   compacted: boolean;
@@ -232,6 +235,7 @@ export class AgentContextCompactor {
     // from wake to wake, grew without end. Truncation keeps one running count.
     let newText: string;
     let cost = 0;
+    let costs: Costs = {};
     let tokens = 0;
 
     if (strategy === 'truncate') {
@@ -248,6 +252,7 @@ export class AgentContextCompactor {
         );
         newText = summary.text;
         cost = summary.cost;
+        costs = summary.costs;
         tokens = summary.tokens;
       } catch (err: any) {
         this.logger.warn(
@@ -267,7 +272,7 @@ export class AgentContextCompactor {
     };
     run.workingMemory = { ...(run.workingMemory || {}), contextSummary: newCache };
 
-    return { messages: render(newCache), cost, tokens, compacted: true, folded: toCompact.length };
+    return { messages: render(newCache), cost, costs, tokens, compacted: true, folded: toCompact.length };
   }
 
   /**
@@ -329,7 +334,7 @@ export class AgentContextCompactor {
     organizationId: string,
     userId: string | ExecutionPrincipal | undefined,
     signal?: AbortSignal,
-  ): Promise<{ text: string; cost: number; tokens: number }> {
+  ): Promise<{ text: string; cost: number; costs: Costs; tokens: number }> {
     const providerId = config.providerId;
     if (!providerId) {
       throw new Error('compaction has no providerId (and agent provider was not supplied)');
@@ -374,6 +379,6 @@ export class AgentContextCompactor {
     );
 
     const text = response?.message?.content?.trim() || priorSummary || '[summary unavailable]';
-    return { text, cost: response?.cost || 0, tokens: response?.usage?.totalTokens || 0 };
+    return { text, cost: response?.cost || 0, costs: spentCosts(response), tokens: response?.usage?.totalTokens || 0 };
   }
 }

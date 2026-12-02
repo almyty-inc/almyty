@@ -11,46 +11,75 @@ export function baseUrlSupported(type: string | undefined | null): type is 'olla
 }
 
 /**
- * Structural configuration a provider needs before it can be called at all:
- * a region, a project, a resource, an endpoint. These are NOT secrets - they
- * are what makes the base URL resolvable - and without them the backend
- * rejects the save. AWS Bedrock and Azure OpenAI were both selectable in the
- * create dialog with no field for theirs, so neither could ever be created.
+ * A value connecting a provider asks for, as the server describes it
+ * (GET /llm-providers/provider-types `fields`): a region, a resource and
+ * the model's name in it, a project, an endpoint, an account's product
+ * id, a deployment's id and zone, a proxy address. These are NOT secrets;
+ * they are what makes the provider's address resolvable. The connect form
+ * and a provider's page render them as given, and the server checks the
+ * same rules, so a new provider needs no form code here.
  */
-export const STRUCTURAL_FIELDS: Record<string, Array<{
-  name: 'region' | 'resourceName' | 'deploymentName' | 'projectId' | 'location' | 'endpointId'
+export interface ProviderConfigField {
+  /** Where the value goes in the configuration, dotted ('infomaniak.productId'), or 'apiUrl'. */
+  path: string
   label: string
-  placeholder: string
-  required: boolean
+  placeholder?: string
   hint?: string
-}>> = {
-  aws_bedrock: [
-    { name: 'region', label: 'AWS region', placeholder: 'us-east-1', required: true,
-      hint: 'Selects the bedrock-runtime host and which models are available there.' },
-  ],
-  azure_openai: [
-    { name: 'resourceName', label: 'Resource name', placeholder: 'my-openai-resource', required: true },
-    { name: 'deploymentName', label: 'Model name in Azure', placeholder: 'gpt-4o', required: true,
-      hint: 'The name you gave the model when you set it up in Azure. Calls use it as the model.' },
-  ],
-  azure_ai_foundry: [
-    { name: 'resourceName', label: 'Resource name', placeholder: 'my-foundry-resource', required: true },
-    { name: 'deploymentName', label: 'Model name in Azure', placeholder: 'deepseek-v3', required: true,
-      hint: 'The name you gave the model when you set it up in Azure. Calls use it as the model.' },
-  ],
-  vertex_ai: [
-    { name: 'projectId', label: 'Google Cloud project ID', placeholder: 'my-project-123', required: true },
-    { name: 'location', label: 'Location', placeholder: 'global', required: false,
-      hint: 'global (default) or a region such as us-central1.' },
-  ],
-  runpod: [
-    { name: 'endpointId', label: 'Endpoint', placeholder: 'gpt-oss-120b', required: true,
-      hint: 'A public model slug (ready to use as is) or your own serverless endpoint id.' },
-  ],
+  required: boolean
+  options?: Array<{ value: string; label: string }>
+  /** What a value must look like (a regular expression's source). */
+  pattern?: string
+  /** Said when a required value is missing. */
+  missingMessage?: string
+  /** Said when a value does not match `pattern`. */
+  invalidMessage?: string
 }
 
-export function structuralFieldsFor(type: string | undefined | null) {
-  return (type && STRUCTURAL_FIELDS[type]) || []
+/** The fields' values as configuration: dotted paths nested, blanks left out. */
+export function configFromFields(values: Record<string, string | undefined>): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const [path, raw] of Object.entries(values)) {
+    const value = typeof raw === 'string' ? raw.trim() : ''
+    if (!value) continue
+    const parts = path.split('.')
+    let at = out
+    parts.slice(0, -1).forEach((p) => {
+      at[p] = at[p] && typeof at[p] === 'object' ? at[p] : {}
+      at = at[p]
+    })
+    at[parts[parts.length - 1]] = value
+  }
+  return out
+}
+
+/** The fields' current values in a stored configuration, keyed by path ('' when unset). */
+export function fieldValuesFromConfig(fields: ProviderConfigField[], configuration: Record<string, any> | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const f of fields) {
+    const value = f.path.split('.').reduce<any>((acc, part) => (acc == null ? acc : acc[part]), configuration ?? {})
+    out[f.path] = typeof value === 'string' ? value : ''
+  }
+  return out
+}
+
+/**
+ * What is wrong with the fields' values, as form errors keyed by path: a
+ * required value missing, or a value not in the form its field asks for.
+ * The server applies the same rules (connectFieldErrors).
+ */
+export function profileFieldErrors(fields: ProviderConfigField[], values: Record<string, string | undefined>): Record<string, string> {
+  const errors: Record<string, string> = {}
+  for (const f of fields) {
+    const value = values[f.path]?.trim() ?? ''
+    if (!value) {
+      if (f.required) errors[f.path] = f.missingMessage ?? `Add the ${f.label.toLowerCase()}.`
+      continue
+    }
+    if (f.pattern && !new RegExp(f.pattern).test(value)) {
+      errors[f.path] = f.invalidMessage ?? `${f.label} is not in the expected form.`
+    }
+  }
+  return errors
 }
 
 /** Shown under every Base URL field: the server refuses private hosts unless told otherwise. */
@@ -86,27 +115,12 @@ export const createProviderSchema = z.object({
   // Set when the user picked a saved key in Credentials instead of pasting
   // one; the backend resolves the secret from it.
   credentialId: z.string().optional(),
-  // Structural configuration (see STRUCTURAL_FIELDS). Flat on the form,
-  // nested into configuration.{bedrock,azure,vertex,runpod} on submit.
-  region: z.string().optional(),
-  resourceName: z.string().optional(),
-  deploymentName: z.string().optional(),
-  projectId: z.string().optional(),
-  location: z.string().optional(),
-  endpointId: z.string().optional(),
   // Vertex takes a service-account JSON key rather than an API key, and a
   // model must be named because that surface serves no model list.
   model: z.string().optional(),
 }).superRefine((data, ctx) => {
   if (data.type === 'custom' && !isHttpUrl(data.apiUrl)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter the server URL, starting with http:// or https://', path: ['apiUrl'] })
-  }
-  // Every structural field the chosen type marks required. Without this the
-  // form submits, the backend rejects it, and the user sees a bare 400.
-  for (const field of structuralFieldsFor(data.type)) {
-    if (field.required && !(data as Record<string, any>)[field.name]?.trim()) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field.label} is required`, path: [field.name] })
-    }
   }
   if (data.type === 'vertex_ai' && !data.model?.trim()) {
     ctx.addIssue({
@@ -166,6 +180,8 @@ function pastedKey(value: unknown): string | undefined {
 type ProviderCreateInput = CreateProviderFormData & {
   visibility?: 'private' | 'team' | 'org'
   teamId?: string | null
+  /** Values for the provider's profile fields, already nested (configFromFields). */
+  profileConfig?: Record<string, any>
 }
 
 export function buildProviderCreateBody(data: ProviderCreateInput): Record<string, any> {
@@ -173,15 +189,6 @@ export function buildProviderCreateBody(data: ProviderCreateInput): Record<strin
   const apiKey = credentialId ? undefined : pastedKey(data.apiKey)
   const usageApiKey = pastedKey(data.usageApiKey)
   const trimmed = (value?: string) => (value?.trim() ? value.trim() : undefined)
-  // Structural config, nested the way the entity reads it.
-  const bedrock = trimmed(data.region) ? { region: trimmed(data.region) } : undefined
-  const azure = trimmed(data.resourceName) || trimmed(data.deploymentName)
-    ? { resourceName: trimmed(data.resourceName), deploymentName: trimmed(data.deploymentName) }
-    : undefined
-  const vertex = trimmed(data.projectId) || trimmed(data.location)
-    ? { projectId: trimmed(data.projectId), location: trimmed(data.location) }
-    : undefined
-  const runpod = trimmed(data.endpointId) ? { endpointId: trimmed(data.endpointId) } : undefined
   return {
     name: data.name,
     type: data.type,
@@ -198,10 +205,9 @@ export function buildProviderCreateBody(data: ProviderCreateInput): Record<strin
       // Admin-scoped usage/cost API key, only when one was typed.
       ...(usageApiKey && { usageApiKey }),
       ...(trimmed(data.model) && { model: trimmed(data.model) }),
-      ...(bedrock && { bedrock }),
-      ...(azure && { azure }),
-      ...(vertex && { vertex }),
-      ...(runpod && { runpod }),
+      // What the provider's fields asked for (configFromFields), nested
+      // the way the server reads it (bedrock.region, azure.resourceName...).
+      ...(data.profileConfig ?? {}),
     },
   }
 }
@@ -221,6 +227,8 @@ export interface ProviderUpdateFormData {
   /** Sent only when the picker changed: 'private' (just me), a team, or org-wide. */
   visibility?: 'private' | 'team' | 'org'
   teamId?: string | null
+  /** The provider's field values, already nested (configFromFields); replaces what is stored under each top-level key. */
+  profileConfig?: Record<string, any>
 }
 
 /**
@@ -246,6 +254,7 @@ export function buildProviderUpdateBody(data: ProviderUpdateFormData): Record<st
       ...(apiUrl && { apiUrl }),
       ...(apiKey && { apiKey }),
       ...(usageApiKey && { usageApiKey }),
+      ...(data.profileConfig ?? {}),
     },
   }
 }
@@ -288,6 +297,10 @@ export type LlmProviderType =
   | 'digitalocean'
   | 'runpod'
   | 'modal'
+  | 'hetzner'
+  | 'infomaniak'
+  | 'exoscale'
+  | 'privatemode'
   | 'custom'
 
 export type LlmProviderStatus = 'active' | 'inactive' | 'error' | 'configuring'

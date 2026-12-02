@@ -106,6 +106,7 @@ describe('a quirk is a field, not a reason to exclude a vendor', () => {
     expect(profileAuthHeaders(providerProfile(LlmProviderType.OPENROUTER)!, 'k')).toMatchObject({
       Authorization: 'Bearer k',
       'X-OpenRouter-Title': 'almyty',
+      'X-OpenRouter-Categories': 'general-chat,personal-agent',
     });
   });
 

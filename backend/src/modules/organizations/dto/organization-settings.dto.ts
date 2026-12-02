@@ -82,6 +82,7 @@ export const ADMIN_WRITABLE_SETTINGS: readonly string[] = Object.freeze([
   'defaultRouting',
   'egressAllowlist',
   'allowUserScopedConnections',
+  'currency',
 ]);
 
 /** Keys of a settings patch an admin may not write; empty when it is clean. */
@@ -108,6 +109,10 @@ function settingsViolations(value: unknown): string[] {
   if (value == null || typeof value !== 'object') return [];
   const v = value as Record<string, unknown>;
   const problems = [...routingPolicyViolations(v.defaultRouting), ...egressAllowlistViolations(v.egressAllowlist)];
+  // The organization's currency: an ISO 4217 code, three capital letters.
+  if (v.currency !== undefined && v.currency !== null && !(typeof v.currency === 'string' && /^[A-Z]{3}$/.test(v.currency))) {
+    problems.push('settings.currency must be a three-letter currency code, such as USD or EUR');
+  }
   const allow = v.allowUserScopedConnections;
   if (allow !== undefined && allow !== null && typeof allow !== 'boolean') {
     problems.push('settings.allowUserScopedConnections must be a boolean');

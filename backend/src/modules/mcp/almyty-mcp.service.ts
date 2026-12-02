@@ -81,6 +81,7 @@ import { ManagementOperationsService } from './management/management-operations.
 import { ManagementRouteInvoker } from './management/route-invoker.service';
 import { CURATED_AUTHORIZATION, CURATED_PARAMS, CURATED_TOOL_ROUTES } from './management/management-operations';
 import { secretArgumentPaths, secretRefusal } from './management/secret-arguments';
+import { costsOf } from '../../common/money';
 
 /**
  * Arguments of a curated tool that are an agent's own input, handed to the
@@ -247,7 +248,7 @@ const TOOLS = [
   // ── Organization ──
   { name: 'list_org_members', description: 'Members of the calling organization with their roles (owner, admin, member, viewer) and join dates — useful for picking a grant principal or an approver. Read-only: invites, role changes and removals are the operations members.invite, members.revoke_invite, members.update_role and members.remove.', inputSchema: { type: 'object', properties: {} } },
   // ── Cost governance ──
-  { name: 'list_budgets', description: 'Spend budgets: the cents ceiling per period, optionally scoped to one agent or one provider, and whether a breach only warns (warn_log) or rejects the run (reject). An organization with no rows here has no cost ceiling at all.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'list_budgets', description: 'Spend budgets: the ceiling per period in cents of the currency of the budget (it counts spend in that currency only), optionally scoped to one agent or one provider, and whether a breach only warns (warn_log) or rejects the run (reject). An organization with no rows here has no cost ceiling at all.', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_spend', description: 'Actual spend for the current period: total cents, a timeseries and a per-agent breakdown. period=month (default) or day.', inputSchema: { type: 'object', properties: { period: { type: 'string', enum: ['day', 'month'] }, granularity: { type: 'string', enum: ['day', 'week', 'month'], description: 'Timeseries bucket. Default day.' } } } },
   // ── Analytics + monitoring (organization-scoped) ──
   { name: 'get_analytics', description: 'One organization-scoped report. overview: counts and recent activity. tools / gateways / models: usage per entity over a timeframe. agent_runs: run outcomes, duration and cost over the last 7 days. routing_failures: per agent, the share of requests where every model tried failed (a ceiling on what any routing change could win) — reported as a number only once there are enough comparable requests, else flagged not reportable. alerts: open monitoring alerts. Platform-wide metrics sit behind a platform-admin token and are not reachable from here.', inputSchema: { type: 'object', properties: { report: { type: 'string', enum: ['overview', 'tools', 'gateways', 'models', 'agent_runs', 'routing_failures', 'alerts'] }, timeframe: { type: 'string', description: 'tools / gateways / models only, e.g. 24h, 7d, 30d. Default 7d.' }, days: { type: 'number', description: 'routing_failures only: window in days, 1-90. Default 30.' } }, required: ['report'] } },
@@ -520,6 +521,7 @@ export class AlmytyMcpService {
         nodeResults: execution.nodeResults ?? null,
         executionTimeMs: execution.executionTime ?? null,
         totalCost: execution.totalCost ?? null,
+        costs: costsOf(execution),
         totalTokens: execution.totalTokens ?? null,
       },
     };
@@ -1321,7 +1323,8 @@ export class AlmytyMcpService {
           total: rows.length,
           budgets: rows.map((b) => ({
             id: b.id, agentId: b.agentId, llmProviderId: b.llmProviderId,
-            periodType: b.periodType, limitCents: b.limitCents, behavior: b.behavior,
+            // limitCents is in cents of `currency`: a budget counts spend in its own currency only.
+            periodType: b.periodType, limitCents: b.limitCents, currency: b.currency ?? 'USD', behavior: b.behavior,
             softThresholdPct: b.softThresholdPct, active: b.active,
           })),
         };

@@ -2,6 +2,7 @@ import { Injectable, Logger, Inject, Optional, forwardRef } from '@nestjs/common
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { createHash } from 'crypto';
+import { Costs, spentCosts } from '../../common/money';
 
 import { AgentTemplateResolver, ExecutionContext } from './agent-template-resolver';
 import { LlmProvidersService, ChatRequest, ChatResponse } from '../llm-providers/llm-providers.service';
@@ -59,7 +60,9 @@ import {
 
 export interface NodeExecutionResult {
   output: any;
+  /** USD spend, the older figure; `costs` is the spend per currency and wins where both are read (common/money.ts). */
   cost?: number;
+  costs?: Costs;
   tokens?: number;
   /**
    * The prompt/completion split behind `tokens`. Providers return it
@@ -749,6 +752,7 @@ export class AgentNodeExecutor {
     return {
       output: response.message.content || response.message,
       cost: response.cost || 0,
+      costs: spentCosts(response),
       tokens: response.usage?.totalTokens || 0,
       inputTokens: response.usage?.inputTokens || 0,
       outputTokens: response.usage?.outputTokens || 0,
@@ -869,6 +873,9 @@ export class AgentNodeExecutor {
 
     return {
       output: result.data,
+      // A tool that called a model (an LLM tool) says what it spent, per
+      // currency; the run adds it to its total like any other node's.
+      ...(result.metadata?.costs || result.metadata?.cost ? { cost: Number(result.metadata?.cost) || 0, costs: spentCosts({ cost: result.metadata?.cost, costs: result.metadata?.costs }) } : {}),
       executionTime,
       resolvedInput: { toolId, parameters: resolvedParams },
     };
@@ -1455,6 +1462,7 @@ export class AgentNodeExecutor {
         checkers: panel.checkers,
       },
       cost: panel.cost,
+      costs: panel.costs,
       tokens: panel.tokens,
       executionTime: Date.now() - startTime,
     };

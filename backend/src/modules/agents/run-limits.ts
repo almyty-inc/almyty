@@ -1,6 +1,27 @@
 import { Agent } from '../../entities/agent.entity';
 import { AgentRun } from '../../entities/agent-run.entity';
 import { Organization } from '../../entities/organization.entity';
+import { CostCap, capTrip, describeCapTrip, parseCap } from '../../common/cost-caps';
+import { costsOf, normaliseCurrency } from '../../common/money';
+
+/** The currency an organization works in: its setting, USD when unset. Caps without a currency of their own are in it, and "cheapest" ranks it first. */
+export function organizationCurrency(org?: Pick<Organization, 'settings'> | null): string {
+  return normaliseCurrency((org?.settings as any)?.currency);
+}
+
+/** The same, read by id through any entity manager; USD when it cannot be read. */
+export async function organizationCurrencyOf(
+  manager: { findOne: (...args: any[]) => Promise<any> } | null | undefined,
+  organizationId: string | null | undefined,
+): Promise<string> {
+  if (!manager || !organizationId) return normaliseCurrency(null);
+  try {
+    const org = await manager.findOne(Organization, { where: { id: organizationId }, select: { id: true, settings: true } });
+    return organizationCurrency(org ?? null);
+  } catch {
+    return normaliseCurrency(null);
+  }
+}
 
 /**
  * Run limits: the single set of ceilings that bound one agent run.
@@ -38,8 +59,21 @@ export interface RunLimitsInput {
   maxSteps?: number;
   /** Max total tokens across the run. */
   maxTokens?: number;
-  /** Max spend for the run, in cents of the organization's currency. */
+  /** Max spend for the run, in cents of the organization's currency (organizationCurrency). */
   maxCostCents?: number;
+  /**
+   * Max spend in other currencies, cents of each ({ EUR: 80 }). A run uses
+   * only models priced in a currency it has a limit for, so this is how an
+   * agent is allowed a model priced in another currency than the
+   * organization's (common/cost-caps.ts).
+   */
+  maxCostCentsByCurrency?: Record<string, number>;
+  /**
+   * Only these currencies, whatever the other scopes allow: what a nested
+   * run carries from the run that started it, so it cannot spend in a
+   * currency its parent has no limit for.
+   */
+  costCurrencies?: string[];
   /** Wall-clock timeout for the run. */
   maxDurationMs?: number;
   maxToolCalls?: number;
@@ -53,7 +87,12 @@ export interface RunLimitsInput {
 export interface ResolvedRunLimits {
   maxSteps: number;
   maxTokens: number;
+  /** The cost cap in `currency`, cents. The same number as costCap[currency]. */
   maxCostCents: number;
+  /** The organization's currency, which maxCostCents is in. */
+  currency?: string;
+  /** The cost cap per currency, cents of each. Optional for limits built by hand; costCapOf fills it in. */
+  costCap?: CostCap;
   maxDurationMs: number;
   maxToolCalls: number;
   maxRecursionDepth: number;
@@ -62,12 +101,19 @@ export interface ResolvedRunLimits {
   toolErrorFeedback: ToolErrorFeedback;
 }
 
+/** A resolved limit's cost cap per currency: its map, or for one built by hand, maxCostCents in its currency. */
+export function costCapOf(limits: Pick<ResolvedRunLimits, 'maxCostCents' | 'currency' | 'costCap'>): CostCap {
+  if (limits.costCap) return limits.costCap;
+  return { [normaliseCurrency(limits.currency)]: limits.maxCostCents };
+}
+
 /**
  * Applied when no scope specifies a value. These match the defaults
  * already in the codebase (maxSteps 50 from the agent_runs column,
  * toolErrorRetries 3 from tool-executor.service.ts) rather than
  * introducing new ones: churning an existing default would quietly
  * change behaviour for every agent that never configured a ceiling.
+ * The default cost cap is in the organization's currency only.
  */
 export const DEFAULT_RUN_LIMITS: ResolvedRunLimits = Object.freeze({
   maxSteps: 50,
@@ -145,6 +191,11 @@ export function organizationRunLimits(org?: Organization | null): RunLimitsInput
   if (steps !== undefined) limits.maxSteps = steps;
   const cost = typeof defaults.maxCostPerRun === 'number' ? defaults.maxCostPerRun : undefined;
   if (cost !== undefined && cost > 0) limits.maxCostCents = Math.floor(cost * 100);
+  // Limits in other currencies than the organization's, whole units of each.
+  const other = parseCap((defaults as any).maxCostPerRunByCurrency);
+  if (Object.keys(other).length > 0) {
+    limits.maxCostCentsByCurrency = Object.fromEntries(Object.entries(other).map(([code, units]) => [code, Math.floor(units * 100)]));
+  }
   return limits;
 }
 
@@ -211,6 +262,35 @@ export function resolveRunLimits(args: ResolveRunLimitsArgs = {}): ResolvedRunLi
     const wanted = candidates.length > 0 ? Math.min(...candidates) : DEFAULT_RUN_LIMITS[key];
     resolved[key] = Math.min(wanted, ceiling[key]);
   }
+
+  // The cost cap per currency (common/cost-caps.ts). maxCostCents is in
+  // the organization's currency, resolved above; a limit in another
+  // currency exists only where a scope names one, min-wins the same way.
+  // The operator's ceiling for a currency is RUN_LIMIT_MAX_COST_CENTS_<CODE>
+  // when set, else RUN_LIMIT_MAX_COST_CENTS: a ceiling on each currency's
+  // own limit, never a rate between currencies.
+  const currency = organizationCurrency(args.organization);
+  const env = args.env ?? process.env;
+  const ceilingIn = (code: string) => positiveInt(env[`${HARD_CEILING_ENV_KEYS.maxCostCents}_${code}`]) ?? ceiling.maxCostCents;
+  const cap: CostCap = {};
+  for (const scope of scopes) {
+    for (const [code, cents] of Object.entries(parseCap(scope.maxCostCentsByCurrency))) {
+      const n = Math.floor(cents);
+      cap[code] = code in cap ? Math.min(cap[code], n) : n;
+    }
+  }
+  const ownScoped = cap[currency];
+  resolved.maxCostCents = Math.min(ownScoped ?? resolved.maxCostCents, resolved.maxCostCents, ceilingIn(currency));
+  cap[currency] = resolved.maxCostCents;
+  for (const code of Object.keys(cap)) cap[code] = Math.min(cap[code], ceilingIn(code));
+  // A nested run's restriction: only the currencies its parent can hold.
+  const restrictions = scopes.map((s) => s.costCurrencies).filter((c): c is string[] => Array.isArray(c));
+  for (const allowed of restrictions) {
+    const codes = allowed.map((c) => normaliseCurrency(c));
+    for (const code of Object.keys(cap)) if (!codes.includes(code)) delete cap[code];
+  }
+  resolved.currency = currency;
+  resolved.costCap = cap;
 
   resolved.truncationPolicy =
     mostRestrictive(
@@ -286,21 +366,22 @@ export function stepsSpent(run: Pick<AgentRun, 'currentStep'> & { workingMemory?
 /**
  * Evaluate the ledger against the resolved ceilings.
  *
- * Unit note: `run.totalCost` accumulates `llmResponse.cost`, which
- * LlmProvidersService.calculateProviderCost returns in DOLLARS, while
- * `maxCostCents` is in cents. The x100 is deliberate; without it the
- * comparison silently allowed a 100x overrun.
+ * Cost: the run's spend per currency (`costs`, whole units) is held to
+ * the cost cap per currency (`costCap`, cents), each currency against its
+ * own limit (common/cost-caps.ts). Spend in a currency the cap has no
+ * limit for trips it: nothing could hold it.
  */
 export function checkRunLimits(
   run: Pick<
     AgentRun,
     'currentStep' | 'totalCost' | 'totalTokens' | 'createdAt'
-  > & { recursionDepth?: number; toolCallCount?: number; workingMemory?: Record<string, any> | null },
+  > & { costs?: Record<string, number> | null; recursionDepth?: number; toolCallCount?: number; workingMemory?: Record<string, any> | null },
   limits: ResolvedRunLimits,
   now: number = Date.now(),
 ): RunLimitTrip | null {
   if (stepsSpent(run) >= limits.maxSteps) return describeLimitTrip('MAX_STEPS_EXCEEDED');
-  if ((run.totalCost ?? 0) * 100 >= limits.maxCostCents) return describeLimitTrip('BUDGET_EXCEEDED');
+  const over = capTrip(costsOf(run), costCapOf(limits), { inclusive: true });
+  if (over) return { ...describeLimitTrip('BUDGET_EXCEEDED'), message: `${RUN_LIMIT_REASONS.BUDGET_EXCEEDED} (${describeCapTrip(over)})` };
   if (run.createdAt && now - new Date(run.createdAt).getTime() > limits.maxDurationMs) {
     return describeLimitTrip('TIMEOUT');
   }

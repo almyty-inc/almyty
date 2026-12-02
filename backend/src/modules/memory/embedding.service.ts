@@ -11,6 +11,7 @@ import {
 import { agentsExempting, ssrfSafeHttpAgent, ssrfSafeHttpsAgent } from '../../common/security/ssrf-safe-agent';
 import { LIMITS } from './canonical/canonical.constants';
 import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
+import { PROVIDER_PROFILES, ProtocolBinding, bindingBaseUrl, bindingFor, providerProfile } from '../llm-providers/provider-profile';
 
 /**
  * Sentinel model id recorded when the deterministic hash fallback
@@ -35,11 +36,14 @@ export interface EmbeddingResult {
   model: string;
   /** Raw model output dimensionality, BEFORE any padding to the pgvector column width. */
   dim: number;
-  provider: 'openai' | 'mistral' | 'ollama' | 'hash';
+  provider: string;
 }
 
 interface EmbeddingBackend {
-  provider: 'openai' | 'mistral' | 'ollama';
+  /** 'openai' | 'mistral' | 'ollama', or the provider type of a profile vendor. */
+  provider: string;
+  /** Set for a profile vendor: the embeddings binding the call goes through. */
+  binding?: ProtocolBinding;
   /** Default embedding model; overridable per provider via configuration.embeddingModel. */
   defaultModel: string;
   defaultBaseUrl: string;
@@ -105,8 +109,36 @@ const EMBEDDING_BACKENDS: Partial<Record<LlmProviderType, EmbeddingBackend>> = {
 const EMBEDDING_PROVIDER_PREFERENCE: LlmProviderType[] = [
   LlmProviderType.OPENAI,
   LlmProviderType.MISTRAL,
+  // Every vendor whose provider profile has an embeddings binding with a
+  // default model (Hetzner's BAAI/bge-m3, 1024-dim), in registry order.
+  ...PROVIDER_PROFILES.filter((p) => !!bindingFor(p, 'embeddings')?.defaultModel).map((p) => p.key),
   LlmProviderType.OLLAMA,
 ];
+
+/**
+ * The embedding backend a provider profile describes: its embeddings
+ * binding, OpenAI-shaped, with the binding's default model. Undefined for
+ * a vendor whose profile has no such binding.
+ */
+function profileEmbeddingBackend(type: LlmProviderType): EmbeddingBackend | undefined {
+  const profile = providerProfile(type);
+  const binding = profile ? bindingFor(profile, 'embeddings') : undefined;
+  if (!binding?.defaultModel) return undefined;
+  return {
+    provider: type,
+    defaultModel: binding.defaultModel,
+    defaultBaseUrl: binding.baseUrl,
+    path: binding.path,
+    requiresApiKey: true,
+    binding,
+    buildBody: (text, model) => ({ model, input: text }),
+    extractVector: (data) => data?.data?.[0]?.embedding,
+  };
+}
+
+function embeddingBackendFor(type: LlmProviderType): EmbeddingBackend | undefined {
+  return EMBEDDING_BACKENDS[type] ?? profileEmbeddingBackend(type);
+}
 
 @Injectable()
 export class EmbeddingService {
@@ -146,7 +178,7 @@ export class EmbeddingService {
     if (organizationId) {
       try {
         const provider = await this.getEmbeddingProvider(organizationId);
-        const backend = provider ? EMBEDDING_BACKENDS[provider.type] : undefined;
+        const backend = provider ? embeddingBackendFor(provider.type) : undefined;
         // Warm the org's DEK before the sync key read (no-op for non-KMS orgs).
         await this.envelopeCrypto.warmOrg(organizationId);
         const apiKey = provider?.getDecryptedApiKey();
@@ -216,6 +248,9 @@ export class EmbeddingService {
         ? base.slice(0, -3).replace(/(?<!\/)\/+$/, '')
         : base;
     }
+    // A profile vendor: its embeddings binding's base, filled from the
+    // configuration (a configured apiUrl wins, as it does for chat).
+    if (backend.binding) return bindingBaseUrl(backend.binding, provider.configuration ?? {});
     return configured || backend.defaultBaseUrl;
   }
 

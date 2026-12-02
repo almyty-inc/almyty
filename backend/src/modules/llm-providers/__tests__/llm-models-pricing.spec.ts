@@ -219,21 +219,21 @@ describe('Anthropic pricing rules', () => {
   const price = (model: string) => getDefaultModelPricing(model, LlmProviderType.ANTHROPIC);
 
   it('prices the current Claude 5 generation and Haiku 4.5', () => {
-    expect(price('claude-sonnet-5')).toEqual({ input: 0.002, output: 0.01 });
-    expect(price('claude-opus-5')).toEqual({ input: 0.005, output: 0.025 });
-    expect(price('claude-fable-5-1')).toEqual({ input: 0.01, output: 0.05 });
-    expect(price('claude-haiku-4-5-20251001')).toEqual({ input: 0.001, output: 0.005 });
+    expect(price('claude-sonnet-5')).toEqual({ input: 0.002, output: 0.01, currency: 'USD' });
+    expect(price('claude-opus-5')).toEqual({ input: 0.005, output: 0.025, currency: 'USD' });
+    expect(price('claude-fable-5-1')).toEqual({ input: 0.01, output: 0.05, currency: 'USD' });
+    expect(price('claude-haiku-4-5-20251001')).toEqual({ input: 0.001, output: 0.005, currency: 'USD' });
   });
 
   it('does not let the bare claude-opus-4 rule shadow the cheaper Opus 4.5+ snapshots', () => {
     for (const model of ['claude-opus-4-5', 'claude-opus-4-6', 'claude-opus-4-7-20260301', 'claude-opus-4-8']) {
-      expect(price(model)).toEqual({ input: 0.005, output: 0.025 });
+      expect(price(model)).toEqual({ input: 0.005, output: 0.025, currency: 'USD' });
     }
-    expect(price('claude-opus-4-1-20250805')).toEqual({ input: 0.015, output: 0.075 });
+    expect(price('claude-opus-4-1-20250805')).toEqual({ input: 0.015, output: 0.075, currency: 'USD' });
   });
 
   it('keeps the Sonnet 4.x rate for dated Sonnet 4 snapshots', () => {
-    expect(price('claude-sonnet-4-5')).toEqual({ input: 0.003, output: 0.015 });
+    expect(price('claude-sonnet-4-5')).toEqual({ input: 0.003, output: 0.015, currency: 'USD' });
   });
 });
 
@@ -265,7 +265,7 @@ describe('OpenAI-compatible inference hosts are priced by the feed, never the se
   it('a feed quote prices a hosted open model', () => {
     const feed = { lookup: jest.fn().mockReturnValue({ inPerMTok: 0.4, outPerMTok: 1.6, currency: 'USD', source: 'feed:litellm', fetchedAt: new Date() }) };
     const withFeed = new LlmModelsHelper(makeEnvelopeCryptoMock(), feed as any);
-    expect(withFeed.getModelPricing('deepseek-ai/DeepSeek-V3', LlmProviderType.NEBIUS)).toEqual({ input: 0.0004, output: 0.0016 });
+    expect(withFeed.getModelPricing('deepseek-ai/DeepSeek-V3', LlmProviderType.NEBIUS)).toEqual({ input: 0.0004, output: 0.0016, currency: 'USD' });
     expect(feed.lookup).toHaveBeenCalledWith(LlmProviderType.NEBIUS, 'deepseek-ai/DeepSeek-V3');
   });
 });

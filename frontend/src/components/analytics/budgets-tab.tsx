@@ -55,18 +55,26 @@ import { useOrganizationRole } from '@/hooks/use-organization-role'
 
 interface SpendSummary {
   totalCents: number
-  byAgent: Array<{ agentId: string; spentCents: number; runCount: number }>
+  otherCurrencyCents?: Record<string, number>
+  byAgent: Array<{ agentId: string; spentCents: number; runCount: number; otherCurrencyCents?: Record<string, number> }>
 }
 
-/** Period-to-date spend for whatever this budget is scoped to. */
-function spentForBudget(
-  budget: SpendBudget,
+/**
+ * Period-to-date spend for whatever this budget is scoped to, in the
+ * budget's own currency: spend in any other currency does not count
+ * against it, because nothing is converted.
+ */
+export function spentForBudget(
+  budget: Pick<SpendBudget, 'agentId' | 'periodType'> & { currency?: string },
   summaries: Partial<Record<SpendBudgetPeriod, SpendSummary | undefined>>,
 ): number | null {
   const summary = summaries[budget.periodType]
   if (!summary) return null
-  if (!budget.agentId) return summary.totalCents
-  return summary.byAgent?.find((a) => a.agentId === budget.agentId)?.spentCents ?? 0
+  const currency = (budget.currency || 'USD').toUpperCase()
+  const row = budget.agentId ? summary.byAgent?.find((a) => a.agentId === budget.agentId) : summary
+  if (!row) return 0
+  if (currency === 'USD') return 'totalCents' in row ? row.totalCents : row.spentCents
+  return row.otherCurrencyCents?.[currency] ?? 0
 }
 
 export function BudgetsTab() {
@@ -153,6 +161,8 @@ export function BudgetsTab() {
   })
 
   const budgets = budgetsQuery.data ?? []
+  /** The currency a budget is in, for its alerts; USD for one no longer listed. */
+  const budgetCurrencyOf = (budgetId: string) => budgets.find((b) => b.id === budgetId)?.currency ?? 'USD'
 
   return (
     <div className="space-y-6">
@@ -242,7 +252,7 @@ export function BudgetsTab() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right font-medium">
-                        {formatBudgetCents(b.limitCents)}
+                        {formatBudgetCents(b.limitCents, b.currency)}
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
                         {PERIOD_LABELS[b.periodType]}
@@ -274,7 +284,7 @@ export function BudgetsTab() {
                               data-testid={`budget-spent-${b.id}`}
                               className="text-xs text-muted-foreground"
                             >
-                              {formatBudgetCents(spent)} of {formatBudgetCents(b.limitCents)}
+                              {formatBudgetCents(spent, b.currency)} of {formatBudgetCents(b.limitCents, b.currency)}
                               {' '}({formatBudgetShare(spent, b.limitCents)})
                             </span>
                           </div>
@@ -312,6 +322,7 @@ export function BudgetsTab() {
       <AlertsCard
         query={alertsQuery}
         agentNames={agentNames}
+        budgetCurrencyOf={budgetCurrencyOf}
       />
 
       <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(null)}>
@@ -321,7 +332,7 @@ export function BudgetsTab() {
             <AlertDialogDescription>
               {deleting && (
                 <>
-                  {formatBudgetCents(deleting.limitCents)}{' '}
+                  {formatBudgetCents(deleting.limitCents, deleting.currency)}{' '}
                   {PERIOD_LABELS[deleting.periodType].toLowerCase()} for{' '}
                   {deleting.agentId
                     ? agentNames[deleting.agentId] ?? 'one agent'
@@ -359,6 +370,7 @@ export function BudgetsTab() {
 function AlertsCard({
   query,
   agentNames,
+  budgetCurrencyOf,
 }: {
   query: {
     data?: SpendAlert[]
@@ -368,9 +380,10 @@ function AlertsCard({
     refetch: () => void
   }
   agentNames: Record<string, string>
+  /** The currency each budget is in, so an alert reads in it. */
+  budgetCurrencyOf: (budgetId: string) => string
 }) {
   const alerts = query.data ?? []
-
   return (
     <div className="rounded-lg border bg-card">
       <div className="px-4 py-3 border-b flex items-center gap-2">
@@ -420,7 +433,7 @@ function AlertsCard({
                     </Badge>
                   </td>
                   <td className="px-4 py-3 text-right font-medium">
-                    {formatBudgetCents(a.spentCents)} of {formatBudgetCents(a.limitCents)}
+                    {formatBudgetCents(a.spentCents, budgetCurrencyOf(a.budgetId))} of {formatBudgetCents(a.limitCents, budgetCurrencyOf(a.budgetId))}
                   </td>
                 </tr>
               ))}
