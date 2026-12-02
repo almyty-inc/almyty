@@ -150,3 +150,47 @@ describe('agentsExempting', () => {
     expect(agentsExempting('gpu-1.internal')).not.toBe(agentsExempting('gpu-2.internal'));
   });
 });
+
+/**
+ * An exception for a private host is never one for the metadata service:
+ * the approved name may not be a metadata name, nor resolve to one.
+ */
+describe('agentsExempting keeps cloud metadata refused', () => {
+  const lookupOf = (agent: any) => agent.options.lookup as (h: string, o: any, cb: any) => void;
+  const run = (agent: any, host: string) =>
+    new Promise<{ err: any; address: any }>((resolve) => {
+      lookupOf(agent)(host, {}, (err: any, address: any) => resolve({ err, address }));
+    });
+  const resolvesTo = (address: string, family = 4) =>
+    (dns.lookup as unknown as jest.Mock).mockImplementation((_host: any, opts: any, cb: any) => {
+      const callback = typeof opts === 'function' ? opts : cb;
+      callback(null, address, family);
+    });
+  afterEach(() => (dns.lookup as unknown as jest.Mock).mockReset());
+
+  it.each(['169.254.169.254', '100.100.100.200', '192.0.0.192'])('refuses an approved name that resolves to %s', async (address) => {
+    resolvesTo(address);
+    const { err } = await run(agentsExempting('privatemode-proxy').httpAgent, 'privatemode-proxy');
+    expect(err?.code).toBe('ERR_SSRF_BLOCKED');
+  });
+
+  it('refuses an approved name that resolves to the IPv6 metadata address', async () => {
+    resolvesTo('fd00:ec2::254', 6);
+    const { err } = await run(agentsExempting('proxy.internal').httpsAgent, 'proxy.internal');
+    expect(err?.code).toBe('ERR_SSRF_BLOCKED');
+  });
+
+  it('refuses a metadata name even when it is the approved one, before DNS', async () => {
+    resolvesTo('10.0.0.5');
+    const { err } = await run(agentsExempting('metadata.google.internal').httpAgent, 'metadata.google.internal');
+    expect(err?.code).toBe('ERR_SSRF_BLOCKED');
+    expect(dns.lookup).not.toHaveBeenCalled();
+  });
+
+  it('still lets the approved name resolve into a private range', async () => {
+    resolvesTo('10.0.0.5');
+    const { err, address } = await run(agentsExempting('privatemode-proxy').httpAgent, 'privatemode-proxy');
+    expect(err).toBeNull();
+    expect(address).toBe('10.0.0.5');
+  });
+});

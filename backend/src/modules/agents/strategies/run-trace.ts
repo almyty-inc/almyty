@@ -1,6 +1,7 @@
 import { AgentExecution } from '../../../entities/agent-execution.entity';
 import type { AgentRun } from '../../../entities/agent-run.entity';
 import { ourHop, providerHop, summariseTrace, type RouteHop } from './route-trace';
+import { centsIn, spentCosts } from '../../../common/money';
 
 /**
  * A run's trace, read from what the run already recorded.
@@ -32,6 +33,14 @@ export interface RunTrace {
   summary: ReturnType<typeof summariseTrace>;
 }
 
+/** A step's cost in cents of USD when it spent in USD alone (or nothing); undefined, opaque, when it spent in any other currency. */
+export function usdOnlyCents(result: { cost?: number | null; costs?: Record<string, number> | null } | null | undefined): number | undefined {
+  if (!result || (typeof result.cost !== 'number' && !result.costs)) return undefined;
+  const costs = spentCosts(result);
+  if (Object.keys(costs).some((c) => c !== 'USD')) return undefined;
+  return centsIn(costs, 'USD');
+}
+
 export function traceFor(execution: Pick<AgentExecution, 'id' | 'nodeResults' | 'metadata'>): RunTrace {
   const steps: RunTrace['steps'] = [];
   const allHops: RouteHop[] = [];
@@ -55,7 +64,10 @@ export function traceFor(execution: Pick<AgentExecution, 'id' | 'nodeResults' | 
           ],
           reason: routing.rationale ?? 'chosen directly',
           latencyMs: result.executionTime,
-          costEstimateCents: typeof result.cost === 'number' ? result.cost * 100 : undefined,
+          // Cents of USD only when the step spent in USD alone. A step priced
+          // in another currency is opaque here, never "$0, known": nothing
+          // converts it (docs/design/layers.md, cross-cutting rule).
+          costEstimateCents: usdOnlyCents(result),
         }),
       );
 

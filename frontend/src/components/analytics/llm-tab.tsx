@@ -10,7 +10,7 @@ import type { LlmUsageEntry } from '@/types'
 
 import { TABLE_HEAD_CLASS as TH } from './constants'
 import { formatNumber } from './format'
-import { costTitleCents, formatCostCents } from '@/lib/format'
+import { costTitleCents, formatSpend } from '@/lib/format'
 import { TimeframeSelector } from './timeframe-selector'
 import { llmProvidersQuery } from '@/lib/llm-providers-query'
 
@@ -80,7 +80,7 @@ export function LlmTab() {
                   </td>
                   <td className="px-4 py-3 text-right">{l.totalToolCalls.toLocaleString()}</td>
                   <td className="px-4 py-3 text-right font-medium" title={costTitleCents(l.totalCostCents)}>
-                    {formatCostCents(l.totalCostCents)}
+                    {formatSpend(l.totalCostCents, l.otherCurrencyCents, { cents: true })}
                   </td>
                 </tr>
               ))}

@@ -1,6 +1,6 @@
 {
   "name": "@almyty/models",
-  "version": "1.5.17",
+  "version": "1.5.18",
   "publishConfig": {
     "access": "public"
   },
@@ -22,7 +22,13 @@
   },
   "keywords": [
     "almyty",
+    "llm",
     "models",
+    "model-catalog",
+    "model-registry",
+    "model-deployment",
+    "ai-agents",
+    "terminal",
     "cli"
   ],
   "author": "almyty",

@@ -93,6 +93,22 @@ describe('ModelRouterService', () => {
     expect(plan.rejected).toEqual([{ modelId: 'borrowed', reason: 'no callable provider' }]);
   });
 
+  it('ranks cheapest in the organization’s currency, read from its settings', async () => {
+    providers.p1 = provider();
+    cards = [
+      card({ id: 'usd-cheap', pricing: { inPerMTok: 0.01, outPerMTok: 0.01, currency: 'USD' } as any }),
+      card({ id: 'eur', pricing: { inPerMTok: 1, outPerMTok: 1, currency: 'EUR' } as any }),
+    ];
+    const models: any = modelsRepo();
+    models.manager = { findOne: jest.fn(async () => ({ id: 'org', settings: { currency: 'EUR' } })) };
+    const eurOrg = new ModelRouterService(models, providersRepo() as any, { findOne: jest.fn() } as any, audit as any);
+    const plan = await eurOrg.plan('org', { objective: 'cheapest' });
+    expect(plan.candidates.map((c) => c.modelId)).toEqual(['eur', 'usd-cheap']);
+    expect(plan.candidates[0].rationale).toContain('EUR/M blended');
+    // Unset, the organization works in USD.
+    expect((await svc.plan('org', { objective: 'cheapest' })).candidates.map((c) => c.modelId)).toEqual(['usd-cheap', 'eur']);
+  });
+
   it('resolves a named model only from this organization’s catalog', async () => {
     providers.p2 = provider({ id: 'p2', organizationId: 'other' });
     cards = [card({ id: 'theirs', organizationId: 'other', providerId: 'p2' })];

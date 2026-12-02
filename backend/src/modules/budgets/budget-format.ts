@@ -4,11 +4,11 @@
  * cent), and a share above nothing never reads as 0% ("<1%"), nor 100%
  * before the limit is reached.
  */
-import { formatCostCents } from '../../common/utils/format';
+import { formatCost, formatCostCents } from '../../common/utils/format';
 
-/** `cents` (fractions allowed) as dollars: $12.50, $0.01, <$0.01, $0.00. */
-export function formatSpendCents(cents: number): string {
-  return formatCostCents(cents, { empty: '$0.00' });
+/** `cents` (fractions allowed) in the budget's currency: $12.50, €0.01, <$0.01, $0.00. */
+export function formatSpendCents(cents: number, currency = 'USD'): string {
+  return formatCostCents(cents, { empty: formatCost(1, { currency }).replace('1.00', '0.00'), currency });
 }
 
 /** The share of `limitCents` spent, without the % sign: "<1", "80", "100". */

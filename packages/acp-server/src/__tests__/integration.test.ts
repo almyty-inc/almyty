@@ -11,9 +11,11 @@
  * can never land between two short-lived ones.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 // ── Mock backend ────────────────────────────────────────────────
 
@@ -34,16 +36,29 @@ const MOCK_AGENT = {
   pipeline: { nodes: [], edges: [] },
 };
 
+/** A draft agent, edited more recently than MOCK_AGENT, so listed first. */
+const DRAFT_ID = '3f2b1c0d-1111-4a2b-9c3d-5e6f7a8b9c0d';
+const DRAFT_AGENT = {
+  id: DRAFT_ID,
+  name: 'Draft Helper',
+  slug: 'draft-helper',
+  mode: 'autonomous',
+  status: 'draft',
+};
+
 interface MockBackend {
   server: Server;
   port: number;
   /** Every request the server made, as "METHOD /path". */
   requests: string[];
+  /** The Authorization header of each request. */
+  auth: string[];
 }
 
 function createMockBackend(): Promise<MockBackend> {
   return new Promise((resolveReady) => {
     const requests: string[] = [];
+    const auth: string[] = [];
 
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       let body = '';
@@ -51,6 +66,7 @@ function createMockBackend(): Promise<MockBackend> {
       req.on('end', () => {
         const url = req.url || '';
         requests.push(`${req.method} ${url}`);
+        auth.push(String(req.headers.authorization ?? ''));
         res.setHeader('Content-Type', 'application/json');
 
         // Auth profile check
@@ -59,14 +75,18 @@ function createMockBackend(): Promise<MockBackend> {
           return;
         }
         // List agents — "/agents", optionally with a query string, but not
-        // a sub-resource such as "/agents/:id".
+        // a sub-resource such as "/agents/:id". Newest edit first.
         if (req.method === 'GET' && /^\/agents(\?|$)/.test(url)) {
-          res.end(JSON.stringify({ agents: [MOCK_AGENT] }));
+          res.end(JSON.stringify({ agents: [DRAFT_AGENT, MOCK_AGENT] }));
           return;
         }
         // Get agent by ID
         if (req.method === 'GET' && new RegExp(`^/agents/${AGENT_ID}(\\?|$)`).test(url)) {
           res.end(JSON.stringify(MOCK_AGENT));
+          return;
+        }
+        if (req.method === 'GET' && new RegExp(`^/agents/${DRAFT_ID}(\\?|$)`).test(url)) {
+          res.end(JSON.stringify(DRAFT_AGENT));
           return;
         }
         // Start run
@@ -87,7 +107,7 @@ function createMockBackend(): Promise<MockBackend> {
 
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address() as { port: number };
-      resolveReady({ server, port: addr.port, requests });
+      resolveReady({ server, port: addr.port, requests, auth });
     });
   });
 }
@@ -111,13 +131,16 @@ class AcpClient {
   private readonly waiters = new Map<number | string, (msg: any) => void>();
   private exited: string | null = null;
 
-  constructor(port: number, agentRef = 'test-agent') {
-    this.proc = spawn('node', [ENTRY_POINT, agentRef], {
-      env: {
-        ...process.env,
-        ALMYTY_URL: `http://127.0.0.1:${port}`,
-        ALMYTY_TOKEN: 'test-token',
-      },
+  /**
+   * `agentRef` null starts the server with no agent argument, as the ACP
+   * Registry entry does. `env` replaces the test token: pass `{ HOME }`
+   * without `ALMYTY_TOKEN` for a server that starts with no credentials.
+   */
+  constructor(port: number, agentRef: string | null = 'test-agent', env?: Record<string, string>) {
+    const base: Record<string, string | undefined> = { ...process.env, ALMYTY_URL: `http://127.0.0.1:${port}` };
+    delete base.ALMYTY_TOKEN;
+    this.proc = spawn('node', agentRef === null ? [ENTRY_POINT] : [ENTRY_POINT, agentRef], {
+      env: { ...base, ...(env ?? { ALMYTY_TOKEN: 'test-token' }) },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
@@ -220,6 +243,7 @@ describe('ACP server integration', () => {
 
   beforeEach(() => {
     backend.requests.length = 0;
+    backend.auth.length = 0;
   });
 
   afterEach(() => {
@@ -236,7 +260,7 @@ describe('ACP server integration', () => {
     expect(initResp.id).toBe(1);
     expect(initResp.result).toBeDefined();
     expect(initResp.result.protocolVersion).toBe(1);
-    expect(initResp.result.agentInfo.name).toBe('Test Agent');
+    expect(initResp.result.agentInfo.name).toBe('almyty');
 
     // 2. Authenticate
     const authResp = await client.request('authenticate', { methodId: 'almyty_token' }, 2);
@@ -282,7 +306,7 @@ describe('ACP server integration', () => {
     expect(sessionId).toBeDefined();
 
     // The agent was resolved exactly once, not once per buffered line.
-    const listCalls = backend.requests.filter((r) => r === 'GET /agents');
+    const listCalls = backend.requests.filter((r) => r.startsWith('GET /agents?'));
     expect(listCalls).toHaveLength(1);
 
     // And the session lives on the agent that later requests reach.
@@ -290,4 +314,88 @@ describe('ACP server integration', () => {
     expect(closeResp.error).toBeUndefined();
     expect(closeResp.result.closed).toBe(true);
   }, 60_000);
+
+  /**
+   * The ACP Registry starts the server in a sandbox with an empty HOME,
+   * no token and no agent argument, and requires `initialize` to answer
+   * with a `terminal` (or `agent`) auth method.
+   */
+  describe('as the ACP Registry starts it: no credentials, no agent argument', () => {
+    let home: string;
+
+    beforeEach(() => {
+      home = mkdtempSync(join(tmpdir(), 'acp-home-'));
+    });
+
+    afterEach(() => {
+      rmSync(home, { recursive: true, force: true });
+    });
+
+    it('answers initialize with the login methods, and auth_required for a session', async () => {
+      client = new AcpClient(backend.port, null, { HOME: home });
+
+      const init = await client.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, 1);
+      expect(init.error).toBeUndefined();
+      expect(init.result.protocolVersion).toBe(1);
+      const methods = init.result.authMethods;
+      expect(methods.find((m: any) => m.type === 'terminal')).toMatchObject({
+        id: 'almyty_login',
+        name: expect.any(String),
+        args: ['--login'],
+      });
+      expect(methods.find((m: any) => m.type === 'env_var')).toMatchObject({
+        id: 'almyty_token',
+        name: expect.any(String),
+      });
+      // Nothing was asked of the backend to answer it.
+      expect(backend.requests).toEqual([]);
+
+      const session = await client.request('session/new', { cwd: '/tmp', mcpServers: [] }, 2);
+      expect(session.error.code).toBe(-32000);
+      expect(session.error.message).toContain('--login');
+    }, 60_000);
+
+    it('`--login` stores the login where every almyty CLI reads it, and a running server picks it up', async () => {
+      client = new AcpClient(backend.port, null, { HOME: home });
+      await client.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, 1);
+      expect((await client.request('session/new', { cwd: '/tmp' }, 2)).error.code).toBe(-32000);
+
+      // The terminal auth method: the client reruns the command with --login.
+      // --token takes @almyty/auth's no-browser path; the flag passes through.
+      const login = spawnSync('node', [ENTRY_POINT, '--login', '--token', 'login-token'], {
+        env: { ...process.env, HOME: home, ALMYTY_URL: `http://127.0.0.1:${backend.port}`, ALMYTY_TOKEN: '' },
+        encoding: 'utf8',
+      });
+      expect(login.status).toBe(0);
+      const saved = JSON.parse(readFileSync(join(home, '.almyty', 'credentials.json'), 'utf8'));
+      expect(saved.token).toBe('login-token');
+
+      const session = await client.request('session/new', { cwd: '/tmp' }, 3);
+      expect(session.error).toBeUndefined();
+      expect(session.result.sessionId).toBeDefined();
+      expect(backend.auth.at(-1)).toBe('Bearer login-token');
+    }, 60_000);
+
+    it('starts sessions on the most recently edited active agent and switches with the Agent option', async () => {
+      client = new AcpClient(backend.port, null);
+      await client.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, 1);
+
+      const created = await client.request('session/new', { cwd: '/tmp' }, 2);
+      expect(created.error).toBeUndefined();
+      const [option] = created.result.configOptions;
+      expect(option).toMatchObject({ id: 'agent', type: 'select', currentValue: AGENT_ID });
+      expect(option.options.map((o: any) => o.value)).toEqual([DRAFT_ID, AGENT_ID]);
+
+      const switched = await client.request(
+        'session/set_config_option',
+        { sessionId: created.result.sessionId, configId: 'agent', value: DRAFT_ID },
+        3,
+      );
+      expect(switched.error).toBeUndefined();
+      expect(switched.result.configOptions[0].currentValue).toBe(DRAFT_ID);
+
+      const listed = await client.request('session/list', {}, 4);
+      expect(listed.result.sessions[0].agentId).toBe(DRAFT_ID);
+    }, 60_000);
+  });
 });

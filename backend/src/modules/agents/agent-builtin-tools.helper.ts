@@ -13,6 +13,9 @@ import { AgentRuntimeService } from './agent-runtime.service';
 import { ApprovalsService } from '../approvals/approvals.service';
 import { mayCallAgent, temporaryAgentLimits } from './agent-capabilities';
 import { canReference } from '../../common/authorization/private-visibility';
+import { addSpend, costsOf } from '../../common/money';
+import { gateCurrencies } from '../../common/cost-caps';
+import { getRequestContext } from '../../common/request-context';
 
 @Injectable()
 export class AgentBuiltInToolsHelper {
@@ -206,9 +209,13 @@ export class AgentBuiltInToolsHelper {
               // cannot start a team or private agent the run's starter
               // could not have started directly.
               principal: principalOfRun(run),
+              // Only in the currencies this run may spend in (common/cost-caps.ts).
+              ...(gateCurrencies(getRequestContext()?.costGates) ? { costCurrencies: gateCurrencies(getRequestContext()?.costGates)! } : {}),
             },
           );
           const result = await this.runtime.waitForRun(childRun.id, 60000);
+          // What the child spent is this run's spend too, per currency.
+          addSpend(run, costsOf(result));
           if (result?.status === AgentRunStatus.COMPLETED) {
             return { result: { status: 'completed', output: result.output } };
           } else {

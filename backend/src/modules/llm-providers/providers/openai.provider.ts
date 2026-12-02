@@ -8,6 +8,7 @@ import { stepKindSignal } from '../dto/llm-providers.dto';
 import { callLlmProviderHttp, callLlmProviderHttpStream, llmCallOptionsFor } from './safe-request';
 import { requireModel } from '../model-errors';
 import { toOpenAIContent } from '../content-parts';
+import { providerProfile } from '../provider-profile';
 import { customChatUrl } from './google.provider';
 import { openAiResponseFormat } from '../structured-output';
 
@@ -66,7 +67,7 @@ export async function callOpenAI(
     messages: request.messages.map(msg => {
       const openaiMsg: Record<string, unknown> = {
         role: msg.role,
-        content: toOpenAIContent(msg.content),
+        content: toOpenAIContent(msg.content, { inlineImagesOnly: providerProfile(provider.type)?.inlineImagesOnly }),
       };
 
       if (msg.toolCalls?.length > 0) {
@@ -195,7 +196,7 @@ function buildOpenAIRequestBody(
     messages: request.messages.map(msg => {
       const openaiMsg: Record<string, unknown> = {
         role: msg.role,
-        content: toOpenAIContent(msg.content),
+        content: toOpenAIContent(msg.content, { inlineImagesOnly: providerProfile(provider.type)?.inlineImagesOnly }),
       };
 
       if (msg.toolCalls?.length > 0) {

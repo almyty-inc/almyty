@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsUUID,
+  Matches,
   Max,
   Min,
 } from 'class-validator';
@@ -46,6 +47,11 @@ export class CreateBudgetBodyDto {
   @IsInt()
   @Min(1)
   limitCents: number;
+
+  @ApiPropertyOptional({ description: 'The currency the limit is in and the spend it counts (ISO 4217)', default: 'USD' })
+  @IsOptional()
+  @Matches(/^[A-Z]{3}$/)
+  currency?: string;
 
   @ApiPropertyOptional({ enum: ['warn_log', 'reject'], default: 'warn_log' })
   @IsOptional()

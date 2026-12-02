@@ -10,6 +10,7 @@ import { ExternalAgentsService } from '../a2a/external-agents.service';
 import { partsToText } from '../a2a/a2a-part.mapper';
 import { NodeExecutionOptions, NodeExecutionResult } from './agent-node-executor';
 import { userPrincipal } from '../../common/authorization/execution-access.service';
+import { Costs, costsOf } from '../../common/money';
 
 /**
  * Sub-agent execution branches extracted from AgentNodeExecutor:
@@ -165,13 +166,20 @@ export class AgentSubAgentExecutors {
     // caught, so a child that timed out or was cancelled came back as a
     // success whose output was null: the parent carried on, its output node
     // captured the null, and the run was saved COMPLETED.
+    // What the child spent, per currency, travels up with its result (or
+    // with its failure): the parent adds it to its own total and holds it
+    // to its own cap (common/money.ts). A child that failed still spent.
+    const spent = costsOf(result);
     if (result.status !== 'completed') {
-      throw new Error(`Sub-agent execution ${result.status}: ${result.error ?? 'no answer'}`);
+      const failed: Error & { costs?: Costs } = new Error(`Sub-agent execution ${result.status}: ${result.error ?? 'no answer'}`);
+      failed.costs = spent;
+      throw failed;
     }
 
     return {
       output: result.output,
       cost: result.totalCost || 0,
+      costs: spent,
       tokens: result.totalTokens || 0,
       executionTime,
     };

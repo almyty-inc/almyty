@@ -32,6 +32,7 @@
  * the same "Task not found" as for an id that does not exist.
  */
 import { Repository } from 'typeorm';
+import { costsOf } from '../../../common/money';
 
 import { AgentRun, AgentRunStatus } from '../../../entities/agent-run.entity';
 import { ApprovalRequest } from '../../../entities/approval-request.entity';
@@ -142,6 +143,7 @@ export function runToolResult(run: AgentRun): McpToolResult {
     output,
     error: run.error ?? null,
     totalCost: run.totalCost ?? null,
+    costs: costsOf(run),
     totalTokens: run.totalTokens ?? null,
   };
   if (run.status === AgentRunStatus.FAILED || run.status === AgentRunStatus.TIMEOUT) {
@@ -429,6 +431,7 @@ export class McpAgentRuns {
       createdAt: iso(run.createdAt),
       updatedAt: iso(run.updatedAt),
       totalCost: run.totalCost ?? null,
+      costs: costsOf(run),
       totalTokens: run.totalTokens ?? null,
     };
     if (ENDED_STATUSES.has(run.status)) {

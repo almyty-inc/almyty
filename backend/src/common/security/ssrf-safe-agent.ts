@@ -23,7 +23,7 @@
 import { Agent as HttpAgent } from 'http';
 import { Agent as HttpsAgent } from 'https';
 import * as dns from 'dns';
-import { classifyAddress, isBlockedHostname } from './ip-classification';
+import { classifyAddress, isBlockedHostname, isCloudMetadataTarget } from './ip-classification';
 
 type LookupCallback = (
   err: NodeJS.ErrnoException | null,
@@ -114,7 +114,21 @@ export function agentsExempting(host: string): { httpAgent: HttpAgent; httpsAgen
     if (hostname.toLowerCase() === key) {
       const cb = typeof options === 'function' ? options : callback;
       const opts = typeof options === 'function' || typeof options === 'number' ? {} : options;
-      return (dns.lookup as any)(hostname, opts, cb);
+      // The exception is for private addresses, never for the cloud
+      // metadata service: a name that is, or resolves to, a metadata
+      // endpoint is refused here too.
+      if (isCloudMetadataTarget(hostname)) {
+        return process.nextTick(() => cb(ssrfBlocked(`SSRF blocked: ${hostname} is a cloud metadata endpoint`), '', undefined));
+      }
+      return (dns.lookup as any)(hostname, opts, (err: NodeJS.ErrnoException | null, address: any, family?: number) => {
+        if (err) return cb(err, address, family);
+        const addrs: dns.LookupAddress[] = Array.isArray(address) ? address : [{ address, family: family as number }];
+        const metadata = addrs.find((a) => isCloudMetadataTarget(a.address));
+        if (metadata) {
+          return cb(ssrfBlocked(`SSRF blocked: ${hostname} resolved to a cloud metadata address ${metadata.address}`), address, family);
+        }
+        cb(null, address, family);
+      });
     }
     return pinnedLookup(hostname, options, callback);
   };

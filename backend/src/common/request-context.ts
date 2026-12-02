@@ -50,6 +50,13 @@ export interface RequestContextStore {
    * scope carry it, so a client's trace can be followed into almyty.
    */
   trace?: { traceparent: string; tracestate?: string; baggage?: string } | null;
+  /**
+   * Which currencies a model call in this scope may be priced in: one gate
+   * per spending limit that holds the scope (a run's limits, a channel's
+   * visitor limits), nested runs adding theirs (common/cost-caps.ts). Not
+   * where spend is recorded: that travels with each result.
+   */
+  costGates?: Array<{ currencies: string[]; owner: 'agent' | 'channel' }>;
 }
 
 export const requestContext = new AsyncLocalStorage<RequestContextStore>();

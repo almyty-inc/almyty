@@ -253,7 +253,12 @@ export class AgentRuntimeService implements OnModuleInit {
     input: any,
     options?: {
       maxSteps?: number;
+      /** In the organization's currency. */
       maxCostCents?: number;
+      /** Limits in other currencies, cents of each. */
+      maxCostCentsByCurrency?: Record<string, number>;
+      /** Only these currencies (a child run carries its parent's). */
+      costCurrencies?: string[];
       maxDurationMs?: number;
       parentRunId?: string;
       conversationId?: string;
@@ -395,6 +400,8 @@ export class AgentRuntimeService implements OnModuleInit {
         limits: {
           ...(options?.maxSteps ? { maxSteps: options.maxSteps } : {}),
           ...(options?.maxCostCents ? { maxCostCents: options.maxCostCents } : {}),
+          ...(options?.maxCostCentsByCurrency ? { maxCostCentsByCurrency: options.maxCostCentsByCurrency } : {}),
+          ...(options?.costCurrencies ? { costCurrencies: options.costCurrencies } : {}),
           ...(options?.maxDurationMs ? { maxDurationMs: options.maxDurationMs } : {}),
         },
       } as unknown as AgentRun);
@@ -447,6 +454,15 @@ export class AgentRuntimeService implements OnModuleInit {
     const agentLimits = options?.agentLimits
       ? await this.misc.resolveLimits({ organizationId, agent, limits: {} } as unknown as AgentRun)
       : null;
+    // Spending limits in other currencies than the organization's, and the
+    // currencies a child run may spend in at all (its parent's), kept with
+    // the run so every step holds it to them (common/cost-caps.ts).
+    const currencyLimits = {
+      ...(options?.maxCostCentsByCurrency && Object.keys(options.maxCostCentsByCurrency).length
+        ? { maxCostCentsByCurrency: options.maxCostCentsByCurrency }
+        : {}),
+      ...(options?.costCurrencies ? { costCurrencies: options.costCurrencies } : {}),
+    };
     const run = this.runRepository.create({
       agentId,
       organizationId,
@@ -463,12 +479,13 @@ export class AgentRuntimeService implements OnModuleInit {
       // keep the defaults they always had.
       maxSteps: agentLimits ? agentLimits.maxSteps : options?.maxSteps || 50,
       limits: agentLimits
-        ? {}
+        ? { ...currencyLimits }
         : {
             maxSteps: options?.maxSteps || 50,
             maxDurationMs: options?.maxDurationMs || 3600000, // 1 hour
-            maxCostCents: options?.maxCostCents || 100,       // $1
+            maxCostCents: options?.maxCostCents || 100,       // 1.00 in the organization's currency
             maxToolCalls: 100,
+            ...currencyLimits,
           },
       parentRunId: options?.parentRunId || null,
       // Whose scope the run executes in, for every step the queue worker

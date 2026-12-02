@@ -195,9 +195,11 @@ describe('analytics reads are organization-scoped', () => {
 
   // getOverview swallows every sub-query error with `.catch(() => 0)`, so
   // pin the query count too: a tile that silently stops asking is visible.
-  it('getOverview issues all eight tiles, each scoped', async () => {
+  it('getOverview issues all eight tiles and the other-currency read, each scoped', async () => {
     await service.getOverview(ORG, CALLER);
-    expect(recorder.builders).toHaveLength(8);
+    // Eight tiles, plus the chat spend in other currencies than USD
+    // (read apart from the dollars, never added to them).
+    expect(recorder.builders).toHaveLength(9);
     expect(recorder.finds).toHaveLength(0);
     expectScopedTo(recorder, ORG);
   });

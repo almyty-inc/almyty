@@ -37,6 +37,8 @@ export interface SpendBudget {
   llmProviderId: string | null
   periodType: SpendBudgetPeriod
   limitCents: number
+  /** The currency the limit is in; the budget counts spend in this currency only. */
+  currency: string
   behavior: SpendBudgetBehavior
   softThresholdPct: number
   active: boolean
@@ -65,6 +67,8 @@ export interface BudgetPayload {
   agentId: string | null
   periodType: SpendBudgetPeriod
   limitCents: number
+  /** ISO 4217; USD when omitted. The budget counts spend in this currency only. */
+  currency?: string
   behavior: SpendBudgetBehavior
   softThresholdPct: number
   active: boolean
@@ -111,9 +115,12 @@ export function centsToDollars(cents: number): string {
  * An amount in cents (fractions allowed) as dollars, the way every cost in
  * the app reads: "$25.00", "<$0.01" for a fraction of a cent, "$0.00" for none.
  */
-export function formatBudgetCents(cents: number): string {
-  return formatCostCents(cents, { empty: '$0.00' })
+export function formatBudgetCents(cents: number, currency = 'USD'): string {
+  return formatCostCents(cents, { empty: formatCostCents(100, { currency }).replace('1.00', '0.00'), currency })
 }
+
+/** The currencies a budget can be set in: the ones a provider here bills in. Nothing is converted between them. */
+export const BUDGET_CURRENCIES = ['USD', 'EUR', 'CHF'] as const
 
 /** The share of a budget spent: "<1%" for any spend under one percent, never 100% below the limit. */
 export function formatBudgetShare(spentCents: number, limitCents: number): string {

@@ -79,14 +79,21 @@ export interface LlmCallOptions {
  * Per-provider SSRF posture for an outbound LLM call. Every provider
  * type gets the full validateUrl() gate; Ollama providers additionally
  * honor OLLAMA_ALLOW_PRIVATE_URLS=true (self-hosted deployments running
- * Ollama on localhost / a private network). Hosted deployments leave
- * the env unset, so tenant-supplied private URLs stay blocked.
+ * Ollama on localhost / a private network). LLM_ALLOW_PRIVATE_URLS=true
+ * does the same for any address the customer typed in: your own server
+ * (custom), or a vendor's base replaced by one they run next to almyty,
+ * such as the Privatemode proxy. Hosted deployments leave both unset, so
+ * tenant-supplied private URLs stay blocked. Neither ever opens the cloud
+ * metadata service (validateUrlAllowingPrivate and agentsExempting refuse
+ * it by name and by resolved address). Prefer the organization's egress
+ * allowlist, which opens one host rather than every private address.
  */
 export function llmCallOptionsFor(provider: LlmProvider): LlmCallOptions {
+  const typedAddress = provider.type === LlmProviderType.CUSTOM || !!provider.configuration?.apiUrl;
   return {
     allowPrivateUrls:
       (provider.type === LlmProviderType.OLLAMA && ollamaPrivateUrlsAllowed()) ||
-      (provider.type === LlmProviderType.CUSTOM && customLlmPrivateUrlsAllowed()),
+      (provider.type !== LlmProviderType.OLLAMA && typedAddress && customLlmPrivateUrlsAllowed()),
     egressApprovedHost: provider.configuration?.egressApprovedHost,
   };
 }

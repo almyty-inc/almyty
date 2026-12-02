@@ -65,6 +65,7 @@ describe('/analytics/budgets/new', () => {
         agentId: null,
         periodType: 'month',
         limitCents: 5000,
+        currency: 'USD',
         behavior: 'warn_log',
         softThresholdPct: 80,
         active: true,

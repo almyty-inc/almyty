@@ -9,6 +9,7 @@
  * explainable afterwards, and "it went over budget" is not an explanation
  * if nobody can see what the estimate was at the time.
  */
+import { Costs, centsIn, normaliseCurrency, parseCosts } from '../../../common/money';
 
 export interface BudgetPolicy {
   /**
@@ -34,10 +35,14 @@ export interface BudgetPolicy {
 }
 
 export interface StageProjection {
-  /** Spent so far on this run, in cents. */
+  /** Spent so far on this run, in cents of `currency`. */
   spentCents: number;
-  /** What the next stage is projected to cost, in cents. */
+  /** What the next stage is projected to cost, in cents of `currency`. */
   nextStageCents: number;
+  /** The currency the two figures and the policy's ceiling are in (the organization's). */
+  currency?: string;
+  /** Spend in any other currency, whole units of each; never added to the figures above. */
+  otherCurrencies?: Costs;
   /** Whether the verifier has passed, when one has run. */
   verifierPassed?: boolean;
   confidence?: number;
@@ -82,6 +87,13 @@ export function evaluateBudget(policy: BudgetPolicy | undefined, projection: Sta
 
   const ceiling = policy.ceilingPerRun;
   if (ceiling !== undefined) {
+    // The ceiling is in one currency; spend in any other cannot be held
+    // to it, so it counts as over (fail closed, common/cost-caps.ts).
+    const other = Object.entries(projection.otherCurrencies ?? {}).find(([, amount]) => amount > 0);
+    if (other) {
+      const reason = `this run spent ${other[1]} ${other[0]}, and the budget ceiling is in ${projection.currency ?? 'USD'} only`;
+      return { action: policy.onExceed ?? 'stop', reason, projection };
+    }
     const projected = projection.spentCents + projection.nextStageCents;
     if (projected > ceiling) {
       const reason =
@@ -93,4 +105,21 @@ export function evaluateBudget(policy: BudgetPolicy | undefined, projection: Sta
   }
 
   return { action: 'continue', projection };
+}
+
+/**
+ * A run's projection from its spend per currency: cents of `currency`
+ * (the organization's, which the policy's numbers are in), and what it
+ * spent in any other currency set apart, never added in.
+ */
+export function budgetProjection(spent: Costs | null | undefined, lastStage: Costs | null | undefined, currency: string): StageProjection {
+  const code = normaliseCurrency(currency);
+  const otherCurrencies: Costs = {};
+  for (const [c, amount] of Object.entries(parseCosts(spent))) if (c !== code) otherCurrencies[c] = amount;
+  return {
+    spentCents: Math.round(centsIn(spent, code)),
+    nextStageCents: Math.round(centsIn(lastStage, code)),
+    currency: code,
+    ...(Object.keys(otherCurrencies).length ? { otherCurrencies } : {}),
+  };
 }

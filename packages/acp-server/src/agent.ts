@@ -19,6 +19,7 @@ import {
   type SessionUpdate,
   type SessionUpdatePayload,
 } from './events.js';
+import { VERSION } from './version.js';
 
 // ── ACP JSON-RPC types ───────────────────────────────────────────
 
@@ -77,17 +78,37 @@ interface InitializeResult {
     modes?: boolean;
   };
   authMethods: AuthMethod[];
-  agentInfo?: {
+  agentInfo: {
     name: string;
-    description?: string;
+    title?: string;
+    version: string;
   };
 }
 
-interface AuthMethod {
+/**
+ * An ACP auth method. `terminal` is the one the ACP Registry requires: the
+ * client reruns this program with `args` in a terminal. `env_var` is not in
+ * the stable schema; clients read a method of a type they do not know as
+ * `agent`, which is why it carries a `name` and `authenticate` takes its id.
+ */
+export interface AuthMethod {
   id: string;
+  name: string;
+  description?: string;
   type: 'agent' | 'env_var' | 'terminal';
-  label?: string;
+  args?: string[];
   envVars?: string[];
+  _meta?: Record<string, unknown>;
+}
+
+/** An ACP session config option of type `select`. */
+interface SelectConfigOption {
+  id: string;
+  name: string;
+  description?: string;
+  type: 'select';
+  currentValue: string;
+  options: Array<{ value: string; name: string; description?: string }>;
 }
 
 // ── Standard JSON-RPC error codes ────────────────────────────────
@@ -97,21 +118,109 @@ const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 const INTERNAL_ERROR = -32603;
+/** ACP `auth_required`: the request needs a login the server does not have. */
+export const AUTH_REQUIRED = -32000;
+
+/** The argument that makes `almyty-acp` run the browser login instead of serving. */
+export const LOGIN_FLAG = '--login';
+
+/** The session config option that picks the almyty agent. */
+export const AGENT_CONFIG_ID = 'agent';
+
+/**
+ * How to rerun this program for its login, for clients that still read
+ * terminal auth from `_meta` rather than from the method's `type`.
+ */
+function legacyTerminalAuth(): Record<string, unknown> | undefined {
+  const script = process.argv[1];
+  if (!script) return undefined;
+  return {
+    'terminal-auth': {
+      command: process.execPath,
+      args: [script, LOGIN_FLAG],
+      label: 'almyty login',
+    },
+  };
+}
+
+/** The auth methods `initialize` offers. Listing them needs no credentials. */
+export function authMethods(): AuthMethod[] {
+  const meta = legacyTerminalAuth();
+  return [
+    {
+      id: 'almyty_login',
+      name: 'Log in to almyty',
+      description: 'Opens almyty in your browser and saves the login for every almyty CLI.',
+      type: 'terminal',
+      args: [LOGIN_FLAG],
+      ...(meta ? { _meta: meta } : {}),
+    },
+    {
+      id: 'almyty_token',
+      name: 'almyty API key',
+      description: 'Uses the API key in the ALMYTY_TOKEN environment variable.',
+      type: 'env_var',
+      envVars: ['ALMYTY_TOKEN'],
+    },
+  ];
+}
+
+/** Builds a backend client from the credentials on hand, or null when there are none. */
+export type Connect = () => AlmytyProxy | null;
+
+export interface AlmytyAcpAgentOptions {
+  connect: Connect;
+  /** Agent name, slug, `org/slug` or id from the command line. Omitted: the default agent. */
+  agentRef?: string;
+  send: SendFn;
+}
+
+const slugify = (s: string) => s.toLowerCase().replace(/\s+/g, '-');
+
+/**
+ * The agent a session starts on: the one named on the command line, else
+ * the organization's most recently edited active agent (the list comes
+ * newest first), else its most recently edited one.
+ */
+export function pickAgent(agents: AgentInfo[], ref?: string): AgentInfo {
+  if (ref) {
+    const agentRef = ref.includes('/') ? ref.split('/').slice(1).join('/') : ref;
+    const needle = slugify(agentRef);
+    const match = agents.find((a) => {
+      const aSlug = a.slug || slugify(a.name);
+      return a.id === agentRef || aSlug === needle || a.name === agentRef || slugify(a.name) === needle;
+    });
+    if (match) return match;
+    const available = agents.map((a) => a.slug || slugify(a.name)).join(', ');
+    throw new JsonRpcError(INVALID_PARAMS, `Agent "${ref}" not found. Available: ${available || '(none)'}`);
+  }
+  const chosen = agents.find((a) => a.status === 'active') ?? agents[0];
+  if (!chosen) {
+    throw new JsonRpcError(
+      INVALID_REQUEST,
+      'Your almyty organization has no agents yet. Create one at https://app.almyty.com, then start a new session.',
+    );
+  }
+  return chosen;
+}
 
 // ── Agent implementation ─────────────────────────────────────────
 
 export class AlmytyAcpAgent {
-  private readonly proxy: AlmytyProxy;
   private readonly sessions: SessionManager;
-  private readonly agentId: string;
+  private readonly connect: Connect;
+  private readonly agentRef?: string;
   private send: SendFn;
-  private agentInfo: AgentInfo | null = null;
-  private authenticated = false;
+  private proxy: AlmytyProxy | null = null;
+  /** The organization's agents, fetched once per login. */
+  private agentList: Promise<AgentInfo[]> | null = null;
+  /** Full agent records (pipeline included), by id. */
+  private readonly agentDetails = new Map<string, AgentInfo>();
 
-  constructor(proxy: AlmytyProxy, agentId: string, send: SendFn) {
-    this.proxy = proxy;
+  constructor({ connect, agentRef, send }: AlmytyAcpAgentOptions) {
     this.sessions = new SessionManager();
-    this.agentId = agentId;
+    this.connect = connect;
+    this.agentRef = agentRef;
     this.send = send;
   }
 
@@ -136,7 +245,7 @@ export class AlmytyAcpAgent {
 
       switch (method) {
         case 'initialize':
-          result = await this.handleInitialize(params ?? {});
+          result = this.handleInitialize();
           break;
 
         case 'authenticate':
@@ -170,7 +279,7 @@ export class AlmytyAcpAgent {
           break;
 
         case 'session/set_config_option':
-          result = {};
+          result = await this.handleSetConfigOption(params ?? {});
           break;
 
         case 'session/close':
@@ -178,7 +287,7 @@ export class AlmytyAcpAgent {
           break;
 
         case 'logout':
-          this.authenticated = false;
+          this.forgetLogin();
           result = {};
           break;
 
@@ -213,18 +322,82 @@ export class AlmytyAcpAgent {
     }
   }
 
+  // ── Backend access ─────────────────────────────────────────────
+
+  /**
+   * The backend client, built from the credentials on hand. Read afresh
+   * until there are some, so a login made while the server runs (terminal
+   * auth) is picked up without a restart.
+   */
+  private backend(): AlmytyProxy {
+    if (!this.proxy) this.proxy = this.connect();
+    if (!this.proxy) throw authRequired();
+    return this.proxy;
+  }
+
+  /** Drop the client and everything fetched with it, so the next call reads credentials again. */
+  private forgetLogin(): void {
+    this.proxy = null;
+    this.agentList = null;
+    this.agentDetails.clear();
+  }
+
+  /** Run a backend call; a rejected login comes back as `auth_required`. */
+  private async call<T>(fn: (proxy: AlmytyProxy) => Promise<T>): Promise<T> {
+    const proxy = this.backend();
+    try {
+      return await fn(proxy);
+    } catch (err) {
+      if ((err as { status?: unknown } | null)?.status === 401) {
+        this.forgetLogin();
+        throw authRequired();
+      }
+      throw err;
+    }
+  }
+
+  private listAgents(): Promise<AgentInfo[]> {
+    if (!this.agentList) {
+      this.agentList = this.call((p) => p.listAgents()).catch((err: unknown) => {
+        this.agentList = null;
+        throw err;
+      });
+    }
+    return this.agentList;
+  }
+
+  /** The full record (with pipeline) for an agent, fetched once. */
+  private async agentDetail(agent: AgentInfo): Promise<AgentInfo> {
+    const known = this.agentDetails.get(agent.id);
+    if (known) return known;
+    const detail = await this.call((p) => p.getAgent(agent.id)).catch(() => agent);
+    this.agentDetails.set(agent.id, detail);
+    return detail;
+  }
+
+  /** The agent picker offered on every session, current value first-class. */
+  private async configOptions(agentId: string): Promise<SelectConfigOption[]> {
+    const agents = await this.listAgents();
+    return [
+      {
+        id: AGENT_CONFIG_ID,
+        name: 'Agent',
+        description: 'The almyty agent that answers in this session.',
+        type: 'select',
+        currentValue: agentId,
+        options: agents.map((a) => ({
+          value: a.id,
+          name: a.name,
+          ...(a.description ? { description: a.description } : {}),
+        })),
+      },
+    ];
+  }
+
   // ── Method handlers ────────────────────────────────────────────
 
-  private async handleInitialize(_params: Record<string, unknown>): Promise<InitializeResult> {
-    // Pre-fetch agent info for capabilities
-    try {
-      this.agentInfo = await this.proxy.getAgent(this.agentId);
-    } catch (err) {
-      process.stderr.write(`[acp] Warning: could not fetch agent info: ${err}\n`);
-    }
-
-    const hasPipeline = this.agentInfo?.mode === 'workflow' && this.agentInfo.pipeline?.nodes?.length;
-
+  /** Answered without credentials or network: a client must learn how to log in first. */
+  private handleInitialize(): InitializeResult {
     return {
       protocolVersion: 1,
       agentCapabilities: {
@@ -232,65 +405,77 @@ export class AlmytyAcpAgent {
         streaming: true,
         sessions: true,
         sessionList: true,
-        plan: !!hasPipeline,
+        plan: true,
         modes: false,
       },
-      authMethods: [
-        {
-          id: 'almyty_token',
-          type: 'env_var',
-          label: 'almyty API token',
-          envVars: ['ALMYTY_TOKEN'],
-        },
-      ],
-      agentInfo: this.agentInfo
-        ? { name: this.agentInfo.name, description: this.agentInfo.description }
-        : { name: 'almyty agent' },
+      authMethods: authMethods(),
+      agentInfo: { name: 'almyty', title: 'almyty', version: VERSION },
     };
   }
 
+  /**
+   * `almyty_token` (or a client that mistakes the terminal login for an
+   * agent-handled one): check the credentials on hand now work.
+   */
   private async handleAuthenticate(params: Record<string, unknown>): Promise<{ authenticated: boolean }> {
     const methodId = params.methodId as string | undefined;
-
-    if (methodId === 'almyty_token') {
-      // The token is already configured via env var or credentials file.
-      // Validate by making a lightweight API call.
-      try {
-        await this.proxy.getAgent(this.agentId);
-        this.authenticated = true;
-        return { authenticated: true };
-      } catch {
-        return { authenticated: false };
-      }
+    if (methodId !== 'almyty_token' && methodId !== 'almyty_login') {
+      throw new JsonRpcError(INVALID_PARAMS, `Unknown auth method: ${methodId}`);
     }
+    this.forgetLogin();
+    await this.listAgents();
+    return { authenticated: true };
+  }
 
-    // Unknown auth method — the token was pre-configured at startup,
-    // so we consider it authenticated if we can reach the backend.
-    try {
-      await this.proxy.getAgent(this.agentId);
-      this.authenticated = true;
-      return { authenticated: true };
-    } catch {
-      return { authenticated: false };
+  private async handleSessionNew(
+    _params: Record<string, unknown>,
+  ): Promise<{ sessionId: string; configOptions: SelectConfigOption[] }> {
+    const agent = await this.agentDetail(pickAgent(await this.listAgents(), this.agentRef));
+    const mode = agent.mode ?? 'workflow';
+    const session = this.sessions.create(agent.id, mode);
+
+    process.stderr.write(`[acp] Session created: ${session.id} (agent: ${agent.name}, mode: ${mode})\n`);
+    this.sendPlan(session.id, agent);
+
+    return { sessionId: session.id, configOptions: await this.configOptions(agent.id) };
+  }
+
+  /** For workflow agents with a pipeline, send the plan. */
+  private sendPlan(sessionId: string, agent: AgentInfo): void {
+    if (agent.mode === 'workflow' && agent.pipeline?.nodes?.length) {
+      this.sendNotification('session/update', {
+        sessionId,
+        update: buildPlanFromPipeline(agent.pipeline.nodes),
+      });
     }
   }
 
-  private async handleSessionNew(params: Record<string, unknown>): Promise<{ sessionId: string }> {
-    const mode = this.agentInfo?.mode ?? 'workflow';
-    const session = this.sessions.create(this.agentId, mode);
-
-    process.stderr.write(`[acp] Session created: ${session.id} (agent: ${this.agentId}, mode: ${mode})\n`);
-
-    // For workflow agents with a pipeline, send the plan
-    if (mode === 'workflow' && this.agentInfo?.pipeline?.nodes?.length) {
-      const plan = buildPlanFromPipeline(this.agentInfo.pipeline.nodes);
-      this.sendNotification('session/update', {
-        sessionId: session.id,
-        update: plan,
-      });
+  /** Switch the session to another agent. The conversation starts over on it. */
+  private async handleSetConfigOption(params: Record<string, unknown>): Promise<{ configOptions: SelectConfigOption[] }> {
+    const sessionId = params.sessionId as string;
+    const session = sessionId ? this.sessions.get(sessionId) : undefined;
+    if (!session) {
+      throw new JsonRpcError(INVALID_PARAMS, `Session not found: ${sessionId}`);
     }
-
-    return { sessionId: session.id };
+    if (params.configId !== AGENT_CONFIG_ID) {
+      throw new JsonRpcError(INVALID_PARAMS, `Unknown config option: ${String(params.configId)}`);
+    }
+    const target = (await this.listAgents()).find((a) => a.id === params.value);
+    if (!target) {
+      throw new JsonRpcError(INVALID_PARAMS, `Agent not found: ${String(params.value)}`);
+    }
+    if (target.id !== session.agentId) {
+      const agent = await this.agentDetail(target);
+      this.sessions.cancel(session.id);
+      this.sessions.update(session.id, {
+        agentId: agent.id,
+        mode: agent.mode ?? 'workflow',
+        conversationId: undefined,
+      });
+      process.stderr.write(`[acp] Session ${session.id} now on agent ${agent.name}\n`);
+      this.sendPlan(session.id, agent);
+    }
+    return { configOptions: await this.configOptions(target.id) };
   }
 
   private async handleSessionList(): Promise<{ sessions: Array<{ id: string; agentId: string; mode: string }> }> {
@@ -363,7 +548,7 @@ export class AlmytyAcpAgent {
     const collectedText: string[] = [];
 
     try {
-      for await (const event of this.proxy.streamAgent(session.agentId, { input }, signal)) {
+      for await (const event of this.backend().streamAgent(session.agentId, { input }, signal)) {
         if (signal.aborted) {
           return { stopReason: 'cancelled' };
         }
@@ -397,7 +582,7 @@ export class AlmytyAcpAgent {
       // If streaming fails, fall back to synchronous invoke
       process.stderr.write(`[acp] Streaming failed, falling back to invoke: ${err}\n`);
       try {
-        const result = await this.proxy.invokeAgent(session.agentId, { input });
+        const result = await this.backend().invokeAgent(session.agentId, { input });
         const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
 
         this.sendSessionUpdate(session.id, {
@@ -442,10 +627,10 @@ export class AlmytyAcpAgent {
 
       if (session.activeRunId) {
         // Continue an existing run that is waiting for input
-        run = await this.proxy.sendRunInput(session.agentId, session.activeRunId, { message: input });
+        run = await this.backend().sendRunInput(session.agentId, session.activeRunId, { message: input });
       } else {
         // Start a new run, reusing the session's conversation for history
-        run = await this.proxy.startRun(session.agentId, { message: input }, session.conversationId);
+        run = await this.backend().startRun(session.agentId, { message: input }, session.conversationId);
         this.sessions.update(session.id, {
           activeRunId: run.id,
           conversationId: run.conversationId || session.conversationId,
@@ -456,10 +641,10 @@ export class AlmytyAcpAgent {
 
       // Stream events from the run
       try {
-        for await (const event of this.proxy.streamRun(session.agentId, run.id, signal)) {
+        for await (const event of this.backend().streamRun(session.agentId, run.id, signal)) {
           if (signal.aborted) {
             // Try to cancel the run on the backend
-            try { await this.proxy.cancelRun(session.agentId, run.id); } catch { /* best effort */ }
+            try { await this.backend().cancelRun(session.agentId, run.id); } catch { /* best effort */ }
             return { stopReason: 'cancelled' };
           }
 
@@ -538,7 +723,7 @@ export class AlmytyAcpAgent {
       }
 
       // Check final run status — if still running, poll until complete
-      let finalRun = await this.proxy.getRun(session.agentId, run.id).catch(() => run);
+      let finalRun = await this.backend().getRun(session.agentId, run.id).catch(() => run);
 
       if (finalRun.status === 'running') {
         process.stderr.write(`[acp] Run still running after stream ended, polling...\n`);
@@ -605,7 +790,7 @@ export class AlmytyAcpAgent {
         throw new Error('Cancelled');
       }
 
-      const run = await this.proxy.getRun(agentId, runId);
+      const run = await this.backend().getRun(agentId, runId);
 
       if (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_input') {
         return run;
@@ -728,4 +913,13 @@ class JsonRpcError extends Error {
     this.code = code;
     this.data = data;
   }
+}
+
+/** ACP `auth_required`, with the ways to log in. */
+function authRequired(): JsonRpcError {
+  return new JsonRpcError(
+    AUTH_REQUIRED,
+    'Authentication required. Log in with `npx @almyty/acp-server --login`, or set ALMYTY_TOKEN.',
+    { authMethods: authMethods() },
+  );
 }

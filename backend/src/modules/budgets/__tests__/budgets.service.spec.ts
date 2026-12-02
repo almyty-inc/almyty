@@ -501,4 +501,40 @@ describe('BudgetsService', () => {
       expect(await service.hiddenAgentIds('org-1', 'owner-1')).toEqual([]);
     });
   });
+
+  // ── Currency ─────────────────────────────────────────────────────
+  //
+  // Nothing converts between currencies (common/money.ts). A budget names
+  // the currency it counts; spend in any other currency neither fills it
+  // nor trips it.
+  describe('a budget counts spend in its own currency only', () => {
+    const byCurrency = (amounts: Record<string, number>) =>
+      spend.periodToDateCents.mockImplementation(async (_scope: unknown, currency = 'USD') => amounts[currency] ?? 0);
+
+    it('stores the currency, upper-cased, and USD when none is named', async () => {
+      const eur = await service.create('org-1', { limitCents: 1000, currency: 'eur' }, 'owner-1');
+      const plain = await service.create('org-1', { limitCents: 1000 }, 'owner-1');
+      expect(budgetRepo.row(eur.id)).toMatchObject({ currency: 'EUR' });
+      expect(budgetRepo.row(plain.id)).toMatchObject({ currency: 'USD' });
+    });
+
+    it('a EUR budget is measured against EUR spend, whatever was spent in dollars', async () => {
+      await service.create('org-1', { limitCents: 1000, behavior: 'reject', currency: 'EUR' }, 'owner-1');
+      byCurrency({ USD: 99999, EUR: 500 });
+      await expect(service.enforceForRun('org-1', 'agent-1')).resolves.toBeUndefined();
+      expect(spend.periodToDateCents).toHaveBeenCalledWith(expect.anything(), 'EUR');
+
+      byCurrency({ USD: 0, EUR: 1200 });
+      await expect(service.enforceForRun('org-1', 'agent-1')).rejects.toThrow(BudgetExceededException);
+      expect(alerts()[alerts().length - 1]).toMatchObject({ level: 'hard', spentCents: 1200, limitCents: 1000 });
+    });
+
+    it('a USD budget is not tripped by EUR spend', async () => {
+      await service.create('org-1', { limitCents: 1000, behavior: 'reject' }, 'owner-1');
+      byCurrency({ USD: 10, EUR: 99999 });
+      await expect(service.enforceForRun('org-1', 'agent-1')).resolves.toBeUndefined();
+      expect(spend.periodToDateCents).toHaveBeenCalledWith(expect.anything(), 'USD');
+      expect(alerts()).toHaveLength(0);
+    });
+  });
 });

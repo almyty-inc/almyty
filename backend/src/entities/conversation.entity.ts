@@ -101,6 +101,15 @@ export class Conversation {
   @Column({ type: 'float', default: 0 })
   totalCost: number;
 
+  /**
+   * Spend per currency, whole units of each ({ USD: 0.004, EUR: 0.02 }),
+   * USD included (common/money.ts); totalCost above is cents of USD.
+   * Grown only by the atomic increment that grows totalCost
+   * (LlmStatsHelper), so a save of this row never writes it back.
+   */
+  @Column({ type: 'jsonb', default: () => "'{}'", insert: false, update: false })
+  costs: Record<string, number>;
+
   @Column({ default: 0 })
   toolCalls: number;
 

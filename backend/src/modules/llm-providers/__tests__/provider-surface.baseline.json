@@ -672,6 +672,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -682,6 +683,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -692,6 +694,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -702,6 +705,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -712,6 +716,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -722,6 +727,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -732,6 +738,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -742,6 +749,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -752,6 +760,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -762,6 +771,7 @@
         "Authorization": "Bearer test-key",
         "HTTP-Referer": "https://almyty.com",
         "X-OpenRouter-Title": "almyty",
+        "X-OpenRouter-Categories": "general-chat,personal-agent",
         "User-Agent": "almyty/1.0",
         "Content-Type": "application/json"
       }
@@ -3200,6 +3210,334 @@
     },
     "apiVersion": {
       "url": "https://api.straitly.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    }
+  },
+  "hetzner": {
+    "plain": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "bedrockRegion": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "azureRes": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "runpodEp": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "vertexProj": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "sparkLegacy": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "sparkX15": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "arkMainland": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "hfEndpoint": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "apiVersion": {
+      "url": "https://inference.hetzner.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    }
+  },
+  "infomaniak": {
+    "plain": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "bedrockRegion": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "azureRes": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "runpodEp": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "vertexProj": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "sparkLegacy": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "sparkX15": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "arkMainland": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "hfEndpoint": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "apiVersion": {
+      "url": "https://api.infomaniak.com/2/ai//openai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    }
+  },
+  "exoscale": {
+    "plain": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "bedrockRegion": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "azureRes": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "runpodEp": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "vertexProj": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "sparkLegacy": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "sparkX15": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "arkMainland": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "hfEndpoint": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "apiVersion": {
+      "url": "https://inference.at-vie-2.exoscale-cloud.com/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    }
+  },
+  "privatemode": {
+    "plain": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "bedrockRegion": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "azureRes": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "runpodEp": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "vertexProj": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "sparkLegacy": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "sparkX15": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "arkMainland": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "hfEndpoint": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
+      "headers": {
+        "Authorization": "Bearer test-key",
+        "User-Agent": "almyty/1.0",
+        "Content-Type": "application/json"
+      }
+    },
+    "apiVersion": {
+      "url": "https://proxyless-api.privatemode.ai/v1",
       "headers": {
         "Authorization": "Bearer test-key",
         "User-Agent": "almyty/1.0",

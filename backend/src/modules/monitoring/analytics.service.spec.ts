@@ -116,6 +116,7 @@ describe('AnalyticsService.getOverview — protocol undercount', () => {
         andWhere: () => qb,
         getCount: async () => 0,
         getRawOne: async () => ({ total: '0' }),
+        getRawMany: async () => [],
       };
       return qb;
     };

@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { addCosts, otherThanUsd } from '../../common/money';
+import { sumCostSql } from '../../common/cost-sql';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -183,7 +185,7 @@ export class AnalyticsSummariesHelper {
         .catch(() => 0),
       this.agentRunRepository
         .createQueryBuilder('run')
-        .select('SUM(run.totalCost)', 'total')
+        .select(sumCostSql('run', 'USD'), 'total')
         .where('run.organizationId = :orgId', { orgId: organizationId })
         .andWhere(AGENT_RUN_IN_VIEWER_SCOPE, { privateViewerId: callerId ?? null })
         .andWhere('run.createdAt >= :since', { since: last7d })
@@ -197,7 +199,7 @@ export class AnalyticsSummariesHelper {
         .addSelect("SUM(CASE WHEN run.status = 'completed' THEN 1 ELSE 0 END)", 'completed')
         .addSelect("SUM(CASE WHEN run.status = 'failed' THEN 1 ELSE 0 END)", 'failed')
         .addSelect('AVG(run.executionTime)', 'avgDuration')
-        .addSelect('SUM(run.totalCost)', 'cost')
+        .addSelect(sumCostSql('run', 'USD'), 'cost')
         .where('run.organizationId = :orgId', { orgId: organizationId })
         .andWhere(AGENT_RUN_IN_VIEWER_SCOPE, { privateViewerId: callerId ?? null })
         .andWhere('run.createdAt >= :since', { since: last7d })
@@ -221,10 +223,32 @@ export class AnalyticsSummariesHelper {
         .catch(() => []),
     ]);
 
+    // Spend in other currencies than USD, per currency, never added to the
+    // dollar figures above (common/money.ts). Only the runs that have any.
+    const foreign: Array<{ agentId: string; costs: Record<string, number> | string | null }> = await this.agentRunRepository
+      .createQueryBuilder('run')
+      .select('run.agentId', 'agentId')
+      .addSelect('run.costs', 'costs')
+      .where('run.organizationId = :orgId', { orgId: organizationId })
+      .andWhere(AGENT_RUN_IN_VIEWER_SCOPE, { privateViewerId: callerId ?? null })
+      .andWhere('run.createdAt >= :since', { since: last7d })
+      .andWhere(`(run."costs" - 'USD') <> '{}'::jsonb`)
+      .getRawMany()
+      .catch(() => []);
+    let otherCurrencyCost: Record<string, number> = {};
+    const otherByAgent = new Map<string, Record<string, number>>();
+    for (const row of foreign) {
+      const map = otherThanUsd(row.costs as any);
+      otherCurrencyCost = addCosts(otherCurrencyCost, map);
+      otherByAgent.set(row.agentId, addCosts(otherByAgent.get(row.agentId), map));
+    }
+
     return {
       totals: runTotals,
       avgDuration,
+      // USD only; otherCurrencyCost holds the rest, per currency.
       totalCost: Math.round(totalCost * 10000) / 10000,
+      otherCurrencyCost,
       byAgent: runsByAgent.map(r => ({
         agentId: r.agentId,
         count: parseInt(r.count, 10),
@@ -232,6 +256,7 @@ export class AnalyticsSummariesHelper {
         failed: parseInt(r.failed, 10),
         avgDuration: Math.round(parseFloat(r.avgDuration || '0')),
         cost: parseFloat(r.cost || '0'),
+        ...(otherByAgent.has(r.agentId) ? { otherCurrencyCost: otherByAgent.get(r.agentId) } : {}),
       })),
       timeline: runsTimeline.map(r => ({
         timestamp: r.bucket,

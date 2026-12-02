@@ -54,7 +54,7 @@ almyty can itself be controlled from your AI assistant or code editor, which can
 
 {/* generated:providers start */}
 
-almyty speaks to 33 providers out of the box, plus any
+almyty speaks to 37 providers out of the box, plus any
 OpenAI-compatible endpoint you point it at.
 
 | Provider | Type | API format | Serves |
@@ -70,10 +70,13 @@ OpenAI-compatible endpoint you point it at.
 | DeepInfra | `deepinfra` | OpenAI chat completions (preferred) | Open models per token, and your own weights on dedicated GPUs |
 | DeepSeek | `deepseek` | OpenAI chat completions (preferred) | DeepSeek V4 and the reasoning line |
 | DigitalOcean Gradient | `digitalocean` | OpenAI chat completions (preferred) | Open models on DigitalOcean serverless inference |
+| Exoscale | `exoscale` | OpenAI chat completions (preferred) | Your dedicated inference deployments, or the shared on-demand endpoint |
 | Fireworks AI | `fireworks` | OpenAI chat completions (preferred) | Open models and your own fine-tunes on dedicated GPUs |
 | Google Gemini | `google` | Gemini generateContent (preferred) | Gemini Pro and Flash on the Gemini Developer API |
 | Groq | `groq` | OpenAI chat completions (preferred) | Open models at very low latency |
+| Hetzner | `hetzner` | OpenAI chat completions (preferred), Anthropic messages, embeddings | Open models run in Germany, prompts not stored |
 | iFlytek Spark | `spark` | OpenAI chat completions (preferred) | Spark X2, X1.5 and the 4.0 Ultra line |
+| Infomaniak | `infomaniak` | OpenAI chat completions (preferred) | Open models run in Switzerland |
 | MiniMax | `minimax` | OpenAI chat completions (preferred) | MiniMax M3 and the M2 family |
 | Mistral AI | `mistral` | OpenAI chat completions (preferred) | Mistral Large, Medium and Codestral |
 | Modal | `modal` | OpenAI chat completions (preferred) | Your own endpoints on Modal |
@@ -82,6 +85,7 @@ OpenAI-compatible endpoint you point it at.
 | Novita | `novita` | OpenAI chat completions (preferred) | Open models, and any Hugging Face repo on a dedicated endpoint |
 | OpenAI | `openai` | OpenAI chat completions (preferred) | GPT-5 and the o-series |
 | OpenRouter | `openrouter` | OpenAI chat completions (preferred) | One key across hundreds of models and providers |
+| Privatemode | `privatemode` | OpenAI chat completions (preferred) | Open models on confidential-computing hardware |
 | Qwen (QwenCloud) | `qwen` | OpenAI chat completions (preferred) | Qwen3 Max, Plus and Flash on QwenCloud |
 | RunPod | `runpod` | OpenAI chat completions (preferred) | Your own serverless vLLM worker |
 | SambaNova | `sambanova` | OpenAI chat completions (preferred) | Open models on RDU hardware |

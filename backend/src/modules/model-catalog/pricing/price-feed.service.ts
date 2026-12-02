@@ -9,7 +9,7 @@ import { LlmProviderType, isSelfHostedOllama } from '../../../entities/llm-provi
 import { AuditAction, AuditResource } from '../../../entities/audit-log.entity';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { callLlmProviderHttp } from '../../llm-providers/providers/safe-request';
-import { providerProfile } from '../../llm-providers/provider-profile';
+import { providerProfile, vendorListPrice } from '../../llm-providers/provider-profile';
 
 /**
  * Automatic model prices for the catalog.
@@ -60,9 +60,17 @@ export interface FeedPrice {
 export interface PriceQuote {
   inPerMTok: number;
   outPerMTok: number;
-  currency: 'USD';
-  /** 'native' is only ever returned for an Ollama server someone runs, which is free per token. */
-  source: PriceFeedSource | 'native';
+  /**
+   * ISO 4217. Both feeds publish USD; a vendor price list is in whatever
+   * currency the vendor bills in, and is never converted.
+   */
+  currency: string;
+  /**
+   * 'native' is only ever returned for an Ollama server someone runs, which
+   * is free per token. 'vendor_list' is the vendor's own published price
+   * list on its provider profile, for a vendor neither feed carries.
+   */
+  source: PriceFeedSource | 'native' | 'vendor_list';
   contextLength?: number;
   maxOutputTokens?: number;
   inputs?: FeedInputs;
@@ -420,7 +428,12 @@ export class PriceFeedService implements OnModuleInit {
     const primary = this.find(this.litellm, providerType, vendorModelId);
     const secondary = this.find(this.openrouter, providerType, vendorModelId);
     const hit = primary ?? secondary;
-    if (!hit) return null;
+    if (!hit) {
+      // Neither feed knows it: the vendor's own list, in its own currency.
+      const listed = vendorListPrice(providerType, vendorModelId);
+      if (!listed) return null;
+      return { inPerMTok: listed.inPerMTok, outPerMTok: listed.outPerMTok, currency: listed.currency, source: 'vendor_list', fetchedAt: new Date(listed.checked) };
+    }
 
     const quote: PriceQuote = { ...hit, fetchedAt };
     if (primary && secondary) {

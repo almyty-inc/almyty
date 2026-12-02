@@ -25,6 +25,7 @@ import { userPrincipal } from '../../../common/authorization/execution-access.se
 import { CredentialRefResolver } from '../../credentials/credential-ref.resolver';
 import { connectionSecretOf } from '../../credentials/inline-api-auth.helper';
 import type { NpmRegistryConfig } from '../node-sandbox/types';
+import { spentCosts } from '../../../common/money';
 
 /**
  * `text.match(/\{[\s\S]*\}|\[[\s\S]*\]/)?.[0] ?? null`: from the first
@@ -164,6 +165,9 @@ export class ToolScriptExecutor {
           provider: tool.llmConfig!.providerId,
           model: tool.llmConfig!.model,
           usage: chatResponse.usage,
+          // What the call cost, per currency: a run that called this tool adds it to its own total.
+          cost: chatResponse.cost || 0,
+          costs: spentCosts(chatResponse),
         },
       };
     } catch (error: any) {

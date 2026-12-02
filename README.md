@@ -82,7 +82,7 @@ Two ways to self-host:
 
 **Import** any API schema. Each operation becomes a tool. ([docs](https://docs.almyty.com))
 
-**Build** agents visually or let them run autonomously. 13 step types, 39 LLM providers. ([docs](https://docs.almyty.com/agents))
+**Build** agents visually or let them run autonomously. 13 step types, 43 LLM providers. ([docs](https://docs.almyty.com/agents))
 
 **Serve** tools through gateways, one protocol each: MCP, UTCP or Agent Skills. Put agents in front of people and other agents through their channels: web chat, website widget, Slack, WhatsApp and the other messaging apps, desktop and terminal apps, and A2A. ([docs](https://docs.almyty.com/gateways))
 

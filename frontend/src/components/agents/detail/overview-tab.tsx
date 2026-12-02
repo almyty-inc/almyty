@@ -52,7 +52,7 @@ import { getApiErrorMessage } from '@/lib/api-error'
 import { useNotifications } from '@/store/app'
 import { useLeaveGuard } from '@/hooks/use-leave-guard'
 import { formatDateTime, formatRelativeTime } from '@/lib/utils'
-import { costTitle, formatCost, formatDuration } from '@/lib/format'
+import { costTitle, formatCost, formatCosts, formatDuration } from '@/lib/format'
 import { diffObjects, formatDiffValue } from './constants'
 import { IntegrationSnippets } from './integration-snippets'
 import { AgentConfigPanel } from './agent-config-panel'
@@ -470,7 +470,7 @@ export function OverviewTab({
                         {formatDuration(row.executionTime)}
                       </TableCell>
                       <TableCell className="text-sm" title={costTitle(row.totalCost)}>
-                        {formatCost(row.totalCost)}
+                        {formatCosts(row.kind === 'run' ? row.run.costs : row.exec.costs, row.totalCost)}
                       </TableCell>
                       <TableCell className="text-sm">
                         {row.totalTokens > 0 ? row.totalTokens.toLocaleString() : '--'}

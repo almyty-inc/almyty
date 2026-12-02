@@ -13,6 +13,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useEntitlements } from '@/hooks/use-entitlement'
 import { pluralized } from '@/lib/utils'
+import { useOrgCurrency } from '@/components/agents/builder/run-limits-section'
+
+/** Currencies a channel can hold spend limits in besides the organization's. */
+const OTHER_CAP_CURRENCIES = ['USD', 'EUR', 'CHF', 'GBP']
 import {
   AUTH_MODE_HINTS,
   AUTH_MODE_LABELS,
@@ -57,6 +61,8 @@ export interface PublicSettingsForm {
   costCap: string
   dailyCap: string
   monthlyCap: string
+  /** Spend caps in other currencies than the organization's: whole units, as typed. */
+  otherCaps: Record<string, { daily: string; monthly: string }>
   perUser: string
   perIp: string
   retentionDays: string
@@ -89,6 +95,9 @@ export function formFromEffective(effective: EffectiveSettings): PublicSettingsF
     // force is on the screen rather than implied by an empty field.
     dailyCap: money(r.caps.dailyCents),
     monthlyCap: money(r.caps.monthlyCents),
+    otherCaps: Object.fromEntries(
+      Object.entries(r.caps.byCurrency ?? {}).map(([code, c]) => [code, { daily: money(c.dailyCents), monthly: money(c.monthlyCents) }]),
+    ),
     perUser: count(r.limits.perUserRateLimit),
     perIp: count(r.limits.perIpRateLimit),
     retentionDays: count(r.privacy.retentionDays),
@@ -131,6 +140,15 @@ export function settingsFromForm(form: PublicSettingsForm): { branding: ChannelB
         // from a field never set (that one takes the default).
         dailySpendCapCents: cents(form.dailyCap),
         monthlySpendCapCents: cents(form.monthlyCap),
+        // In other currencies: a channel with caps answers only with models
+        // priced in a currency it has a cap for.
+        ...(Object.keys(form.otherCaps ?? {}).length
+          ? {
+              spendCapsByCurrency: Object.fromEntries(
+                Object.entries(form.otherCaps).map(([code, c]) => [code, { dailySpendCapCents: cents(c.daily), monthlySpendCapCents: cents(c.monthly) }]),
+              ),
+            }
+          : {}),
       },
       privacy: {
         retentionDays: whole(form.retentionDays),
@@ -221,6 +239,7 @@ export function PublicSettingsFields({ form, onChange, idPrefix = 'ps', scope = 
   const canWhiteLabel = entitlements.has('white_label')
   const [promptDraft, setPromptDraft] = useState('')
   const set = <K extends keyof PublicSettingsForm>(key: K, value: PublicSettingsForm[K]) => onChange({ ...form, [key]: value })
+  const currency = useOrgCurrency()
   const id = (name: string) => `${idPrefix}-${name}`
 
   const addPrompt = () => {
@@ -355,13 +374,66 @@ export function PublicSettingsFields({ form, onChange, idPrefix = 'ps', scope = 
                 <Input id={id('cost-cap')} inputMode="decimal" value={form.costCap} onChange={(e) => set('costCap', e.target.value)} placeholder="0.50" />
               </Field>
               <div className="grid grid-cols-2 gap-3">
-                <Field id={id('daily-cap')} label="Spend limit per day">
+                <Field id={id('daily-cap')} label={`Spend limit per day (${currency})`}>
                   <Input id={id('daily-cap')} inputMode="decimal" value={form.dailyCap} onChange={(e) => set('dailyCap', e.target.value)} placeholder="No daily limit" />
                 </Field>
-                <Field id={id('monthly-cap')} label="Spend limit per month">
+                <Field id={id('monthly-cap')} label={`Spend limit per month (${currency})`}>
                   <Input id={id('monthly-cap')} inputMode="decimal" value={form.monthlyCap} onChange={(e) => set('monthlyCap', e.target.value)} placeholder="No monthly limit" />
                 </Field>
               </div>
+              {Object.entries(form.otherCaps ?? {}).map(([code, c]) => (
+                <div key={code} className="grid grid-cols-[1fr_1fr_auto] items-end gap-3" data-testid={id(`caps-${code}`)}>
+                  <Field id={id(`daily-cap-${code}`)} label={`Spend limit per day (${code})`}>
+                    <Input
+                      id={id(`daily-cap-${code}`)}
+                      inputMode="decimal"
+                      value={c.daily}
+                      onChange={(e) => set('otherCaps', { ...form.otherCaps, [code]: { ...c, daily: e.target.value } })}
+                      placeholder="No daily limit"
+                    />
+                  </Field>
+                  <Field id={id(`monthly-cap-${code}`)} label={`Spend limit per month (${code})`}>
+                    <Input
+                      id={id(`monthly-cap-${code}`)}
+                      inputMode="decimal"
+                      value={c.monthly}
+                      onChange={(e) => set('otherCaps', { ...form.otherCaps, [code]: { ...c, monthly: e.target.value } })}
+                      placeholder="No monthly limit"
+                    />
+                  </Field>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      const { [code]: _removed, ...rest } = form.otherCaps
+                      set('otherCaps', rest)
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              ))}
+              {OTHER_CAP_CURRENCIES.filter((c) => c !== currency && !(c in (form.otherCaps ?? {}))).length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {OTHER_CAP_CURRENCIES.filter((c) => c !== currency && !(c in (form.otherCaps ?? {}))).map((code) => (
+                    <Button
+                      key={code}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => set('otherCaps', { ...(form.otherCaps ?? {}), [code]: { daily: '', monthly: '' } })}
+                    >
+                      <Plus className="mr-1 h-3.5 w-3.5" />
+                      Limits in {code}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">
+                With any spend limit, this answers only with models priced in a currency it has a limit for. Add limits in
+                another currency to use a model priced in it.
+              </p>
               <p className="text-xs text-muted-foreground">
                 {scope === 'agent'
                   ? 'For every channel of this agent together, except a channel with limits of its own. '

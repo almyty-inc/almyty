@@ -1,4 +1,5 @@
 import type { AgentRun } from '../../entities/agent-run.entity';
+import { costsOf, parseCosts } from '../../common/money';
 
 /**
  * The run event log, step 1 of durable runs (docs/design/durable-runs.md).
@@ -80,14 +81,16 @@ type Step = AgentRun['steps'][number];
 
 type CommittedRun = Pick<
   AgentRun,
-  'status' | 'currentStep' | 'totalCost' | 'totalTokens' | 'toolCallCount' | 'executionTime' | 'output' | 'error' | 'workingMemory' | 'metadata' | 'steps'
+  'status' | 'currentStep' | 'totalCost' | 'costs' | 'totalTokens' | 'toolCallCount' | 'executionTime' | 'output' | 'error' | 'workingMemory' | 'metadata' | 'steps'
 >;
 
-/** The run row's state the log describes. */
+/** The row's state the log describes. */
 export interface RunState {
   status: string;
   currentStep: number;
   totalCost: number;
+  /** Spend per currency, whole units (common/money.ts); totalCost is its USD entry. */
+  costs: Record<string, number>;
   totalTokens: number;
   toolCallCount: number;
   executionTime: number;
@@ -136,7 +139,7 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === 
 
 const isPlainObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-export function baselineOf(run: Omit<CommittedRun, 'totalCost' | 'totalTokens' | 'toolCallCount' | 'executionTime'> & { headSeq?: number }): RunBaseline {
+export function baselineOf(run: Omit<CommittedRun, 'totalCost' | 'costs' | 'totalTokens' | 'toolCallCount' | 'executionTime'> & { headSeq?: number }): RunBaseline {
   return {
     headSeq: run.headSeq ?? 0,
     status: run.status,
@@ -300,6 +303,7 @@ export function commitEvents(base: RunBaseline, run: CommittedRun, steps: Step[]
       status: run.status,
       currentStep: run.currentStep,
       totalCost: run.totalCost ?? 0,
+      costs: costsOf(run),
       totalTokens: run.totalTokens ?? 0,
       toolCallCount: run.toolCallCount ?? 0,
       executionTime: run.executionTime ?? 0,
@@ -344,6 +348,7 @@ export function foldRunEvents(from: RunProjection | null, events: RunEventRecord
         status: p.status,
         currentStep: p.currentStep ?? 0,
         totalCost: 0,
+        costs: {},
         totalTokens: 0,
         toolCallCount: 0,
         executionTime: 0,
@@ -383,6 +388,9 @@ export function foldRunEvents(from: RunProjection | null, events: RunEventRecord
         state.status = p.status;
         state.currentStep = p.currentStep;
         state.totalCost = p.totalCost;
+        // The run's spend per currency as the commit left it; an event
+        // written before it was kept read as its USD figure.
+        state.costs = p.costs ? parseCosts(p.costs) : costsOf({ totalCost: p.totalCost });
         state.totalTokens = p.totalTokens;
         state.toolCallCount = p.toolCallCount;
         state.executionTime = p.executionTime;
@@ -403,6 +411,7 @@ export function storedRunState(row: CommittedRun): RunState {
     status: row.status,
     currentStep: row.currentStep,
     totalCost: row.totalCost ?? 0,
+    costs: costsOf(row),
     totalTokens: row.totalTokens ?? 0,
     toolCallCount: row.toolCallCount ?? 0,
     executionTime: row.executionTime ?? 0,

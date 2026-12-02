@@ -1,6 +1,6 @@
 {
   "name": "@almyty/client",
-  "version": "1.5.17",
+  "version": "1.5.18",
   "publishConfig": {
     "access": "public"
   },
@@ -20,7 +20,11 @@
   "keywords": [
     "almyty",
     "client",
-    "sdk"
+    "sdk",
+    "http-client",
+    "credentials",
+    "ai-agents",
+    "cli"
   ],
   "author": "almyty",
   "license": "Apache-2.0",

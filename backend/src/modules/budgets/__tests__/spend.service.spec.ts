@@ -18,7 +18,7 @@ describe('SpendService', () => {
   function makeQb(rawOne: any, rawMany: any[]) {
     const qb: any = {};
     for (const m of [
-      'select', 'addSelect', 'where', 'andWhere', 'groupBy', 'orderBy', 'limit', 'setParameter', 'leftJoin',
+      'select', 'addSelect', 'where', 'andWhere', 'groupBy', 'orderBy', 'having', 'limit', 'setParameter', 'leftJoin',
     ]) {
       qb[m] = jest.fn(() => qb);
     }
@@ -99,11 +99,15 @@ describe('SpendService', () => {
 
     expect(summary.totalCents).toBe(500);
     expect(summary.timeseries).toEqual([
-      { periodStart: '2026-06-01T00:00:00.000Z', spentCents: 200, runCount: 3 },
+      { periodStart: '2026-06-01T00:00:00.000Z', spentCents: 200, runCount: 3, otherCurrencyCents: {} },
     ]);
     expect(summary.byAgent).toEqual([
-      { agentId: 'agent-1', spentCents: 200, runCount: 3 },
+      { agentId: 'agent-1', spentCents: 200, runCount: 3, otherCurrencyCents: {} },
     ]);
+    // The per-agent breakdown reads at most the top 50 of each table, per
+    // currency, never a whole table.
+    expect(qb.limit).toHaveBeenCalledWith(50);
+    expect(qb.having).toHaveBeenCalledWith(expect.stringContaining("->> 'USD'"));
   });
 
   it('merges the two shapes into one bucket per period and one row per agent', async () => {
@@ -124,10 +128,10 @@ describe('SpendService', () => {
 
     expect(summary.totalCents).toBe(500);
     expect(summary.timeseries).toEqual([
-      { periodStart: '2026-06-01T00:00:00.000Z', spentCents: 500, runCount: 3 },
+      { periodStart: '2026-06-01T00:00:00.000Z', spentCents: 500, runCount: 3, otherCurrencyCents: {} },
     ]);
     expect(summary.byAgent).toEqual([
-      { agentId: 'agent-1', spentCents: 500, runCount: 3 },
+      { agentId: 'agent-1', spentCents: 500, runCount: 3, otherCurrencyCents: {} },
     ]);
   });
 
@@ -156,8 +160,8 @@ describe('SpendService', () => {
     const byTeam = await service.byTeam('org-1', new Date('2026-06-01T00:00:00Z'));
     expect(qb.leftJoin).toHaveBeenCalledWith('agents', 'agent', 'agent.id = run.agentId');
     expect(byTeam).toEqual([
-      { teamId: 'team-1', spentCents: 600, runCount: 2 },
-      { teamId: null, spentCents: 300, runCount: 1 },
+      { teamId: 'team-1', spentCents: 600, runCount: 2, otherCurrencyCents: {} },
+      { teamId: null, spentCents: 300, runCount: 1, otherCurrencyCents: {} },
     ]);
   });
 
@@ -168,7 +172,7 @@ describe('SpendService', () => {
     );
 
     expect(await service.byTeam('org-1', new Date())).toEqual([
-      { teamId: 'team-1', spentCents: 300, runCount: 2 },
+      { teamId: 'team-1', spentCents: 300, runCount: 2, otherCurrencyCents: {} },
     ]);
   });
 
@@ -182,7 +186,7 @@ describe('SpendService', () => {
    * them binds this organization.
    */
   describe('organization scoping', () => {
-    const CHAIN = ['select', 'addSelect', 'where', 'andWhere', 'groupBy', 'orderBy', 'limit', 'setParameter', 'leftJoin'];
+    const CHAIN = ['select', 'addSelect', 'where', 'andWhere', 'groupBy', 'orderBy', 'having', 'limit', 'setParameter', 'leftJoin'];
 
     function recordingRepo() {
       const queries: Array<{ clauses: Array<[string, Record<string, any> | undefined]>; ran: boolean }> = [];
@@ -212,11 +216,11 @@ describe('SpendService', () => {
       const from = new Date('2026-06-01T00:00:00Z');
 
       await service.periodToDateCents({ organizationId: 'org-1', from });
-      await service.getSummary('org-1', { from, viewerId: 'user-1' }); // period-to-date + timeseries + byAgent
-      await service.byTeam('org-1', from);
+      await service.getSummary('org-1', { from, viewerId: 'user-1' }); // currencies spent + period-to-date + timeseries + byAgent
+      await service.byTeam('org-1', from); // currencies spent + byTeam
 
       for (const { queries } of [runs, execs]) {
-        expect(queries).toHaveLength(5);
+        expect(queries).toHaveLength(7);
         for (const q of queries) {
           expect(q.ran).toBe(true);
           expect(q.clauses).toContainEqual(['run.organizationId = :orgId', { orgId: 'org-1' }]);
@@ -241,10 +245,11 @@ describe('SpendService', () => {
           const privateClauses = queries.map((q) =>
             q.clauses.filter(([sql]) => sql.includes('FROM agents pa')),
           );
-          // periodToDate, timeseries, byAgent -- in that order.
+          // currencies spent, periodToDate, timeseries, byAgent -- in that order.
           expect(privateClauses[0]).toEqual([]);
           expect(privateClauses[1]).toEqual([]);
-          expect(privateClauses[2]).toEqual([
+          expect(privateClauses[2]).toEqual([]);
+          expect(privateClauses[3]).toEqual([
             [expect.stringContaining('run."agentId"'), { privateViewerId: viewerId }],
           ]);
         }
@@ -264,9 +269,11 @@ describe('SpendService', () => {
 
       for (const { queries } of [runs, execs]) {
         const hiddenClauses = queries.map((q) => q.clauses.filter(([sql]) => sql.includes(':...hiddenAgentIds')));
+        // currencies spent, periodToDate, timeseries, byAgent -- in that order.
         expect(hiddenClauses[0]).toEqual([]);
         expect(hiddenClauses[1]).toEqual([]);
-        expect(hiddenClauses[2]).toEqual([
+        expect(hiddenClauses[2]).toEqual([]);
+        expect(hiddenClauses[3]).toEqual([
           ['(run."agentId" IS NULL OR run."agentId" NOT IN (:...hiddenAgentIds))', { hiddenAgentIds: ['agent-team'] }],
         ]);
       }
@@ -275,7 +282,7 @@ describe('SpendService', () => {
 
   describe('forecast', () => {
     const service = new SpendService({} as any, {} as any);
-    const bucket = (spentCents: number) => ({ periodStart: 'x', spentCents, runCount: 1 });
+    const bucket = (spentCents: number) => ({ periodStart: 'x', spentCents, runCount: 1, otherCurrencyCents: {} });
 
     it('projects a rising linear series', () => {
       const f = service.forecast([bucket(100), bucket(200), bucket(300)], 1);
@@ -306,5 +313,60 @@ describe('SpendService', () => {
         projectedCents: 100,
       });
     });
+
+  // A run priced in EUR keeps its spend under EUR in `costs`, never in the
+  // dollars (common/money.ts). The organization's totals carry each
+  // currency on its own; nothing adds them into one number.
+  describe('spend in more than one currency', () => {
+    /** A builder whose select clauses decide what each query answers. */
+    function currencyQb(answer: (selects: string[]) => any) {
+      const selects: string[] = [];
+      const qb: any = {};
+      for (const m of ['where', 'andWhere', 'groupBy', 'orderBy', 'having', 'limit', 'setParameter', 'leftJoin']) qb[m] = jest.fn(() => qb);
+      qb.select = jest.fn((s: string) => (selects.push(s), qb));
+      qb.addSelect = jest.fn((s: string) => (selects.push(s), qb));
+      qb.getRawOne = jest.fn(async () => answer(selects));
+      qb.getRawMany = jest.fn(async () => answer(selects));
+      return qb;
+    }
+
+    // $3.00 of USD runs and EUR 1.50 of EUR runs, all by agent-1.
+    const runs = {
+      createQueryBuilder: jest.fn(() =>
+        currencyQb((selects) => {
+          if (selects.some((s) => s.includes('jsonb_object_keys'))) return [{ currency: 'EUR' }];
+          if (selects.some((s) => s.includes("->> 'EUR'")) && !selects.some((s) => s.includes('agentId') || s.includes('date_trunc'))) return { total: '1.5' };
+          if (selects[0]?.includes('date_trunc')) return [{ periodStart: '2026-06-01T00:00:00Z', total: '3', count: '4', cur_EUR: '1.5' }];
+          if (selects[0]?.includes('agentId')) return [{ agentId: 'agent-1', total: '3', count: '4', cur_EUR: '1.5' }];
+          return { total: '3' };
+        }),
+      ),
+    } as any;
+
+    it('reports each currency on its own and never adds them', async () => {
+      const service = new SpendService(runs, emptyExecRepo());
+      const summary = await service.getSummary('org-1', { from: new Date('2026-06-01T00:00:00Z'), viewerId: 'user-1' });
+
+      expect(summary.totalCents).toBe(300);
+      expect(summary.otherCurrencyCents).toEqual({ EUR: 150 });
+      expect(summary.timeseries[0]).toMatchObject({ spentCents: 300, otherCurrencyCents: { EUR: 150 } });
+      expect(summary.byAgent[0]).toMatchObject({ agentId: 'agent-1', spentCents: 300, otherCurrencyCents: { EUR: 150 } });
+      // 300 + 150 would be the bug: two currencies summed into one number.
+      expect(summary.totalCents).not.toBe(450);
+    });
+
+    it('measures period-to-date in the currency asked for', async () => {
+      const service = new SpendService(runs, emptyExecRepo());
+      const scope = { organizationId: 'org-1', from: new Date('2026-06-01T00:00:00Z') };
+      expect(await service.periodToDateCents(scope)).toBe(300);
+      expect(await service.periodToDateCents(scope, 'EUR')).toBe(150);
+    });
+
+    it('refuses to put anything but a currency code into the SQL', async () => {
+      const service = new SpendService(runs, emptyExecRepo());
+      // normaliseCurrency turns a malformed code into USD, so nothing else reaches the query.
+      await expect(service.periodToDateCents({ organizationId: 'org-1', from: new Date() }, "EUR'; DROP TABLE x;--")).resolves.toBe(300);
+    });
   });
+});
 });
