@@ -110,7 +110,8 @@ export class AlmytyProxy {
   // ── Agent discovery ────────────────────────────────────────────
 
   async listAgents(): Promise<AgentInfo[]> {
-    const data: any = await this.get('/agents', DISCOVERY_TIMEOUT_MS);
+    // Most recently edited first: that order picks the default agent (agent.ts).
+    const data: any = await this.get('/agents?limit=100&sortBy=updatedAt&sortOrder=DESC', DISCOVERY_TIMEOUT_MS);
     // Backend returns { success, data: [...], pagination } or { agents: [...] }
     const list = Array.isArray(data?.data) ? data.data : (data?.agents || (Array.isArray(data) ? data : []));
     return list;
@@ -294,7 +295,7 @@ export class AlmytyProxy {
       });
       if (!resp.ok) {
         const text = await resp.text().catch(() => '');
-        throw new Error(`GET ${path} failed (${resp.status}): ${text}`);
+        throw Object.assign(new Error(`GET ${path} failed (${resp.status}): ${text}`), { status: resp.status });
       }
       return (await resp.json()) as T;
     } catch (err: unknown) {
@@ -319,7 +320,7 @@ export class AlmytyProxy {
       });
       if (!resp.ok) {
         const text = await resp.text().catch(() => '');
-        throw new Error(`POST ${path} failed (${resp.status}): ${text}`);
+        throw Object.assign(new Error(`POST ${path} failed (${resp.status}): ${text}`), { status: resp.status });
       }
       return (await resp.json()) as T;
     } catch (err: unknown) {

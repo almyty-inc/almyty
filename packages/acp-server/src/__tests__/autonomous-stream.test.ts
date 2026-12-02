@@ -33,6 +33,7 @@ function harness(events: StreamEvent[]) {
   const log: string[] = [];
   const sent: any[] = [];
   const proxy: any = {
+    listAgents: async () => [{ id: 'a1', name: 'Orders', mode: 'autonomous', status: 'active' }],
     getAgent: async () => ({ id: 'a1', name: 'Orders', mode: 'autonomous', status: 'active' }),
     startRun: async () => ({ id: 'r1', status: 'running', conversationId: 'c1' }),
     getRun: async () => ({ id: 'r1', status: 'completed', output: 'Your order ships Monday.' }),
@@ -44,10 +45,14 @@ function harness(events: StreamEvent[]) {
       }
     },
   };
-  const agent = new AlmytyAcpAgent(proxy, 'a1', (msg: any) => {
-    sent.push(msg);
-    const update = msg?.params?.update;
-    if (update?.sessionUpdate) log.push(`${update.sessionUpdate}|${update.content?.text ?? ''}`);
+  const agent = new AlmytyAcpAgent({
+    connect: () => proxy,
+    agentRef: 'a1',
+    send: (msg: any) => {
+      sent.push(msg);
+      const update = msg?.params?.update;
+      if (update?.sessionUpdate) log.push(`${update.sessionUpdate}|${update.content?.text ?? ''}`);
+    },
   });
   const call = async (id: number, method: string, params: Record<string, unknown> = {}) => {
     await agent.handleMessage({ jsonrpc: '2.0', id, method, params } as any);

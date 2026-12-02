@@ -3,29 +3,34 @@
 Some code editors can talk to an AI agent directly from inside the editor, using the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), a shared standard for how editors and agents talk. This package makes any almyty agent one of those agents: for example, your team's code review agent shows up in the editor's agent panel next to the built-in one. Zed and JetBrains, among others, are ACP clients. This page is for developers; nothing here is needed to use agents in the app.
 
 ```bash
-npx @almyty/acp-server acme/my-agent
+npx @almyty/acp-server
 ```
 
 ## Usage
 
-Pass the agent by name, UUID, or `org/slug`:
+Without an argument, each session starts on your organization's most recently edited active agent. Pass an agent by name, UUID, or `org/slug` to start on that one instead:
 
 ```bash
+almyty-acp
 almyty-acp my-agent
 almyty-acp acme/my-agent
 ```
+
+Every session has an **Agent** option listing your organization's agents. Pick another one there and the session switches to it; the conversation starts over on the new agent.
 
 The server speaks ACP over stdio (standard input and output: the editor starts the program and exchanges newline-delimited JSON with it directly, no network address needed), which is how ACP clients launch and connect to it.
 
 ## Connect from an editor
 
-Point your editor's ACP agent config at the command. For Zed, add an entry that runs `npx @almyty/acp-server <agent>`; the editor starts the process and connects over stdio. JetBrains and other ACP clients follow the same pattern: the client owns the process, the server bridges it to your almyty agent.
+Point your editor's ACP agent config at the command. For Zed, add an entry that runs `npx @almyty/acp-server` (or `npx @almyty/acp-server <agent>`); the editor starts the process and connects over stdio. JetBrains and other ACP clients follow the same pattern: the client owns the process, the server bridges it to your almyty agents.
 
 While an autonomous agent works on a prompt, the server follows the run as it goes. The answer appears in the editor word by word as the agent writes it, rather than all at once at the end. What the agent writes while it is still working things out, before it calls a tool, shows as the agent's thinking, apart from the answer. Each tool the agent uses shows as it starts and as it finishes, or fails with its reason, and a run that fails says why. If the connection to almyty drops, it reconnects by itself and carries on where it left off, so the editor sees each tool call and each word once. If the run no longer exists, it stops and the next prompt starts a new one.
 
 ## Authentication
 
-Reads the shared `~/.almyty/credentials.json`. Log in first, or set the environment directly:
+The server starts without a login. When the editor asks for one, it offers **Log in to almyty**: the editor runs `npx @almyty/acp-server --login` in a terminal, which opens almyty in your browser (the same login as `npx @almyty/auth login`). The login is saved to the shared `~/.almyty/credentials.json`, so every almyty CLI uses it, and the running server picks it up without a restart.
+
+You can also log in beforehand, or set the environment directly:
 
 | Variable | Description |
 |----------|-------------|
@@ -33,7 +38,7 @@ Reads the shared `~/.almyty/credentials.json`. Log in first, or set the environm
 | `ALMYTY_URL` | Backend URL (default `https://api.almyty.com`) |
 
 ```bash
-npx @almyty/auth login
+npx @almyty/acp-server --login
 npx @almyty/acp-server acme/my-agent
 ```
 
