@@ -154,6 +154,27 @@ describe('Add channel', () => {
     await waitFor(() => expect(agentChannelsApi.add).toHaveBeenCalledWith('agent-1', { type }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/agents/agent-1/channels/c-imsg'))
   })
+
+  // A private agent cannot go on a channel. The 400 used to leave the page
+  // unchanged, the button just doing nothing; the reason is shown on the page.
+  it('shows the reason inline when the channel cannot be added', async () => {
+    vi.mocked(agentChannelsApi.add).mockReset()
+    vi.mocked(agentChannelsApi.list).mockResolvedValue([])
+    const message = 'This agent is private to its owner. Share it with the organization before putting it on a channel.'
+    vi.mocked(agentChannelsApi.add).mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 400'), {
+        response: { status: 400, data: { error: { code: 'BAD_REQUEST', message, statusCode: 400 } } },
+      }),
+    )
+    const router = open()
+    fireEvent.click(await screen.findByTestId('channel-web'))
+    fireEvent.click(addButton())
+
+    const alert = await screen.findByTestId('add-channel-error')
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(alert).toHaveTextContent(message)
+    expect(router.state.location.pathname).toBe('/agents/agent-1/channels/new')
+  })
 })
 
 function open() {

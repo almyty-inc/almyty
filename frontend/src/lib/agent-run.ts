@@ -89,6 +89,21 @@ export async function invokeAndSettle(agentId: string, input: unknown, options: 
   return run
 }
 
+/** How often the agent's runs list is read again while a run in it is going, or while the Runs tab is open. */
+export const RUNS_LIST_POLL_MS = 5000
+
+/**
+ * The runs list's refetch interval. A run started from Try it, a schedule,
+ * a channel or the API is added to the list only when it is read again,
+ * and nothing read it again until the run had finished: the Runs tab said
+ * "No runs yet" for the whole of a running run. While the tab is open the
+ * list is read every few seconds, and so is a list holding a run still going.
+ */
+export function runsListPollInterval(runs: Array<{ status?: string }>, runsTabOpen: boolean): number | false {
+  const going = runs.some((r) => r.status === 'pending' || r.status === 'running')
+  return going || runsTabOpen ? RUNS_LIST_POLL_MS : false
+}
+
 /** "Waiting for your approval: 3 changes." from a run that waits in Approvals, or the plain line when it carries none. */
 export function waitingLine(run: { error?: string | null } | null | undefined): string {
   const said = typeof run?.error === 'string' ? run.error.trim() : ''
