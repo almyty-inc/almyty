@@ -129,6 +129,11 @@ function AddChannel({ agent }: { agent: Agent }) {
           A desktop app opens {agent.name}&apos;s web chat, and {agent.name} has none yet, so a web chat is added as well.
         </p>
       )}
+      {add.isError && (
+        <p role="alert" className="text-sm text-destructive" data-testid="add-channel-error">
+          {getApiErrorMessage(add.error, 'Could not add the channel. Please try again.')}
+        </p>
+      )}
     </FormPage>
   )
 }
