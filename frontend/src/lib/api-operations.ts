@@ -35,21 +35,34 @@ export function apiTools<T extends { metadata?: Record<string, any>; apiId?: str
 }
 
 /**
+ * How many tools the API has: the list's own count (`toolCount`, counted by
+ * the server), else those of the tools given. Counting only from the
+ * organization's tool list said "0 tools" on every row and in the header
+ * until all of its pages had arrived.
+ */
+export function apiToolCount(
+  api: Pick<Api, 'id' | 'toolCount'>,
+  allTools: Array<{ metadata?: Record<string, any>; apiId?: string | null }>,
+): number {
+  return typeof api.toolCount === 'number' ? api.toolCount : apiTools(api, allTools).length
+}
+
+/**
  * The APIs page header: "N APIs · N operations · N tools", counted the way
  * the list's columns count them, so the header and the rows add up. Tools
  * made by hand are named, since they have no operation behind them.
  */
 export function apisSummary(
-  apis: Array<Pick<Api, 'id' | 'operationCount' | 'operations'>>,
+  apis: Array<Pick<Api, 'id' | 'operationCount' | 'operations' | 'toolCount'>>,
   allTools: Array<{ metadata?: Record<string, any>; apiId?: string | null; operationId?: string | null }>,
 ): string {
   const operations = apis.reduce((sum, api) => sum + operationCount(api), 0)
-  const tools = apis.flatMap((api) => apiTools(api, allTools))
-  const byHand = tools.filter((tool) => !tool.operationId).length
+  const toolCount = apis.reduce((sum, api) => sum + apiToolCount(api, allTools), 0)
+  const byHand = apis.flatMap((api) => apiTools(api, allTools)).filter((tool) => !tool.operationId).length
   const parts = [
     pluralized(apis.length, 'API', 'APIs'),
     pluralized(operations, 'operation'),
-    `${pluralized(tools.length, 'tool')}${byHand > 0 ? ` (${byHand.toLocaleString('en-US')} made by hand)` : ''}`,
+    `${pluralized(toolCount, 'tool')}${byHand > 0 ? ` (${byHand.toLocaleString('en-US')} made by hand)` : ''}`,
   ]
   return parts.join(' · ')
 }
