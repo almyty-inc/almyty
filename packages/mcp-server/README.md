@@ -3,6 +3,10 @@
 An MCP server that connects any AI coding agent to your almyty tools, skills
 and agents — over stdio, with two tools in context instead of twenty.
 
+[![almyty MCP server on Glama](https://glama.ai/mcp/servers/almyty-inc/almyty/badges/score.svg)](https://glama.ai/mcp/servers/almyty-inc/almyty)
+
+The server is listed on [Glama](https://glama.ai/mcp/servers/almyty-inc/almyty), where you can see its tools and try it in the [MCP Inspector](https://glama.ai/mcp/inspector) before installing it.
+
 ## Quick start
 
 ```bash
