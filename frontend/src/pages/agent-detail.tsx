@@ -44,6 +44,7 @@ import { PromotedSkillsTab } from '@/components/agents/detail/promoted-skills-ta
 import { ConstraintsTab } from '@/components/agents/detail/constraints-tab'
 import { RunPanel } from '@/components/agents/detail/run-panel'
 import { getApiErrorMessage, isNotFoundError } from '@/lib/api-error'
+import { runsListPollInterval } from '@/lib/agent-run'
 
 export function AgentDetailPage() {
   useEffect(() => {
@@ -161,6 +162,8 @@ export function AgentDetailPage() {
     queryKey: ['agent-runs', id],
     queryFn: () => agentsApi.listRunsPage(id!),
     enabled: !!id && (activeTab === 'runs' || (activeTab === 'overview' && agent?.mode === 'autonomous')),
+    // A running run is listed while it runs, not only once it has finished.
+    refetchInterval: (query) => runsListPollInterval(query.state.data?.items ?? [], activeTab === 'runs'),
   })
   const runs: AgentRun[] = runsData?.items ?? []
   const runsTotal = (runsData?.total ?? runs.length) + (executionsData?.total ?? executions.length)
