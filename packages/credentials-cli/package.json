@@ -33,7 +33,7 @@
   "author": "almyty",
   "license": "Apache-2.0",
   "dependencies": {
-    "@almyty/client": "^1.5.17"
+    "@almyty/client": "^1.5.18"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

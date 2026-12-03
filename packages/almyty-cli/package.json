@@ -31,15 +31,15 @@
   "author": "almyty",
   "license": "Apache-2.0",
   "dependencies": {
-    "@almyty/acp-server": "^1.5.17",
-    "@almyty/agents": "^1.5.17",
-    "@almyty/auth": "^1.5.17",
-    "@almyty/chat": "^1.5.17",
-    "@almyty/credentials": "^1.5.17",
-    "@almyty/mcp-server": "^1.5.17",
-    "@almyty/models": "^1.5.17",
-    "@almyty/runner": "^1.5.17",
-    "@almyty/skills": "^1.5.17"
+    "@almyty/acp-server": "^1.5.18",
+    "@almyty/agents": "^1.5.18",
+    "@almyty/auth": "^1.5.18",
+    "@almyty/chat": "^1.5.18",
+    "@almyty/credentials": "^1.5.18",
+    "@almyty/mcp-server": "^1.5.18",
+    "@almyty/models": "^1.5.18",
+    "@almyty/runner": "^1.5.18",
+    "@almyty/skills": "^1.5.18"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
