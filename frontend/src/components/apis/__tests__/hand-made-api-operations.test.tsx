@@ -77,6 +77,21 @@ describe('the APIs page header', () => {
   it('leaves out "made by hand" when every tool came from an operation', () => {
     expect(apisSummary([METEO], TOOLS)).toBe('1 API · 3 operations · 2 tools')
   })
+
+  // The organization's tool list is read in pages of 100 (362 tools on
+  // staging's Northwind AI); until every page had arrived the header said
+  // "0 tools" and every row's Tools column 0. The list row carries the
+  // server's count, so neither waits for the tool list.
+  it('counts tools from the list rows before the tool list has arrived', () => {
+    expect(apisSummary([NPM, OPENALEX, METEO, PENDING], [])).toBe('4 APIs · 3 operations · 4 tools')
+    const noop = vi.fn()
+    const columns = createApisColumns({
+      allTools: [], onEdit: noop, onDelete: noop, onViewDetails: noop, onTestConnection: noop,
+      onImportSchema: noop, onGenerateTools: noop, onCopyBaseUrl: noop,
+    })
+    const Cell = columns.find((c: any) => c.accessorKey === 'tools')!.cell as (ctx: any) => JSX.Element
+    expect(rtlRender(<Cell row={{ original: METEO }} />).container).toHaveTextContent(/^2$/)
+  })
 })
 
 describe('a hand-made API on its own page', () => {
