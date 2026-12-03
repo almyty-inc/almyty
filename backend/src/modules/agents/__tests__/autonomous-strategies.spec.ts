@@ -61,7 +61,7 @@ describe('autonomous strategies drive the loop, role by role', () => {
       expect(seen.bodies.map((b) => b.model)).toEqual(['gpt-4o-mini', 'gpt-4o-mini', 'o4-mini', 'claude-sonnet-5']);
       // Each role's own sampling on the wire.
       expect(seen.bodies[0].body.temperature).toBe(0.3);
-      expect(seen.bodies[0].body.max_tokens).toBe(400);
+      expect(seen.bodies[0].body.max_completion_tokens).toBe(400);
       expect(seen.bodies[3].body.temperature).toBe(0.2);
       expect(seen.bodies[3].body.max_tokens).toBe(800);
       // The checker is refute-only, with the role's focus, and reads the draft.

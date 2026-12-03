@@ -174,6 +174,12 @@ export interface ProviderProfile {
    */
   inlineImagesOnly?: boolean;
   /**
+   * The chat completions field for the output limit, when it is not
+   * `max_tokens`. OpenAI refuses `max_tokens` on its GPT-5 and o-series
+   * models and takes `max_completion_tokens` on all of them.
+   */
+  outputLimitParam?: 'max_completion_tokens';
+  /**
    * The status the vendor answers a model it does not serve (or the key may
    * not use) with, when that is not a 404. Hetzner answers 401, the same as
    * a refused key, so on such a 401 the runner asks for the model list to
@@ -967,6 +973,7 @@ export const PROVIDER_PROFILES: ProviderProfile[] = [
       },
     ],
     pricing: { litellm: ['openai'], openrouterPrefix: 'openai/' },
+    outputLimitParam: 'max_completion_tokens',
     capabilities: ['Tool Use', 'Streaming', 'Vision', 'JSON Mode'],
     keyUrl: 'https://platform.openai.com/api-keys',
     docsUrl: 'https://platform.openai.com/docs/api-reference',
