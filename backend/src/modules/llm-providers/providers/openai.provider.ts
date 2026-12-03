@@ -42,6 +42,15 @@ export interface OpenAiAuthOverride {
  * duplicate provider module. Verified 2026-09-10, see
  * docs/design/call-only-vendors.md.
  */
+/**
+ * The request field that carries the output limit. OpenAI takes
+ * `max_completion_tokens` and refuses `max_tokens` on its GPT-5 and o-series
+ * models; the compatible vendors keep `max_tokens` (provider-profile.ts).
+ */
+export function outputLimitParam(provider: Pick<LlmProvider, 'type'>): string {
+  return providerProfile(provider.type)?.outputLimitParam ?? 'max_tokens';
+}
+
 export function chatCompletionsUrl(provider: LlmProvider): string {
   const base = provider.getApiUrl();
   if (provider.type === LlmProviderType.WRITER) return `${base}/chat`;
@@ -87,7 +96,7 @@ export async function callOpenAI(
 
       return openaiMsg;
     }),
-    max_tokens: request.maxTokens || conversation.context?.maxTokens,
+    [outputLimitParam(provider)]: request.maxTokens || conversation.context?.maxTokens,
     temperature: request.temperature ?? conversation.context?.temperature,
     top_p: request.topP ?? conversation.context?.topP,
     frequency_penalty: request.frequencyPenalty ?? conversation.context?.frequencyPenalty,
@@ -216,7 +225,7 @@ function buildOpenAIRequestBody(
 
       return openaiMsg;
     }),
-    max_tokens: request.maxTokens || conversation.context?.maxTokens,
+    [outputLimitParam(provider)]: request.maxTokens || conversation.context?.maxTokens,
     temperature: request.temperature ?? conversation.context?.temperature,
     top_p: request.topP ?? conversation.context?.topP,
     frequency_penalty: request.frequencyPenalty ?? conversation.context?.frequencyPenalty,
