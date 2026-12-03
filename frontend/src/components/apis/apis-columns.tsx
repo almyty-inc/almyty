@@ -14,7 +14,7 @@ import { ApiTypeBadge } from '@/components/ui/api-type-badge'
 import { createActionsColumn, createSortableColumn } from '@/components/ui/data-table'
 import { VisibilityBadge, type Team } from '@/components/ui/team-filter'
 import { Api, ApiAuthType, ApiType } from '@/types'
-import { apiTools, authTypeLabel, isManualHttp, MANUAL_OPERATIONS_HINT, MANUAL_OPERATIONS_LABEL, operationCount } from '@/lib/api-operations'
+import { apiToolCount, authTypeLabel, isManualHttp, MANUAL_OPERATIONS_HINT, MANUAL_OPERATIONS_LABEL, operationCount } from '@/lib/api-operations'
 function getApiTypeIcon(type: ApiType) {
   switch (type) {
     case ApiType.OPENAPI: return Globe
@@ -120,7 +120,7 @@ export function createApisColumns({
       header: 'Tools',
       cell: ({ row }) => (
         <div className="text-center">
-          <span className="font-medium">{apiTools(row.original, allTools).length}</span>
+          <span className="font-medium">{apiToolCount(row.original, allTools)}</span>
         </div>
       ),
     },

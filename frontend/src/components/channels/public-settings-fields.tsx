@@ -1,5 +1,4 @@
 import { Globe, KeyRound, Mail, Plus, ShieldCheck, X } from 'lucide-react'
-import { useState } from 'react'
 
 import { Field, FormSection } from '@/components/layout/form-page'
 import { AppIconField } from '@/components/channels/app-icon-field'
@@ -55,6 +54,8 @@ export interface PublicSettingsForm {
   iconUrl: string | null
   greeting: string
   prompts: string[]
+  /** A suggested prompt typed but not yet added; saving adds it. */
+  promptDraft?: string
   aiDisclosure: string
   whiteLabel: boolean
   authMode: VisitorAuthMode
@@ -87,6 +88,7 @@ export function formFromEffective(effective: EffectiveSettings): PublicSettingsF
     iconUrl: b.iconUrl ?? null,
     greeting: b.greeting ?? '',
     prompts: b.suggestedPrompts ?? [],
+    promptDraft: '',
     aiDisclosure: b.aiDisclosure ?? '',
     whiteLabel: b.whiteLabel === true,
     authMode: r.authMode ?? 'public_link',
@@ -110,6 +112,13 @@ export function formFromEffective(effective: EffectiveSettings): PublicSettingsF
 const cents = (value: string) => (value.trim() ? Math.round(Number(value) * 100) : null)
 const whole = (value: string) => (value.trim() ? Number(value) : null)
 
+/** The prompts with a typed draft added, as the add button would add it. */
+export function withPromptDraft(prompts: string[], draft = ''): string[] {
+  const prompt = draft.trim()
+  if (!prompt || prompts.length >= MAX_PROMPTS || prompts.includes(prompt)) return prompts
+  return [...prompts, prompt]
+}
+
 /** What the form stores: branding and visitor rules in full. */
 export function settingsFromForm(form: PublicSettingsForm): { branding: ChannelBranding; visitorRules: VisitorRules } {
   return {
@@ -124,7 +133,7 @@ export function settingsFromForm(form: PublicSettingsForm): { branding: ChannelB
       logoUrl: form.logoUrl,
       iconUrl: form.iconUrl,
       greeting: form.greeting,
-      suggestedPrompts: form.prompts,
+      suggestedPrompts: withPromptDraft(form.prompts, form.promptDraft),
       // Null means the default wording; an empty string is a deliberate
       // removal, which the API gates on white label.
       aiDisclosure: form.aiDisclosure.trim() ? form.aiDisclosure.trim() : null,
@@ -237,16 +246,15 @@ export interface PublicSettingsFieldsProps {
 export function PublicSettingsFields({ form, onChange, idPrefix = 'ps', scope = 'agent', agentId }: PublicSettingsFieldsProps) {
   const entitlements = useEntitlements()
   const canWhiteLabel = entitlements.has('white_label')
-  const [promptDraft, setPromptDraft] = useState('')
   const set = <K extends keyof PublicSettingsForm>(key: K, value: PublicSettingsForm[K]) => onChange({ ...form, [key]: value })
   const currency = useOrgCurrency()
   const id = (name: string) => `${idPrefix}-${name}`
 
+  // The draft lives in the form, so Save keeps a prompt typed but not added.
   const addPrompt = () => {
-    const prompt = promptDraft.trim()
-    if (!prompt || form.prompts.length >= MAX_PROMPTS || form.prompts.includes(prompt)) return
-    set('prompts', [...form.prompts, prompt])
-    setPromptDraft('')
+    const prompts = withPromptDraft(form.prompts, form.promptDraft)
+    if (prompts === form.prompts) return
+    onChange({ ...form, prompts, promptDraft: '' })
   }
   const retentionError = retentionInvalid(form)
 
@@ -306,8 +314,8 @@ export function PublicSettingsFields({ form, onChange, idPrefix = 'ps', scope = 
               <div className="flex gap-2">
                 <Input
                   id={id('prompt')}
-                  value={promptDraft}
-                  onChange={(e) => setPromptDraft(e.target.value)}
+                  value={form.promptDraft ?? ''}
+                  onChange={(e) => set('promptDraft', e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault()
