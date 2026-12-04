@@ -64,7 +64,7 @@ export function VerifyEmailPage() {
           <CheckCircle2 className="h-10 w-10 text-emerald-500" aria-hidden />
           <h2 className="text-lg font-heading font-medium">Email confirmed</h2>
           <p className="text-sm text-muted-foreground">
-            Thanks, your email address is confirmed. Sign in to get started.
+            If you started in another tab to connect an app or accept an invitation, return to that tab and sign in. Otherwise, sign in here.
           </p>
           <Button asChild className="mt-2">
             <Link to="/auth/login">Sign in</Link>
