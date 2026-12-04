@@ -211,7 +211,7 @@ export function LoginPage() {
       <p className="mt-8 border-t pt-6 text-sm text-muted-foreground">
         New to almyty?{' '}
         <Link
-          to="/auth/register"
+          to={returnTo ? `/auth/register?returnTo=${encodeURIComponent(returnTo)}` : '/auth/register'}
           className="font-semibold text-primary hover:text-primary-hover"
         >
           Sign up
