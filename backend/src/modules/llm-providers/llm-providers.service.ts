@@ -37,6 +37,7 @@ import { applyModelAccess, providerAllowsModel, type ModelAccessFields } from '.
 import { ModelUsageService, type AgentsForViewer } from '../model-catalog/notices/model-usage.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrganizationRole } from '../../entities/user-organization.entity';
+import { StarterModelService } from './starter-model.service';
 
 import { StreamChunk, CreateLlmProviderDto, UpdateLlmProviderDto, ChatRequest, ChatResponse, LlmProviderSearchFilters, ConnectProviderInput } from './dto/llm-providers.dto';
 export type { StreamChunk, CreateLlmProviderDto, UpdateLlmProviderDto, ChatRequest, ChatResponse, LlmProviderSearchFilters };
@@ -126,6 +127,19 @@ function dashboardUrl(path: string): string {
   return `${base}${path}`;
 }
 
+/**
+ * The starter connection is almyty's: its provider, model and key come
+ * from the server's configuration, so nobody changes or removes it here.
+ */
+function assertNotStarter(provider: Pick<LlmProvider, 'starter'>): void {
+  if (provider.starter) {
+    throw new BadRequestException({
+      code: 'STARTER_READ_ONLY',
+      message: 'The starter connection is provided by almyty and cannot be changed or removed. Connect your own provider to use other models.',
+    });
+  }
+}
+
 @Injectable()
 export class LlmProvidersService {
   private readonly logger = new Logger(LlmProvidersService.name);
@@ -169,6 +183,8 @@ export class LlmProvidersService {
     private readonly usage?: ModelUsageService,
     // Tells a connection's people when a refused key turns it off.
     @Optional() private readonly notifications?: NotificationsService,
+    // The starter connection: hidden when the feature is off, its allowance on the API view.
+    @Optional() private readonly starter?: StarterModelService,
   ) {}
 
   async createProvider(
@@ -465,6 +481,7 @@ export class LlmProvidersService {
       // a team's they are not on) does not exist for them: 404. Can read it
       // but not manage it: 403.
       await assertManageable(this.accessPolicy, userId, provider, 'Provider');
+      assertNotStarter(provider);
 
       // Re-validate team scoping if it's being changed.
       const updateAnyEarly = updateDto as any;
@@ -674,6 +691,7 @@ export class LlmProvidersService {
     if (includeSecrets) return provider;
     const masked = provider.maskSensitiveData() as LlmProvider;
     await this.attachModelCounts([masked]);
+    await this.starter?.attachAllowance([masked]);
     return masked;
   }
   async getProviders(filters: LlmProviderSearchFilters): Promise<{
@@ -718,6 +736,11 @@ export class LlmProvidersService {
       queryBuilder.andWhere('provider.status = :status', { status: filters.status });
     }
 
+    // The starter connection is not offered when this server has no starter key.
+    if (this.starter && !this.starter.config()) {
+      queryBuilder.andWhere('provider.starter = false');
+    }
+
     // Apply sorting
     const sortBy = filters.sortBy || 'createdAt';
     const sortOrder = filters.sortOrder || 'DESC';
@@ -735,6 +758,7 @@ export class LlmProvidersService {
     // Mask sensitive data
     const maskedProviders = providers.map(provider => provider.maskSensitiveData() as LlmProvider);
     await this.attachModelCounts(maskedProviders);
+    await this.starter?.attachAllowance(maskedProviders);
 
     const totalPages = Math.ceil(total / limit);
 
@@ -824,6 +848,7 @@ export class LlmProvidersService {
     // team's they are not on) is not found, not forbidden. Can read it but
     // not manage it: 403.
     await assertManageable(this.accessPolicy, userId, provider, 'Provider');
+    assertNotStarter(provider);
 
     // Retire the cards while they can still be found by providerId; the
     // FK nulls it on delete. Kept, not deleted: runs reference card ids.

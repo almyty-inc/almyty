@@ -31,6 +31,22 @@ test.describe('Authentication - Registration', () => {
   // 'networkidle': the captcha's frame keeps talking to its provider for as
   // long as the page is open, so the network never goes idle on a build that
   // has one.
+  //
+  // These cover sign-up on an install that already has accounts, which is
+  // every hosted one. On an install with no outbound email, the very first
+  // account is confirmed at once instead (covered in the backend's
+  // auth.service.spec), so a fresh test stack with no mail provider gets
+  // one account here first. On a stack that already has accounts (or whose
+  // captcha refuses this), the request changes nothing that matters.
+  test.beforeAll(async ({ playwright }, testInfo) => {
+    const api = await playwright.request.newContext({ baseURL: testInfo.project.use.baseURL })
+    try {
+      await api.post('/auth/register', { data: AuthHelper.generateTestUser('first-account') })
+    } finally {
+      await api.dispose()
+    }
+  })
+
   test.beforeEach(async ({ page }) => {
     await page.goto('/auth/register')
   })

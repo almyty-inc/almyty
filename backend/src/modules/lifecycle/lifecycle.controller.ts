@@ -1,7 +1,10 @@
 import { Controller, Get, Header, Query } from '@nestjs/common';
 
 import { Public } from '../../common/decorators/public.decorator';
-import { escapeHtml } from '../mail/email-templates';
+import { DEFAULT_EMAIL_LOGO_URL, EMAIL_TOKENS, escapeHtml } from '../mail/email-templates';
+
+const T = EMAIL_TOKENS.light;
+const D = EMAIL_TOKENS.dark;
 import { LifecycleEmailService } from './lifecycle-email.service';
 
 /**
@@ -36,15 +39,21 @@ export class LifecycleController {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Unsubscribed from almyty</title>
+<meta name="color-scheme" content="light dark" />
+<style>
+  @media (prefers-color-scheme: dark) {
+    body { background:${D.page} !important; }
+    .am-text { color:${D.text} !important; }
+    .am-muted { color:${D.secondary} !important; }
+  }
+</style>
 </head>
-<body style="margin:0;background:#fafafa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;">
-  <div style="max-width:520px;margin:0 auto;padding:48px 16px;">
-    <div style="background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:40px 36px;text-align:center;">
-      <div style="font-size:20px;font-weight:800;letter-spacing:-0.5px;color:#7C3AED;margin:0 0 24px;">almyty</div>
-      <h1 style="font-size:20px;line-height:28px;font-weight:700;color:#18181b;margin:0 0 12px;">${heading}</h1>
-      <p style="font-size:15px;line-height:24px;color:#18181b;margin:0;">You're unsubscribed from almyty activation emails. You'll still get essential account emails like password resets and security notices.</p>
-    </div>
-    <p style="text-align:center;font-size:12px;color:#a1a1aa;margin:20px 0 0;">almyty, the open platform for AI agents</p>
+<body style="margin:0;background:${T.page};font-family:Manrope,Arial,Helvetica,sans-serif;">
+  <div style="max-width:520px;margin:0 auto;padding:64px 20px;">
+    <div style="margin:0 0 32px;"><img src="${escapeHtml(DEFAULT_EMAIL_LOGO_URL)}" width="28" height="28" alt="" style="vertical-align:middle;border-radius:6px;margin-right:10px;" /><span class="am-text" style="vertical-align:middle;font-size:22px;font-weight:600;letter-spacing:-1px;color:${T.text};">almyty</span></div>
+    <h1 class="am-text" style="font-size:24px;line-height:32px;font-weight:700;letter-spacing:-0.5px;color:${T.text};margin:0 0 12px;">${heading}</h1>
+    <p class="am-text" style="font-size:16px;line-height:24px;color:${T.text};margin:0;">You're unsubscribed from almyty activation emails. You'll still get essential account emails like password resets and security notices.</p>
+    <p class="am-muted" style="font-size:12px;line-height:18px;color:${T.secondary};margin:32px 0 0;padding-top:20px;border-top:1px solid ${T.rule};">almyty, the open platform for AI agents</p>
   </div>
 </body>
 </html>`;

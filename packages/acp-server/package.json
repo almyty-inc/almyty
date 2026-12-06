@@ -4,7 +4,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "Expose any almyty agent over the Agent Client Protocol (ACP) — drop your agent into ACP-compatible editors and clients.",
+  "description": "Serve an almyty agent over the Agent Client Protocol (ACP) on stdio, for Zed, JetBrains AI and other ACP clients.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -41,7 +41,7 @@
     "typescript": "^5.7.0",
     "vitest": "^5.0.5"
   },
-  "homepage": "https://almyty.com",
+  "homepage": "https://docs.almyty.com/cli/acp-server",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/almyty-inc/almyty.git",

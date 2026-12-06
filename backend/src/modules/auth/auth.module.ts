@@ -21,7 +21,7 @@ import { Organization } from '../../entities/organization.entity';
 import { UserOrganization } from '../../entities/user-organization.entity';
 import { ReferralsModule } from '../referrals/referrals.module';
 import { BullModule } from '@nestjs/bull';
-import { LIFECYCLE_EMAIL_QUEUE } from '../lifecycle/lifecycle-email.processor';
+import { LIFECYCLE_EMAIL_QUEUE } from '../lifecycle/lifecycle-queue';
 import { jwtSecretOrDevFallback } from './dev-jwt-secret';
 import { AuthSession } from '../../entities/auth-session.entity';
 import { AuthSessionService } from './auth-session.service';

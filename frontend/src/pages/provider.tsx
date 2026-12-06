@@ -31,6 +31,8 @@ import { HostingPanel } from '@/components/models/hosting/hosting-panel'
 import { StartModelForm } from '@/components/models/hosting/start-model-form'
 import { useHostingActions } from '@/components/models/use-model-data'
 import { CredentialSlot, CredentialRefSummary, isMaskedKey } from '@/components/llm-providers/credential-slot'
+import { StarterConnectionNotice } from '@/components/llm-providers/starter-connection-notice'
+import { isStarterConnection } from '@/lib/starter-model'
 import { ProviderStatus, canTurnBackOn, inactiveReason, providerCheck } from '@/components/llm-providers/provider-status'
 import { HOSTING_ADAPTER_FOR_TYPE, keyUrlFor, providerTileLabel, takesBaseUrl } from '@/components/llm-providers/provider-catalog'
 import { providerUsageApiSupport, usageApiSupported } from '@/components/llm-providers/provider-type-config'
@@ -186,6 +188,8 @@ export function ProviderPage() {
   const status = providerCheck(provider)
   // Off until a check passes: the page says why and how to turn it back on.
   const inactive = provider.status === 'inactive'
+  // almyty's own connection with a free allowance: read-only here.
+  const starter = isStarterConnection(provider)
   const visibility: VisibilityValue = { visibility: (provider.visibility as Visibility) ?? 'org', teamId: provider.teamId ?? null }
   const listedIds = models.filter((m) => m.status !== 'inactive').map((m) => m.vendorModelId)
   const summary = accessSummary(modelAccessOf(provider), listedIds, (vid) => models.find((m) => m.vendorModelId === vid)?.name ?? vid)
@@ -212,7 +216,7 @@ export function ProviderPage() {
       <DetailHeader
         back={backTo}
         icon={<BrandIcon brand={provider.type} name={provider.name} />}
-        title={<EditableName name={provider.name} saving={update.isPending} onSave={(name) => update.mutate({ name })} />}
+        title={starter ? provider.name : <EditableName name={provider.name} saving={update.isPending} onSave={(name) => update.mutate({ name })} />}
         meta={[
           <span key="type">{providerTileLabel(provider.type)}</span>,
           <ProviderStatus key="status" check={status} />,
@@ -283,6 +287,7 @@ export function ProviderPage() {
         </TabsList>
 
         <TabsContent value="models" className="space-y-3 pt-2">
+          {starter && <StarterConnectionNotice provider={provider} />}
           <PriceListCheckedNote type={provider.type} />
           {modelsQuery.isError ? (
             <QueryError error={modelsQuery.error} onRetry={() => modelsQuery.refetch()} title="Couldn't load its models" />
@@ -301,6 +306,16 @@ export function ProviderPage() {
                 )
               }
             />
+          ) : starter ? (
+            // The starter connection serves the one model almyty set it up with.
+            <ul className="divide-y rounded-md border text-sm" data-testid="starter-models">
+              {models.map((card: any) => (
+                <li key={card.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="truncate font-medium">{card.name}</span>
+                  <span className="font-mono text-xs text-muted-foreground">{card.vendorModelId}</span>
+                </li>
+              ))}
+            </ul>
           ) : (
             <>
               <p className="text-sm text-muted-foreground">
@@ -315,6 +330,13 @@ export function ProviderPage() {
         </TabsContent>
 
         <TabsContent value="settings" className="space-y-6 pt-2">
+          {starter ? (
+            // almyty's own key and model: nothing here to change or remove.
+            <p className="text-sm text-muted-foreground" data-testid="starter-settings">
+              The starter connection is set up by almyty: its key, its model and who can use it are not yours to change, and it cannot be removed. To use other models, connect your own provider.
+            </p>
+          ) : (
+          <>
           <FormSection title="Key and access">
             <ReplaceKey provider={provider} onSaved={() => check.mutate()} />
             <WhoCanUse value={visibility} onChange={(next) => update.mutate({ visibility: next.visibility, teamId: next.teamId })} disabled={update.isPending} noun="this connection and its models" />
@@ -345,6 +367,8 @@ export function ProviderPage() {
               </Button>
             }
           />
+          </>
+          )}
         </TabsContent>
 
         {hostingAdapter && orgId && (

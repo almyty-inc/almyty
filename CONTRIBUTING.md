@@ -14,7 +14,11 @@ Security problems go through [SECURITY.md](SECURITY.md), not public issues.
 - For a new feature or a larger change, open an issue first and describe what
   you want to do. A short conversation up front saves you rewriting a PR.
 - Questions about using almyty are best answered by the docs at
-  [docs.almyty.com](https://docs.almyty.com).
+  [docs.almyty.com](https://docs.almyty.com). If the docs do not cover it, ask
+  in [Discussions](https://github.com/almyty-inc/almyty/discussions).
+- Looking for a place to start? Issues labelled
+  [good first issue](https://github.com/almyty-inc/almyty/labels/good%20first%20issue)
+  are small and self-contained, and each says which files to look at.
 
 ## Run almyty locally
 

@@ -273,7 +273,9 @@ export class ModelCatalogService {
     // The first import of a connection's list is not "new models": the
     // person who just connected it is looking at them.
     const firstImport = !provider.modelsSyncedAt;
-    const listed = await this.modelsHelper.fetchModelsFromProvider(provider);
+    // The starter connection serves the one model it is configured for:
+    // its card, and not a row for every other model almyty's key reaches.
+    const listed = (await this.modelsHelper.fetchModelsFromProvider(provider)).filter((m) => !provider.starter || providerAllowsModel(provider, m.id));
     const existing = await this.models.find({ where: { organizationId, providerId } });
     const byVendorId = new Map(existing.map((m) => [m.vendorModelId, m]));
     const now = new Date().toISOString();

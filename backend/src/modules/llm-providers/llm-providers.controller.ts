@@ -13,11 +13,13 @@ import {
   ValidationPipe,
   HttpStatus,
   HttpException,
+  Optional,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 
 import { LlmProvidersService, CreateLlmProviderDto, UpdateLlmProviderDto, ChatRequest, LlmProviderSearchFilters } from './llm-providers.service';
 import { LlmModelsHelper } from './llm-models.helper';
+import { StarterModelService } from './starter-model.service';
 import { getProviderDisplayName, getProviderDescription, getProviderFeatures, getProviderKeyUrl, getProviderDocsUrl } from './llm-provider-catalog';
 import { connectFields, providerListsModels, staleVendorPriceListChecked } from './provider-profile';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -56,6 +58,7 @@ export class LlmProvidersController {
   constructor(
     private readonly llmProvidersService: LlmProvidersService,
     private readonly modelsHelper: LlmModelsHelper,
+    @Optional() private readonly starter?: StarterModelService,
   ) {}
 
   @Post()
@@ -175,6 +178,9 @@ export class LlmProvidersController {
         caller: { id: req.user.id },
       };
 
+      // An organization with no provider yet gets the starter connection
+      // (when this server offers one), so its first agent can run.
+      await this.starter?.ensureFor(organizationId);
       const result = await this.llmProvidersService.getProviders(filters);
 
       return {

@@ -48,6 +48,33 @@ A provider's models become usable when the **provider's key check** passes, all 
 
 `POST /llm-providers/connect { type, name?, configuration?, credentialId?, visibility?, teamId?, allowNewModels?, hiddenModels?, allowedModels? }` does the whole thing in one request: saves the provider (the name defaults to the provider's own; visibility to org-wide), runs the key check, lists the models and answers `{ provider, models, check }`. A check that fails leaves nothing behind (the provider and the key row it made are removed, the removal audited) and answers 400 with `error: KEY_REJECTED | CHECK_FAILED | INVALID_CONFIGURATION`, one plain sentence in `message` ("OpenAI rejected this key."), the vendor's own words in `detail` and where to get a key in `keyUrl`. There is no model field: the models come from the provider. The key lives in `credentials` like every other secret.
 
+### Starter model
+
+A new organization has no provider, so nothing runs until someone fetches a key from a vendor. The starter connection closes that gap: an `llm_providers` row with `starter: true`, backed by almyty's own key, with a lifetime allowance per organization. It is a provider connection like any other, so its model appears on the Models page and in every picker, passes `Model.isSelectable()` once its key check passes, and a routed call on it carries `routing` attribution.
+
+Configuration, all server env, read at call time (`llm-providers/starter-model.config.ts`):
+
+| Variable | Default | |
+|----------|---------|--|
+| `STARTER_MODEL_API_KEY` | unset | The key. Unset: the feature is off (self-host), and existing starter rows go inactive at boot and are left out of the provider list. |
+| `STARTER_MODEL_PROVIDER` | `anthropic` | Any `LlmProviderType`; resolved through the same profiles and dispatch as every connection. An unknown type turns the feature off. |
+| `STARTER_MODEL` | `claude-haiku-5-5` | The one model the connection offers (`allowNewModels: false`, `allowedModels: [model]`; the catalog sync imports only that card). |
+| `STARTER_MODEL_CONFIG` | `{}` | Other connection fields as JSON (an `apiUrl`, a region), as the connect form takes them. `apiKey` in it is dropped. |
+| `STARTER_ALLOWANCE_USD` | `1.00` | What one organization may spend on it, ever. |
+| `STARTER_RATE_LIMIT_PER_MINUTE` | `20` | Calls per organization per minute (`CompatRateLimiter`, Redis with a per-pod fallback). `0` turns the limit off. |
+
+A change of provider or model moves every starter row to it at boot (`StarterModelService.reconcile`); the next sync lists the new model and retires the old card. There is no instance-settings surface to change it at runtime: there is no platform-admin role in this codebase.
+
+**Default model.** Claude Haiku 5.5 costs $0.10 in / $0.50 out per million tokens (seeded in `llm-models.helper.ts`; the feed overrides it). Mistral Small costs $0.10 / $0.30. Agent calls are mostly input (tool schemas, history), so the two cost about the same per run, and Haiku 5.5 calls tools more reliably. At these prices $1.00 is several hundred short agent runs. A model with no known price costs nothing against the allowance, so only configure a priced model.
+
+**Who gets it.** `StarterModelService.ensureFor` makes the row for an organization that has no provider row at all and whose owner has a verified email (`users.verifiedAt` or `isVerified`). `GET /llm-providers` and the on-load catalog sync (`CatalogWarmupService.warmOnLoad`) call it, so the Models page and the builder have it on first load; the warm-up then checks the key and lists the model like any new connection. A partial unique index keeps it to one row per organization. The row has no credential: `LlmProvider.getDecryptedApiKey()` returns the env key for a starter row, so the key is never stored, never masked-and-returned, never exported and never listed under Credentials. The row cannot be changed or removed (`STARTER_READ_ONLY`).
+
+**Every call** (`LlmChatRunnerHelper.callWithRetries`, and the streaming path) runs `StarterModelService.assertUsable` first: the feature is on (403 `STARTER_NOT_ALLOWED`), the owner is verified (403 `STARTER_NOT_ALLOWED`), the allowance is not spent (402 `STARTER_ALLOWANCE_USED`: "Your free starter allowance of $1.00 is used up. Connect your own model provider on the Models page to keep going: <url>/models"), and the organization is under its rate (429 `STARTER_RATE_LIMITED`). Chat checks it before the health gate, so the person reads why rather than "not healthy". A routed call walks past a refused starter candidate to the next one, so an organization with its own connection keeps working.
+
+**Spend.** After each answer the call's USD price is added to `organizations.starterSpentUsd` with one atomic `UPDATE ... RETURNING`. The column is not mapped on the `Organization` entity: only `StarterModelService` reads and writes it, with its own SQL, so no save writes it back. The call that crosses the allowance takes the starter's model out of the lists the way an account with no credits does (`ModelRouterService.markProviderOutOfCredits`, with the message above), so pickers stop offering it and agents that use it get the model-unavailable notice. The API view of the row carries `starterAllowance: { allowanceUsd, spentUsd, remainingUsd, exhausted }`, which the Models page and the connection's page show.
+
+**New agents** start on the starter model while it is the organization's only connection and has allowance left (`starterDefault` in `frontend/src/lib/starter-model.ts`, applied once by the builder). The guide's "Connect a provider" step counts it, since it is an active, healthy provider. `first_run_succeeded` carries `starter_model: true` when the run's agent uses it.
+
 ## Provider profiles and protocols
 
 **Status: BUILT** (2026-09-10). Layer 2 of `docs/design/layers.md`.

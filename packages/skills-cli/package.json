@@ -4,7 +4,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "Install any API as a skill into Claude Code, Cursor, Windsurf, Copilot, or Codex — almyty turns OpenAPI and GraphQL into agent-ready skills.",
+  "description": "Install the APIs in your almyty gateways as SKILL.md skills for Claude Code, Codex, Cursor, Copilot and other coding agents.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -44,7 +44,7 @@
     "typescript": "^5.3.0",
     "vitest": "^5.0.5"
   },
-  "homepage": "https://almyty.com",
+  "homepage": "https://docs.almyty.com/cli/skills",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/almyty-inc/almyty.git",

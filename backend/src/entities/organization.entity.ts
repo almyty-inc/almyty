@@ -18,6 +18,7 @@ import { LlmProvider } from './llm-provider.entity';
 import { Conversation } from './conversation.entity';
 import { UsageMetric } from './usage-metric.entity';
 import type { RoutingPolicy } from '../modules/model-catalog/routing/model-router';
+import { avoidReservedOrgSlug } from '../common/frontend/spa-routes';
 
 export interface OrganizationSettings {
   maxApis?: number;
@@ -140,6 +141,11 @@ export class Organization {
   @Column({ nullable: true })
   planExpiresAt: Date;
 
+  // organizations."starterSpentUsd" (migration StarterModel1791002500000) is
+  // deliberately not mapped here: StarterModelService grows and reads it
+  // with its own SQL, so no save writes it back and no other read or insert
+  // of an organization touches it.
+
   @CreateDateColumn()
   createdAt: Date;
 
@@ -180,8 +186,10 @@ export class Organization {
         .replace(/^-|-$/g, '');
 
       // Use simple slug - uniqueness is enforced by database unique constraint
-      // If there's a collision, the database will throw an error
-      this.slug = baseSlug;
+      // If there's a collision, the database will throw an error. A name
+      // that lands on a path the single image's frontend answers (`assets`,
+      // `settings`, ...) gets `-org` appended, see spa-routes.ts.
+      this.slug = avoidReservedOrgSlug(baseSlug);
     }
   }
 
