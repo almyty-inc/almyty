@@ -4,7 +4,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "Share one stdio MCP server subprocess across many concurrent clients over a Unix socket — remaps request ids, serializes writes, respawns on crash. Internal almyty plumbing.",
+  "description": "Share one stdio MCP server subprocess across many concurrent clients over a Unix socket: remaps request ids, serializes writes, respawns on crash.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -35,7 +35,7 @@
   ],
   "author": "almyty",
   "license": "Apache-2.0",
-  "homepage": "https://almyty.com",
+  "homepage": "https://docs.almyty.com/tools/mcp-tools",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/almyty-inc/almyty.git",

@@ -44,6 +44,8 @@ const STEPS = [
   { name: 'Check the MCP Registry server.json agrees with @almyty/mcp-server', cmd: 'node scripts/check-server-json.js' },
   { name: 'Test the release config check', cmd: 'node --test scripts/check-release-config.test.js' },
   { name: 'Check the release tooling covers every publishable package', cmd: 'node scripts/check-release-config.js' },
+  { name: 'Test the npm package metadata check', cmd: 'node --test scripts/check-package-metadata.test.js' },
+  { name: 'Check every published package has its npm metadata and README', cmd: 'node scripts/check-package-metadata.js' },
   { name: 'Test the release PR opener', cmd: 'node --test scripts/open-release-pr.test.js' },
   { name: 'Test the release tooling', cmd: 'node --test scripts/release-packages.test.js' },
   { name: 'Test the npm audit retry classification', cmd: 'node --test scripts/npm-audit-retry.test.js' },
