@@ -66,13 +66,13 @@ picked up without a restart.
 
 ## About almyty
 
-almyty is the full-stack platform for AI agents, agnostic by design: any LLM, any
-API turned into tools, served over MCP, A2A, UTCP, and Agent Skills. Open source,
-no lock-in.
+Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.
 
+- Docs for this package: https://docs.almyty.com/cli/acp-server
+- All docs: https://docs.almyty.com
 - Website: https://almyty.com
-- Docs: https://docs.almyty.com
 - Source: https://github.com/almyty-inc/almyty
+- Issues: https://github.com/almyty-inc/almyty/issues
 
 This CLI is part of the `@almyty/*` suite (versioned together at 1.x) and works with the almyty platform 0.1 and later.
 

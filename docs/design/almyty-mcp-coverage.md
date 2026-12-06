@@ -96,8 +96,8 @@ this page is stale: run `npm run mcp:coverage` in `backend/`.
 
 | | Routes |
 | --- | ---: |
-| Controller routes (src/modules + ee/modules) | 598 |
-| Excluded (an MCP client must not or cannot use them) | 143 |
+| Controller routes (src/modules + ee/modules) | 609 |
+| Excluded (an MCP client must not or cannot use them) | 154 |
 | In scope | 455 |
 | Covered by a dedicated tool | 79 (17.4%) |
 | Covered by an operation | 376 (82.6%) |
@@ -135,7 +135,7 @@ this page is stale: run `npm run mcp:coverage` in `backend/`.
 | licensing | 1 | 0 | 1 | 0 | 0 |
 | lifecycle | 1 | 0 | 0 | 0 | 1 |
 | llm-providers | 19 | 2 | 17 | 0 | 0 |
-| mcp | 22 | 0 | 0 | 0 | 22 |
+| mcp | 33 | 0 | 0 | 0 | 33 |
 | mcp-sources | 6 | 0 | 6 | 0 | 0 |
 | memory | 22 | 11 | 11 | 0 | 0 |
 | model-catalog | 10 | 5 | 5 | 0 | 0 |
@@ -569,6 +569,15 @@ Status: **tool** = a dedicated MCP tool; **operation** = `search_operations` / `
 | mcp | `GET /company-signin/:gatewayId/start` (CompanySigninController.start) |  | excluded |
 | mcp | `GET /company-signin/:gatewayId/callback` (CompanySigninController.callback) |  | excluded |
 | mcp | `POST /company-signin/:gatewayId/approve` (CompanySigninController.approve) |  | excluded |
+| mcp | `GET /.well-known/oauth-protected-resource` (McpConnectorOAuthController.protectedResourceMetadata) |  | excluded |
+| mcp | `GET /.well-known/oauth-protected-resource/mcp` (McpConnectorOAuthController.mcpProtectedResourceMetadata) |  | excluded |
+| mcp | `GET /.well-known/oauth-authorization-server` (McpConnectorOAuthController.authorizationServerMetadata) |  | excluded |
+| mcp | `GET /oauth/authorize` (McpConnectorOAuthController.authorize) |  | excluded |
+| mcp | `GET /oauth/consent-info` (McpConnectorOAuthController.consentInfo) |  | excluded |
+| mcp | `POST /oauth/authorize` (McpConnectorOAuthController.authorizePost) |  | excluded |
+| mcp | `POST /oauth/token` (McpConnectorOAuthController.token) |  | excluded |
+| mcp | `POST /oauth/register` (McpConnectorOAuthController.register) |  | excluded |
+| mcp | `POST /oauth/revoke` (McpConnectorOAuthController.revoke) |  | excluded |
 | mcp | `GET /.well-known/oauth-authorization-server/:orgSlug/:gatewaySlug` (McpOAuthDiscoveryController.authServerMetadata) |  | excluded |
 | mcp | `GET /.well-known/oauth-protected-resource/:orgSlug/:gatewaySlug` (McpOAuthDiscoveryController.protectedResourceMetadata) |  | excluded |
 | mcp | `GET /:orgSlug/:gatewaySlug/.well-known/oauth-authorization-server` (McpOAuthController.getAuthorizationServerMetadata) |  | excluded |
@@ -586,6 +595,8 @@ Status: **tool** = a dedicated MCP tool; **operation** = `search_operations` / `
 | mcp | `POST /mcp/broadcast` (McpTransportController.broadcast) |  | excluded |
 | mcp | `GET /mcp/transport/health` (McpTransportController.getTransportHealth) |  | excluded |
 | mcp | `POST /mcp` (McpController.handleMcp) |  | excluded |
+| mcp | `GET /mcp` (McpController.streamNotSupported) |  | excluded |
+| mcp | `DELETE /mcp` (McpController.sessionNotSupported) |  | excluded |
 | mcp | `GET /mcp/health` (McpController.health) |  | excluded |
 | mcp | `GET /mcp/.well-known/mcp` (McpController.wellKnown) |  | excluded |
 | memory | `GET /memory/canonical/backends` (CanonicalMemoryController.listBackends) | `memory_list_backends` | tool |
@@ -778,7 +789,7 @@ Status: **tool** = a dedicated MCP tool; **operation** = `search_operations` / `
 - Inbound webhook from a third party (Stripe, an email provider, a push-wake subscription): authenticated by the sender's signature, not by a user.
   `BillingWebhookController.handleWebhook`, `ChannelEmailInboundController.inbound`, `PushWakeReceiverController.receive`
 - A protocol endpoint itself (MCP, A2A, UTCP, OAuth for MCP clients, the OpenAI- and Anthropic-compatible APIs): the MCP client already speaks to agents and gateways through these, and invoke_agent runs an agent.
-  `UnifiedEndpointController.handleRootAgentCard`, `UnifiedEndpointController.handleRootJsonRpc`, `UnifiedEndpointController.handleRequest`, `UnifiedEndpointController.handleSubPathRequest`, `McpOAuthDiscoveryController.authServerMetadata`, `McpOAuthDiscoveryController.protectedResourceMetadata`, `McpOAuthController.getAuthorizationServerMetadata`, `McpOAuthController.getProtectedResourceMetadata`, `McpOAuthController.authorize`, `McpOAuthController.consentInfo`, `McpOAuthController.authorizePost`, `McpOAuthController.token`, `McpOAuthController.register`, `McpOAuthController.revoke`, `McpTransportController.handleSse`, `McpTransportController.sendSseMessage`, `McpTransportController.handleServerSse`, `McpTransportController.getTransportStats`, `McpTransportController.broadcast`, `McpTransportController.getTransportHealth`, `McpController.handleMcp`, `McpController.health`, `McpController.wellKnown`, `AgentOpenAICompatController.chatCompletions`, `AgentOpenAICompatController.listModels`, `AgentOpenAICompatController.retrieveModel`, `AgentAnthropicCompatController.messages`, `ModelPassThroughController.responses`, `ModelPassThroughController.countTokens`
+  `UnifiedEndpointController.handleRootAgentCard`, `UnifiedEndpointController.handleRootJsonRpc`, `UnifiedEndpointController.handleRequest`, `UnifiedEndpointController.handleSubPathRequest`, `McpOAuthDiscoveryController.authServerMetadata`, `McpOAuthDiscoveryController.protectedResourceMetadata`, `McpOAuthController.getAuthorizationServerMetadata`, `McpOAuthController.getProtectedResourceMetadata`, `McpOAuthController.authorize`, `McpOAuthController.consentInfo`, `McpOAuthController.authorizePost`, `McpOAuthController.token`, `McpOAuthController.register`, `McpOAuthController.revoke`, `McpTransportController.handleSse`, `McpTransportController.sendSseMessage`, `McpTransportController.handleServerSse`, `McpTransportController.getTransportStats`, `McpTransportController.broadcast`, `McpTransportController.getTransportHealth`, `McpConnectorOAuthController.protectedResourceMetadata`, `McpConnectorOAuthController.mcpProtectedResourceMetadata`, `McpConnectorOAuthController.authorizationServerMetadata`, `McpConnectorOAuthController.authorize`, `McpConnectorOAuthController.consentInfo`, `McpConnectorOAuthController.authorizePost`, `McpConnectorOAuthController.token`, `McpConnectorOAuthController.register`, `McpConnectorOAuthController.revoke`, `McpController.handleMcp`, `McpController.streamNotSupported`, `McpController.sessionNotSupported`, `McpController.health`, `McpController.wellKnown`, `AgentOpenAICompatController.chatCompletions`, `AgentOpenAICompatController.listModels`, `AgentOpenAICompatController.retrieveModel`, `AgentAnthropicCompatController.messages`, `ModelPassThroughController.responses`, `ModelPassThroughController.countTokens`
 - Runner daemon channel: called by the runner on its own machine with its runner credential (registration, credential renewal, the work stream), not by a person.
   `RunnerController.register`, `HostedRunnerEnrollmentController.enroll`, `HostedRunnerEnrollmentController.renew`, `HostedRunnerEnrollmentController.renewModelToken`, `WorkerStreamController.post`, `WorkerStreamController.open`, `WorkerStreamController.legacyPost`, `WorkerStreamController.legacyOpen`, `WorkerStreamController.hostedPost`, `WorkerStreamController.hostedOpen`
 - A live event stream (server-sent events). An MCP tool call returns once; the same state is read with the matching get operation (get_run, check_import_status, runners.get_coding_session) or the run is followed as an MCP task.

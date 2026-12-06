@@ -8,7 +8,7 @@ This is different from [publishing your own tools on an MCP gateway](/gateways/m
 
 ## Connect your assistant
 
-Add almyty to your assistant as an MCP server with the address `https://api.almyty.com/<org>/almyty`, where `<org>` is your organization's slug, and sign in once. The exact commands are under [For developers](#for-developers).
+Add almyty to your assistant as an MCP server (or connector) with the address `https://api.almyty.com/mcp`. The first time, your browser opens almyty: sign in or sign up, pick the organization, approve, and you are back in your assistant, connected. There is no key to copy. The exact commands are under [For developers](#for-developers).
 
 ## What your assistant can do
 
@@ -76,10 +76,10 @@ It also cannot download files or app builds directly (it gets a download link in
 
 ## For developers
 
-Add the built-in `almyty` system gateway at the universal `/mcp` endpoint:
+Add almyty at `https://api.almyty.com/mcp`, the same address for every organization:
 
 ```bash
-claude mcp add almyty --transport http https://api.almyty.com/<org>/almyty
+claude mcp add almyty --transport http https://api.almyty.com/mcp
 ```
 
 Or in a client config file:
@@ -87,14 +87,27 @@ Or in a client config file:
 ```json
 {
   "mcpServers": {
-    "almyty": { "url": "https://api.almyty.com/<org>/almyty" }
+    "almyty": { "url": "https://api.almyty.com/mcp" }
   }
 }
 ```
 
-Replace `<org>` with your organization's slug. The first time your assistant connects, it opens a browser window where you sign in and approve it (MCP OAuth); the server announces itself as `almyty`. Use Streamable HTTP (`--transport http`, the address above).
+The first time your assistant connects, it opens a browser window where you sign in (or sign up), pick the organization, and approve it (MCP OAuth); the server announces itself as `almyty`. Use Streamable HTTP (`--transport http`). An organization's own address, `https://api.almyty.com/<org>/almyty`, serves the same tools for that one organization and still works.
 
-This is not `https://api.almyty.com/mcp`: that address serves your organization's own API tools, the ones you publish on gateways, not the tools that manage almyty.
+The sign-in is the standard MCP authorization flow, for client developers:
+
+```
+https://api.almyty.com/.well-known/oauth-protected-resource/mcp   (also at /.well-known/oauth-protected-resource)
+https://api.almyty.com/.well-known/oauth-authorization-server      (issuer https://api.almyty.com)
+https://api.almyty.com/oauth/authorize
+https://api.almyty.com/oauth/token
+https://api.almyty.com/oauth/register    (dynamic client registration)
+https://api.almyty.com/oauth/revoke
+```
+
+A request to `/mcp` without a credential answers `401` with `WWW-Authenticate: Bearer resource_metadata="https://api.almyty.com/.well-known/oauth-protected-resource/mcp"`. Authorization is the code flow with PKCE (S256); clients register dynamically or identify themselves with a client metadata document, and the authorization response carries `iss`. A token is issued for the resource `https://api.almyty.com/mcp` and reaches only the organization picked when approving.
+
+With an API key or a dashboard session instead of a sign-in (the [MCP server CLI](/cli/mcp-server), runners), `/mcp` serves your organization's own API tools, the ones you publish on gateways, not the tools that manage almyty.
 
 The management server speaks the same MCP versions as every gateway: **2026-07-28**, **2025-11-25** and **2025-06-18**, plus 2025-03-26 and 2024-11-05 for older clients (see [MCP gateway, Protocol versions](/gateways/mcp#protocol-versions)). Its tools carry titles and annotations (`list_*` and `get_*` only read, `delete_*` destructive), and a tool that returns a record also returns it as `structuredContent`. An unknown tool name is a `-32602` error. Its tool set does not change, so it reports `tools.listChanged: false` and a `subscriptions/listen` stream on it only keeps alive.
 

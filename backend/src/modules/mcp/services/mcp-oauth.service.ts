@@ -6,7 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 
 import { OAuthClient } from '../../../entities/oauth-client.entity';
@@ -113,6 +113,8 @@ const MAX_CLIENT_NAME_LENGTH = 255;
 const MAX_REDIRECT_URI_LENGTH = 2048;
 const MAX_REDIRECT_URIS_PER_CLIENT = 20;
 const MAX_CLIENTS_PER_GATEWAY = 500;
+/** The connector authorization server's shared pool (see registerClient). */
+const MAX_CONNECTOR_CLIENTS = 10000;
 
 /**
  * Authorization-server half of MCP OAuth 2.1: dynamic client
@@ -143,8 +145,8 @@ export class McpOAuthService {
   // -----------------------------------------------------------------------
 
   async registerClient(
-    gatewayId: string,
-    organizationId: string,
+    gatewayId: string | null,
+    organizationId: string | null,
     dto: RegisterClientDto,
   ): Promise<ClientRegistrationResponse> {
     // Input caps — defence against unbounded registration payloads.
@@ -194,17 +196,32 @@ export class McpOAuthService {
     // and serves no one, so at the cap the oldest such clients make room.
     // Only a gateway whose every slot belongs to an authorized client
     // refuses.
+    //
+    // A null gateway is the connector authorization server: its clients
+    // (no gateway, no organization, not a metadata document) share one
+    // pool, larger because every directory user's client lands in it.
+    const connector = gatewayId === null;
+    const cap = connector ? MAX_CONNECTOR_CLIENTS : MAX_CLIENTS_PER_GATEWAY;
     const existingCount = await this.oauthClientRepository.count({
-      where: { gatewayId, isActive: true },
+      where: connector
+        ? { gatewayId: IsNull(), organizationId: IsNull(), isMetadataDocument: false, isActive: true }
+        : { gatewayId, isActive: true },
     });
-    if (existingCount >= MAX_CLIENTS_PER_GATEWAY) {
-      const surplus = existingCount - MAX_CLIENTS_PER_GATEWAY + 1;
-      const unused = await this.oauthClientRepository
+    if (existingCount >= cap) {
+      const surplus = existingCount - cap + 1;
+      const query = this.oauthClientRepository
         .createQueryBuilder('client')
-        .select(['client.id'])
-        .where('client.gatewayId = :gatewayId AND client.isActive = true', { gatewayId })
+        .select(['client.id']);
+      if (connector) {
+        query.where(
+          'client.gatewayId IS NULL AND client.organizationId IS NULL AND client.isMetadataDocument = false AND client.isActive = true',
+        );
+      } else {
+        query.where('client.gatewayId = :gatewayId AND client.isActive = true', { gatewayId });
+      }
+      const unused = await query
         .andWhere(
-          'NOT EXISTS (SELECT 1 FROM oauth_authorization_codes code WHERE code."clientId" = client."clientId")',
+          'NOT EXISTS (SELECT 1 FROM oauth_authorization_codes code WHERE code.\"clientId\" = client.\"clientId\")',
         )
         .orderBy('client.createdAt', 'ASC')
         .limit(surplus)
@@ -311,7 +328,7 @@ export class McpOAuthService {
   // -----------------------------------------------------------------------
   async getConsentInfo(
     clientId: string,
-    gatewayId: string,
+    gatewayId: string | null,
     redirectUri: string,
     scope?: string,
   ): Promise<{ clientName: string; scopes: string[]; clientHost?: string | null }> {
@@ -330,14 +347,20 @@ export class McpOAuthService {
    * The client an authorization request names: registered on this gateway,
    * or, for an https client_id, the client its metadata document describes
    * (fetched and stored by McpOAuthCimdService).
+   *
+   * A null gateway is the connector authorization server
+   * (mcp-connector-oauth.controller.ts): the client is one registered there,
+   * with no gateway and no organization.
    */
-  private async clientFor(clientId: string, gatewayId: string): Promise<OAuthClient> {
+  private async clientFor(clientId: string, gatewayId: string | null): Promise<OAuthClient> {
     if (isMetadataDocumentClientId(clientId)) {
       if (!this.cimd) throw new BadRequestException('Invalid or inactive client');
       return this.cimd.resolveClient(clientId);
     }
     const client = await this.oauthClientRepository.findOne({
-      where: { clientId, gatewayId, isActive: true },
+      where: gatewayId === null
+        ? { clientId, gatewayId: IsNull(), organizationId: IsNull(), isMetadataDocument: false, isActive: true }
+        : { clientId, gatewayId, isActive: true },
     });
     if (!client) {
       throw new BadRequestException('Invalid or inactive client');
@@ -362,10 +385,16 @@ export class McpOAuthService {
       /** RFC 8707 resource indicator the client asked for, already checked by the caller. */
       resource?: string;
       companyGrant?: CompanyGrant;
+      /**
+       * The client was registered with the connector authorization server,
+       * not on `gatewayId`. The code is still issued on `gatewayId` (the
+       * chosen organization's system gateway).
+       */
+      connectorClient?: boolean;
     },
   ): Promise<string> {
     // Validate client: registered on this gateway, or a metadata document.
-    const client = await this.clientFor(clientId, gatewayId);
+    const client = await this.clientFor(clientId, params.connectorClient ? null : gatewayId);
 
     // Validate redirect URI matches a registered URI
     if (!client.redirectUris.includes(params.redirectUri)) {

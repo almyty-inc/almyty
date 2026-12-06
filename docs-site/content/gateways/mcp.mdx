@@ -119,6 +119,9 @@ https://api.almyty.com/acme/petstore/.well-known/oauth-protected-resource
 
 A 401 carries a `WWW-Authenticate` header pointing at the protected resource metadata, so MCP clients start the OAuth flow by themselves. See [Gateway authentication](/gateways/authentication).
 
+### The almyty connector (`/mcp`)
+
+`https://api.almyty.com/mcp` is one address for all of almyty, the one to add in an AI app's connector settings. There is no key to paste: the app sends you to almyty in the browser, you sign in or sign up, pick the organization and approve. It then has almyty's own tools for that organization. Its discovery documents and OAuth endpoints are listed under [Control almyty via MCP](/control-via-mcp#for-developers).
 ### Protocol versions
 
 | Version | Status |

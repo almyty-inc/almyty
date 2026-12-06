@@ -1,6 +1,6 @@
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import * as crypto from 'crypto';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 
 import { OAuthClient } from '../../../entities/oauth-client.entity';
 import { inferApplicationType } from '../core/mcp-settings';
@@ -210,6 +210,26 @@ export async function findGatewayClient(
   gatewayId: string,
 ): Promise<OAuthClient | null> {
   const registered = await clients.findOne({ where: { clientId, gatewayId, isActive: true } });
+  if (registered) return registered;
+  if (!isMetadataDocumentClientId(clientId)) return null;
+  return clients.findOne({ where: { clientId, isMetadataDocument: true, isActive: true } });
+}
+
+/**
+ * The active client a request to the connector authorization server names
+ * (the org-agnostic one behind `/mcp`, see mcp-connector-oauth.controller.ts):
+ * one registered there, which has no gateway and no organization, or a
+ * Client ID Metadata Document client. A client registered on a gateway is
+ * never one of these, and a connector client is never a gateway's
+ * (findGatewayClient matches on the gateway id).
+ */
+export async function findConnectorClient(
+  clients: ClientFinder,
+  clientId: string,
+): Promise<OAuthClient | null> {
+  const registered = await clients.findOne({
+    where: { clientId, gatewayId: IsNull(), organizationId: IsNull(), isMetadataDocument: false, isActive: true },
+  });
   if (registered) return registered;
   if (!isMetadataDocumentClientId(clientId)) return null;
   return clients.findOne({ where: { clientId, isMetadataDocument: true, isActive: true } });

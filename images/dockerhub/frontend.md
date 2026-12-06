@@ -16,7 +16,7 @@ Deployment walkthrough and configuration: [docs.almyty.com/self-hosting](https:/
 
 ## Which tag?
 
-**Use `latest`**, or pin a release like `0.1.0`, and stop reading.
+**Use `latest`**, or pin a release line like `0.2` or an exact release like `0.2.58`, and stop reading.
 
 Everything else on the tags page is machinery: `dev` / `staging` / `prod` and `*-<sha>` are our CI's internal build stream (not releases — don't self-host from them), and `sha256-*.sig` / `.att` are the cosign signatures and SBOM attestations for the release images.
 
