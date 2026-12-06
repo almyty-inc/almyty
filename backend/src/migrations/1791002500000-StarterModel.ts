@@ -11,8 +11,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * organization has spent on it, ever, against its allowance. No key is
  * stored anywhere: it is read from the server's configuration at call time.
  */
-export class StarterModel1791002400000 implements MigrationInterface {
-  name = 'StarterModel1791002400000';
+export class StarterModel1791002500000 implements MigrationInterface {
+  name = 'StarterModel1791002500000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`ALTER TABLE "llm_providers" ADD COLUMN IF NOT EXISTS "starter" boolean NOT NULL DEFAULT false`);

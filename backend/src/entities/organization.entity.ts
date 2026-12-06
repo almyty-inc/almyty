@@ -140,13 +140,10 @@ export class Organization {
   @Column({ nullable: true })
   planExpiresAt: Date;
 
-  /**
-   * What the organization has spent on the starter model, in USD, ever
-   * (StarterModelService). Grown only by an atomic increment, so a save of
-   * this row never writes it back.
-   */
-  @Column({ type: 'double precision', default: 0, insert: false, update: false })
-  starterSpentUsd: number;
+  // organizations."starterSpentUsd" (migration StarterModel1791002500000) is
+  // deliberately not mapped here: StarterModelService grows and reads it
+  // with its own SQL, so no save writes it back and no other read or insert
+  // of an organization touches it.
 
   @CreateDateColumn()
   createdAt: Date;

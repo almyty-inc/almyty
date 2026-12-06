@@ -75,8 +75,9 @@ function makeDb() {
     }),
   };
   const orgRepo = {
-    findOne: jest.fn(async ({ where }: any) => ({ id: where.id, starterSpentUsd: spent.get(where.id) ?? 0 })),
-    query: jest.fn(async (_sql: string, [usd, id]: [number, string]) => {
+    query: jest.fn(async (sql: string, params: any[]) => {
+      if (/^\s*SELECT/i.test(sql)) return [{ starterSpentUsd: spent.get(params[0]) ?? 0 }];
+      const [usd, id] = params as [number, string];
       const after = (spent.get(id) ?? 0) + usd;
       spent.set(id, after);
       // TypeORM's postgres driver answers an UPDATE ... RETURNING as [rows, count].

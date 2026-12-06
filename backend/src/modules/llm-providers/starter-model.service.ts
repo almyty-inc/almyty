@@ -208,8 +208,9 @@ export class StarterModelService implements OnApplicationBootstrap {
   }
 
   private async spentUsd(organizationId: string): Promise<number> {
-    const row = await this.organizations.findOne({ where: { id: organizationId }, select: { id: true, starterSpentUsd: true } });
-    return Number(row?.starterSpentUsd ?? 0) || 0;
+    // The column is not mapped on the Organization entity; this and recordSpend are its only readers and writer.
+    const rows = await this.organizations.query(`SELECT "starterSpentUsd" FROM "organizations" WHERE "id" = $1`, [organizationId]);
+    return Number(rows?.[0]?.starterSpentUsd ?? 0) || 0;
   }
 
   private async ownerIsVerified(organizationId: string): Promise<boolean> {
