@@ -129,6 +129,21 @@ docker build -t almyty/frontend ./frontend
 
 Both Dockerfiles are multi-stage. The backend builds on `node:26-alpine` and produces a minimal production image. The frontend builds the Vite app on `node:26-alpine` and copies the output into `nginx:1.31-alpine`.
 
+### Single image
+
+`almyty/almyty` is one container that serves both the app and the API on port 3000, next to its own PostgreSQL and Redis containers. `docker-compose.allinone.yml` in the repository starts all three:
+
+```bash
+export JWT_SECRET="$(openssl rand -hex 32)"
+export ENCRYPTION_KEY="$(openssl rand -hex 32)"
+export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+docker compose -f docker-compose.allinone.yml up -d   # http://localhost:3000
+```
+
+Open `http://localhost:3000` and create your account. Without `RESEND_API_KEY` this first account is confirmed straight away, so you can sign in; anyone who signs up after it needs the email (see [Outbound email](#outbound-email)).
+
+To reach the install from other machines over plain HTTP, for example at `http://192.168.1.20:3000`, also export `ALLOW_INSECURE_HTTP=true` before `up`. Without it the browser is told to use https and to send the sign-in cookie only over https, so the page stays blank and sign-in fails. Put the install behind HTTPS before it holds real data, and leave the setting unset there.
+
 ## Kubernetes
 
 This repository ships a single Kustomize base, `k8s/base`. Create an environment-specific overlay on top of this base for your deployment.
@@ -221,6 +236,7 @@ The `:?` form makes Compose refuse to start rather than silently fall back. Rota
 | `RESEND_API_KEY` | [Resend](https://resend.com) API key. The only outbound-email transport. Without it no mail is sent at all (see [Outbound email](#outbound-email)) | -- |
 | `MAIL_FROM` | Sender address for outbound mail. `EMAIL_FROM` is accepted as a fallback | `almyty <notifications@almyty.com>` |
 | `AUTO_VERIFY_EMAIL_DOMAIN` | **Test environments only. Never set it in production.** New accounts on exactly this email domain (e.g. `test.example.com`) are confirmed at sign-up and get no verification email, so automated tests can sign up and sign in without an inbox. A subdomain or look-alike domain does not match. The API logs a warning at boot while it is set | -- (off) |
+| `ALLOW_INSECURE_HTTP` | Set to `true` when browsers reach the install over plain `http://` on anything other than `localhost`, for example `http://192.168.1.20:3000` on your network. It turns off the HSTS header, the `upgrade-insecure-requests` CSP directive and the `Secure` flag on session cookies, which otherwise make the browser switch to https and drop the sign-in cookie. Leave it unset behind HTTPS | -- (off) |
 | `PLATFORM_METRICS_TOKEN` | Bearer token for `/monitoring/health/details` and `/monitoring/metrics*`. Unset means those endpoints refuse every request | -- (endpoints disabled) |
 | `OLLAMA_ALLOW_PRIVATE_URLS` | Allow Ollama providers to target localhost/private-network URLs (see [Local models with Ollama](#local-models-with-ollama)) | `false` |
 | `POSTHOG_API_KEY` | PostHog project key for the two server-side sign-up funnel events (see [Product analytics](#product-analytics-posthog)). Unset sends nothing | -- (off) |
@@ -231,7 +247,7 @@ The `:?` form makes Compose refuse to start rather than silently fall back. Rota
 
 There is no SMTP support. The backend sends mail through [Resend](https://resend.com) and reads exactly one credential, `RESEND_API_KEY`.
 
-**Set it before you invite anyone to your instance.** With no key the mail service warns at boot that outbound email is disabled, and every send becomes a log line instead of an email. That breaks signup outright: registration creates the account unverified and sends a verification email, and login refuses an unverified account with `EMAIL_NOT_VERIFIED`. No key means the verification mail never arrives and the new account can never sign in. Password resets and organization invites fail the same way. Outside `NODE_ENV=production` the send call still reports success, so nothing in the UI tells you.
+**Set it before you invite anyone to your instance.** With no key the mail service warns at boot that outbound email is disabled, and every send becomes a log line instead of an email. Registration creates an account unverified and sends a verification email, and login refuses an unverified account with `EMAIL_NOT_VERIFIED`, so without a key a new account can never sign in. The one exception is the first account on an empty install: when no key is set and the users table is empty, that account is confirmed at sign-up so you can sign in and set the rest up, and the API logs a warning saying so. Every later sign-up still needs the email. Password resets and organization invites fail the same way. Outside `NODE_ENV=production` the send call still reports success, so nothing in the UI tells you.
 
 Everything mail-related:
 

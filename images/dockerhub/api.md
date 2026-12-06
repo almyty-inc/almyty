@@ -4,7 +4,7 @@ Build your team's AI assistant with the models and tools you choose, then use it
 
 This image is the **API server alone**, for deployments where the API and UI scale independently — pair it with [`almyty/frontend`](https://hub.docker.com/r/almyty/frontend). Just want almyty running? Use the all-in-one [`almyty/almyty`](https://hub.docker.com/r/almyty/almyty) instead.
 
-Needs PostgreSQL and Redis, plus two required secrets (`JWT_SECRET`, `ENCRYPTION_KEY` — it refuses to start without them). Kubernetes deployment walkthrough, env reference, and migration notes: [docs.almyty.com/self-hosting](https://docs.almyty.com/self-hosting). Run database migrations as a separate job before rolling new versions — the server does not migrate on boot.
+Needs PostgreSQL with the `vector` extension and Redis, plus two required secrets (`JWT_SECRET`, `ENCRYPTION_KEY` — it refuses to start without them). Kubernetes deployment walkthrough, env reference, and migration notes: [docs.almyty.com/self-hosting](https://docs.almyty.com/self-hosting). The server applies pending migrations when it starts (`DB_MIGRATIONS_RUN` defaults to `true`). With several replicas, set `DB_MIGRATIONS_RUN=false` and run migrations once as a job before rolling out a new version, so replicas do not race each other.
 
 ## The image family
 
@@ -16,7 +16,7 @@ Needs PostgreSQL and Redis, plus two required secrets (`JWT_SECRET`, `ENCRYPTION
 
 ## Which tag?
 
-**Use `latest`**, or pin a release like `0.1.0`, and stop reading.
+**Use `latest`**, or pin a release line like `0.2` or an exact release like `0.2.58`, and stop reading.
 
 Everything else on the tags page is machinery: `dev` / `staging` / `prod` and `*-<sha>` are our CI's internal build stream (not releases — don't self-host from them), and `sha256-*.sig` / `.att` are the cosign signatures and SBOM attestations for the release images.
 

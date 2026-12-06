@@ -20,6 +20,7 @@ import { UsageMetric } from './usage-metric.entity';
 export { LlmProviderType } from './llm-provider-type';
 import { LlmProviderType } from './llm-provider-type';
 import { profileAuthHeaders, profileBaseUrl, providerProfile } from '../modules/llm-providers/provider-profile';
+import { starterModelApiKey } from '../modules/llm-providers/starter-model.config';
 
 /** Why a provider connection went inactive (see LlmProvider.inactiveReason). */
 export type LlmProviderInactiveReason = 'check_failed' | 'switched_off' | 'endpoint_stopped';
@@ -181,6 +182,11 @@ export interface LlmProviderCredentialRefs {
    * key that works over models that do not is said plainly.
    */
   modelCounts?: { listed: number; usable: number };
+  /**
+   * Not a column. On the starter connection only: the organization's free
+   * allowance in USD and what is left of it (StarterModelService).
+   */
+  starterAllowance?: { allowanceUsd: number; spentUsd: number; remainingUsd: number; exhausted: boolean };
 }
 
 /**
@@ -402,6 +408,16 @@ export class LlmProvider {
    */
   @Column({ type: 'boolean', default: false })
   hostedPodAccess: boolean;
+
+  /**
+   * The starter connection: almyty's own key, paid by almyty, one per
+   * organization at most (a partial unique index), with a lifetime
+   * allowance per organization (`organizations.starterSpentUsd`). It has
+   * no credential: the key comes from the server's configuration at call
+   * time (starter-model.config.ts). See docs/models.md, "Starter model".
+   */
+  @Column({ type: 'boolean', default: false })
+  starter: boolean;
 
   @CreateDateColumn()
   createdAt: Date;
@@ -832,6 +848,9 @@ export class LlmProvider {
    * must go through this, never configuration.apiKey directly.
    */
   getDecryptedApiKey(): string | undefined {
+    // The starter connection's key is almyty's own, read from the server's
+    // configuration at call time and never stored (starter-model.config.ts).
+    if (this.starter) return starterModelApiKey();
     const fromRef = LlmProvider.secretFromCredential(this.credential, ['apiKey', 'token', 'key', 'bearer']);
     if (fromRef !== undefined) return fromRef;
     if (this.credentialId) return undefined;

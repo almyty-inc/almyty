@@ -16,6 +16,7 @@ import { CheckEmail } from '@/components/auth/check-email'
 import { AuthAlert, AuthField, AuthHeading, PasswordInput } from '@/components/auth/auth-form'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { readSignupAttribution } from '@/lib/signup-attribution'
+import { loginReturnTo } from '@/lib/return-to'
 
 /** The documents the consent checkbox names, on the website. */
 export const TERMS_URL = 'https://almyty.com/terms'
@@ -51,10 +52,10 @@ export function RegisterPage() {
   // Where the sign-up came from (utm_* / cta on the marketing site's link).
   // Read from this page's URL and sent with the form, never stored.
   const attribution = React.useMemo(() => readSignupAttribution(searchParams), [searchParams])
-  // Where to sign in once the address is confirmed; an invite comes back.
-  const signInTo = inviteToken
-    ? `/auth/login?returnTo=${encodeURIComponent(`/invite/accept?token=${encodeURIComponent(inviteToken)}`)}`
-    : '/auth/login'
+  const returnTo = inviteToken
+    ? `/invite/accept?token=${encodeURIComponent(inviteToken)}`
+    : loginReturnTo(searchParams.get('returnTo'), import.meta.env.ALMYTY_API_BASE_URL || '')
+  const signInTo = returnTo ? `/auth/login?returnTo=${encodeURIComponent(returnTo)}` : '/auth/login'
 
   // Referral attribution for ?ref= links: ask the backend to set the
   // attribution cookie on the API origin so registration picks it up
@@ -119,7 +120,9 @@ export function RegisterPage() {
         lead={
           inviteToken
             ? 'Your account is created. Confirm your email, then sign in to join the team that invited you.'
-            : 'Your account is created.'
+            : returnTo
+              ? 'After confirming your email, come back to this tab and sign in to finish connecting.'
+              : 'Your account is created.'
         }
         signInTo={signInTo}
       />
@@ -238,7 +241,7 @@ export function RegisterPage() {
       <p className="mt-8 border-t pt-6 text-sm text-muted-foreground">
         Already have an account?{' '}
         <Link
-          to="/auth/login"
+          to={signInTo}
           className="font-semibold text-primary hover:text-primary-hover"
         >
           Sign in

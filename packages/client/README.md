@@ -2,6 +2,17 @@
 
 Shared HTTP client and credential resolver used by all almyty CLI packages.
 
+## Install
+
+```bash
+npm i @almyty/client
+```
+
+The almyty CLIs already depend on it; install it yourself only to call the
+almyty API from your own Node script. It reads the login that
+`almyty login` (or `npx @almyty/auth login`) stores in
+`~/.almyty/credentials.json`.
+
 ## Usage
 
 ```typescript
@@ -48,12 +59,12 @@ To pick up a run you were already following, pass the position you had:
 
 ## About almyty
 
-almyty is the full-stack platform for AI agents, agnostic by design: any LLM, any
-API turned into tools, served over MCP, A2A, UTCP, and Agent Skills. Open source,
-no lock-in.
+Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.
 
+- Docs for the CLIs built on this package: https://docs.almyty.com/cli
+- All docs: https://docs.almyty.com
 - Website: https://almyty.com
-- Docs: https://docs.almyty.com
 - Source: https://github.com/almyty-inc/almyty
+- Issues: https://github.com/almyty-inc/almyty/issues
 
 Apache-2.0 © Almyty Inc.

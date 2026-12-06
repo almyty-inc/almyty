@@ -4,7 +4,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "The almyty CLI — one login for agents, chat, skills, an MCP server, and a machine runner. Part of almyty, the full-stack platform for AI agents.",
+  "description": "The almyty CLI: one login for agents, chat, skills, credentials, models, an MCP server and a machine runner.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -53,7 +53,7 @@
     "ip-address": "^10.4.0",
     "postcss": "^8.5.23"
   },
-  "homepage": "https://almyty.com",
+  "homepage": "https://docs.almyty.com/cli",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/almyty-inc/almyty.git",

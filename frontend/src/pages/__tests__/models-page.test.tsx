@@ -208,3 +208,41 @@ describe('ModelsPage', () => {
     })
   })
 })
+
+describe('the starter connection (docs/models.md, "Starter model")', () => {
+  const STARTER = {
+    id: 'prov-starter',
+    name: 'almyty starter',
+    type: 'anthropic',
+    status: 'active',
+    keyChecked: true,
+    starter: true,
+    configuration: { model: 'claude-haiku-5-5' },
+    starterAllowance: { allowanceUsd: 1, spentUsd: 0.27, remainingUsd: 0.73, exhausted: false },
+  }
+
+  it('says how much of the free allowance is left, next to its model', async () => {
+    vi.mocked(llmProvidersApi.getAll).mockResolvedValue([STARTER] as any)
+    vi.mocked(modelsApi.list).mockResolvedValue([card(STARTER.id, 'claude-haiku-5-5', { name: 'Claude Haiku 5.5' })])
+    at()
+    const notice = await screen.findByTestId('starter-allowance')
+    expect(notice).toHaveTextContent('Free starter model claude-haiku-5-5')
+    expect(within(notice).getByTestId('starter-allowance-left')).toHaveTextContent('$0.73 of $1.00 left. almyty pays for it so you can try agents right away.')
+    expect(within(notice).getByRole('link', { name: 'Connect your own provider' })).toBeInTheDocument()
+  })
+
+  it('says plainly when it is used up', async () => {
+    vi.mocked(llmProvidersApi.getAll).mockResolvedValue([{ ...STARTER, starterAllowance: { allowanceUsd: 1, spentUsd: 1.01, remainingUsd: 0, exhausted: true } }] as any)
+    vi.mocked(modelsApi.list).mockResolvedValue([card(STARTER.id, 'claude-haiku-5-5', { selectable: false })])
+    at()
+    expect(await screen.findByTestId('starter-allowance-left')).toHaveTextContent('Your free $1.00 is used up. almyty pays for it so you can try agents right away. Connect your own provider to keep going.')
+  })
+
+  it('is not shown for connections of your own', async () => {
+    vi.mocked(llmProvidersApi.getAll).mockResolvedValue([OPENAI] as any)
+    vi.mocked(modelsApi.list).mockResolvedValue(CARDS)
+    at()
+    await screen.findAllByText('gpt-4o')
+    expect(screen.queryByTestId('starter-allowance')).toBeNull()
+  })
+})

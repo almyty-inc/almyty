@@ -59,6 +59,16 @@ services:
       # Optional model provider keys.
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      # Outbound email (verification, password reset, invites). Without it
+      # the first account on the empty install is confirmed at sign-up so
+      # you can sign in; every later sign-up needs the email.
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
+      # Plain HTTP from other machines (http://<lan-ip>:3000): set
+      # ALLOW_INSECURE_HTTP=true. It drops HSTS, the CSP
+      # upgrade-insecure-requests directive and the Secure cookie flag,
+      # which otherwise blank the page and break sign-in over http.
+      # Leave it off behind HTTPS.
+      - ALLOW_INSECURE_HTTP=${ALLOW_INSECURE_HTTP:-false}
     depends_on:
       postgres:
         condition: service_healthy

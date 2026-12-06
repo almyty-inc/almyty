@@ -7,6 +7,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { User } from '../../entities/user.entity';
 import { UserOrganization } from '../../entities/user-organization.entity';
 import { OnboardingModule } from '../onboarding/onboarding.module';
+import { AuthModule } from '../auth/auth.module';
 
 import { LifecycleEmailService } from './lifecycle-email.service';
 import { LifecycleController } from './lifecycle.controller';
@@ -14,18 +15,22 @@ import { LifecycleEmailProcessor, LIFECYCLE_EMAIL_QUEUE } from './lifecycle-emai
 import { jwtSecretOrDevFallback } from '../auth/dev-jwt-secret';
 
 /**
- * New-signup activation lifecycle emails (welcome + up to 3 nudges).
+ * New-signup activation lifecycle emails (welcome + up to 3 nudges, and
+ * two confirm-your-email reminders for unverified signups).
  *
  * MailService is provided by the @Global MailModule, so it does not need
  * importing here. OnboardingService comes from OnboardingModule (which
- * exports it). The JwtModule below is a self-contained instance used only
- * to sign/verify the unsubscribe token — signed and verified in the same
- * process, with no expiry so unsubscribe links never rot.
+ * exports it). AuthService (AuthModule) mints the reminder's verification
+ * link, so it goes through the one verify flow. The JwtModule below is a
+ * self-contained instance used only to sign/verify the unsubscribe token,
+ * signed and verified in the same process, with no expiry so unsubscribe
+ * links never rot.
  */
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, UserOrganization]),
     OnboardingModule,
+    AuthModule,
     BullModule.registerQueue({ name: LIFECYCLE_EMAIL_QUEUE }),
     JwtModule.registerAsync({
       imports: [ConfigModule],

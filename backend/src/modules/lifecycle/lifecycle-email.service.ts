@@ -5,6 +5,7 @@ import { MoreThan, Not, IsNull, Repository } from 'typeorm';
 
 import { User } from '../../entities/user.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
+import { AuthService } from '../auth/auth.service';
 import { MailService } from '../mail/mail.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
 
@@ -17,7 +18,10 @@ import { OnboardingService } from '../onboarding/onboarding.service';
  * is an operator/growth tool (the instance operator emailing their own
  * signups), so it lives in the Apache core and is strictly guardrailed:
  *
- *   - verified-only (unverified signups are likely bots),
+ *   - activation emails are verified-only (unverified signups are likely
+ *     bots); the one thing an unverified account gets is a reminder to
+ *     confirm its address, at +1 and +3 days, never more than those two,
+ *     and none once it is verified,
  *   - per-user opt-out honored on every send,
  *   - every email type deduped via preferences.lifecycle,
  *   - at most one email per user per sweep,
@@ -69,10 +73,28 @@ export const LAST_TOUCH_DAY = envDay('LIFECYCLE_LAST_TOUCH_DAY', 10);
  */
 export const SWEEP_LOOKBACK_DAYS = envDay('LIFECYCLE_SWEEP_LOOKBACK_DAYS', 11);
 
+/**
+ * Confirm-your-email reminders for accounts still unverified: the first
+ * at +1 day, the second at +3 days after signup, then nothing. Env:
+ * LIFECYCLE_VERIFY_REMINDER_FIRST_DAY / LIFECYCLE_VERIFY_REMINDER_SECOND_DAY.
+ */
+export const VERIFY_REMINDER_FIRST_DAY = envDay('LIFECYCLE_VERIFY_REMINDER_FIRST_DAY', 1);
+export const VERIFY_REMINDER_SECOND_DAY = envDay('LIFECYCLE_VERIFY_REMINDER_SECOND_DAY', 3);
+
+/**
+ * Unverified signups older than this are not swept: a sweep that missed
+ * a day still catches the +3 reminder, and an account that ignored both
+ * stays out of the query for good.
+ */
+export const VERIFY_REMINDER_LOOKBACK_DAYS = VERIFY_REMINDER_SECOND_DAY + 2;
+
 /** Shape stored under user.preferences.lifecycle. All timestamps are ISO strings. */
 interface LifecycleState {
   optOut?: boolean;
   welcome?: string;
+  /** Confirm-your-email reminders (unverified accounts only). */
+  verifyReminder1?: string;
+  verifyReminder2?: string;
   /** The single state-aware T+2 nudge (whichever step they were stuck on). */
   stateNudge?: string;
   showcase?: string;
@@ -82,6 +104,8 @@ interface LifecycleState {
   /** Legacy marker: first time we observed the user activated. */
   activated?: string;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class LifecycleEmailService {
@@ -94,6 +118,7 @@ export class LifecycleEmailService {
     private readonly userOrgRepo: Repository<UserOrganization>,
     private readonly mailService: MailService,
     private readonly onboardingService: OnboardingService,
+    private readonly authService: AuthService,
   ) {}
 
   /**
@@ -212,13 +237,14 @@ export class LifecycleEmailService {
   /**
    * Daily sweep: for each recently-verified, not-opted-out signup whose
    * org has NOT activated (no first_call), send at most ONE due nudge,
-   * gated by days-since-signup and which nudges were already sent.
+   * gated by days-since-signup and which nudges were already sent. Then
+   * the confirm-your-email reminders for recent unverified signups.
    */
   async runNudgeSweep(): Promise<{ scanned: number; sent: number }> {
     if (!this.isEnabled()) return { scanned: 0, sent: 0 };
 
     const now = Date.now();
-    const cutoff = new Date(now - SWEEP_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+    const cutoff = new Date(now - SWEEP_LOOKBACK_DAYS * DAY_MS);
 
     // Verified, created within the lookback window. Opt-out and dedupe are
     // filtered per-user below (they live inside the JSON column).
@@ -240,7 +266,60 @@ export class LifecycleEmailService {
     }
 
     this.logger.log(`Lifecycle nudge sweep: ${candidates.length} scanned, ${sent} sent`);
+
+    const reminders = await this.runVerifyReminders(now);
+    return { scanned: candidates.length + reminders.scanned, sent: sent + reminders.sent };
+  }
+
+  /**
+   * Confirm-your-email reminders: an account still unverified gets a fresh
+   * verification link at +1 day and at +3 days after signup. Never more
+   * than those two: once the second is recorded nothing else goes out, and
+   * a sweep that first sees the account on day 3 sends only the second.
+   * Verifying stops them (the query and AuthService both check).
+   */
+  async runVerifyReminders(now: number = Date.now()): Promise<{ scanned: number; sent: number }> {
+    if (!this.isEnabled()) return { scanned: 0, sent: 0 };
+
+    const cutoff = new Date(now - VERIFY_REMINDER_LOOKBACK_DAYS * DAY_MS);
+    const candidates = await this.userRepo.find({
+      where: {
+        verifiedAt: IsNull(),
+        isVerified: false,
+        isActive: true,
+        createdAt: MoreThan(cutoff),
+      },
+    });
+
+    let sent = 0;
+    for (const user of candidates) {
+      try {
+        if (await this.processVerifyReminder(user, now)) sent++;
+      } catch (err: any) {
+        this.logger.warn(`Verification reminder failed for user ${user.id}: ${err?.message}`);
+      }
+    }
+
+    this.logger.log(`Verification reminders: ${candidates.length} scanned, ${sent} sent`);
     return { scanned: candidates.length, sent };
+  }
+
+  private async processVerifyReminder(user: User, now: number): Promise<boolean> {
+    if (user.verifiedAt || user.isVerified) return false;
+    const state = this.readState(user);
+    if (state.optOut) return false;
+    if (state.verifyReminder2) return false; // both done (or the second covered both)
+
+    const days = Math.floor((now - new Date(user.createdAt).getTime()) / DAY_MS);
+    let key: 'verifyReminder1' | 'verifyReminder2';
+    if (days >= VERIFY_REMINDER_SECOND_DAY) key = 'verifyReminder2';
+    else if (days >= VERIFY_REMINDER_FIRST_DAY && !state.verifyReminder1) key = 'verifyReminder1';
+    else return false;
+
+    const ok = await this.authService.sendEmailVerificationReminder(user.id, this.unsubscribeUrl(user.id));
+    if (!ok) return false;
+    await this.writeState(user.id, { [key]: new Date().toISOString() });
+    return true;
   }
 
   /** Returns true if an email was sent for this user this sweep. */

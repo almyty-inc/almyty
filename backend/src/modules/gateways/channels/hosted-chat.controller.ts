@@ -28,6 +28,7 @@ import { GatewayRateLimitService } from '../gateway-rate-limit.service';
 import { AgentRuntimeService } from '../../agents/agent-runtime.service';
 import { hostedChatConfigFrom, slugFromHost } from './hosted-chat.config';
 import { trustedClientIp } from '../../../common/security/client-ip';
+import { secureCookies } from '../../../common/security/insecure-http';
 import { gatewayPrincipal } from '../../../common/authorization/execution-access.service';
 import { ChannelPolicyService, withChannelPolicy } from '../channel-policy.service';
 import { ChannelAttachmentReader, attachmentIdsFrom, type ReadAttachments } from './channel-attachments.service';
@@ -84,7 +85,7 @@ export class HostedChatController {
     res.cookie(HostedChatService.SESSION_COOKIE, issued, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: secureCookies(),
       maxAge: HostedChatController.SESSION_MAX_AGE_MS,
       path: '/',
     });

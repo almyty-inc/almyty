@@ -1,7 +1,9 @@
 import { existsSync } from 'fs';
 import { join } from 'path';
 import type { DynamicModule } from '@nestjs/common';
+import { static as serveStatic } from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import { isSpaRoute } from './spa-routes';
 
 /**
  * Optional single-image frontend serving.
@@ -125,29 +127,89 @@ export function frontendStaticImports(): DynamicModule[] {
 }
 
 /**
- * Express middleware that serves `index.html` for a bare `GET /` browser
- * navigation. The unified gateway controller registers `@All('/')` (root-level
- * JSON-RPC), which — because controller routes are registered before
- * ServeStaticModule's static middleware — would otherwise shadow `/` and 404
- * the SPA entry point. This middleware runs before Nest routing and only
- * intercepts HTML navigations to `/`, so API clients POSTing JSON-RPC to the
- * root (or requesting JSON) still reach the controller untouched.
- *
- * No-op unless serving is enabled, so wiring it in `main.ts` unconditionally
- * is safe for the `api` image.
+ * A browser loading a page: GET or HEAD asking for HTML. `fetch()` and axios
+ * send `*` or JSON accepts, so API calls never qualify; a browser sends
+ * `Sec-Fetch-Dest: document` (or `iframe`) on a navigation and `empty` on a
+ * script request, which is checked when present.
  */
-export function createSpaRootMiddleware(dist: string = resolveFrontendDist()) {
+export function isHtmlNavigation(req: Pick<Request, 'method' | 'headers'>): boolean {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  if (!String(req.headers.accept || '').includes('text/html')) return false;
+  const dest = req.headers['sec-fetch-dest'];
+  if (dest === undefined) return true;
+  return dest === 'document' || dest === 'iframe';
+}
+
+/**
+ * The SPA reads `window.__ALMYTY_RUNTIME__` from `/runtime-config.js` before
+ * it boots. The frontend nginx image writes that file at start; the single
+ * image has no nginx, so the backend answers it from the same variable. Only a
+ * bare hostname survives the filter, so no value can break out of the string.
+ */
+export function runtimeConfigScript(env: NodeJS.ProcessEnv = process.env): string {
+  const domain = String(env.HOSTED_CHAT_BASE_DOMAIN || '').replace(/[^A-Za-z0-9.-]/g, '');
+  return `window.__ALMYTY_RUNTIME__ = { hostedChatBaseDomain: "${domain}" };\n`;
+}
+
+/**
+ * Express middleware that serves the frontend ahead of Nest routing, on the
+ * single image only (null otherwise, so wiring it in `main.ts`
+ * unconditionally is safe for the `api` image).
+ *
+ * Nest registers controller routes before ServeStaticModule's middleware, so
+ * the unified gateway's `@All('/')` and `@All(':orgSlug/:resourceSlug')`
+ * answered `/` and every two-segment path, `/assets/index-abc.js` included,
+ * with a JSON 404: the page loaded and nothing on it ran. In order, for GET
+ * and HEAD only:
+ *
+ *   1. a file that exists in the build (`/assets/*`, `/favicon.svg`,
+ *      `/theme-init.js`, ...) is sent with its content type; hashed
+ *      `/assets/*` are cached for a year, everything else revalidates.
+ *   2. `/runtime-config.js` is generated when the build has none.
+ *   3. an HTML navigation to an SPA route gets `index.html`.
+ *
+ * Anything else, every POST and every API call included, goes on to Nest
+ * untouched. Unknown paths still fall through to ServeStaticModule's SPA
+ * fallback after the controllers, as before.
+ */
+export function createFrontendMiddleware(dist: string = resolveFrontendDist()) {
   if (!shouldServeFrontend(dist)) return null;
   const indexFile = join(dist, 'index.html');
+  const serveFiles = serveStatic(dist, {
+    index: false,
+    redirect: false,
+    fallthrough: true,
+    setHeaders: (res: Response, filePath: string) => {
+      const relative = filePath.slice(dist.length).replace(/\\/g, '/');
+      if (relative.startsWith('/assets/')) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+    },
+  });
+  const hasRuntimeConfigFile = existsSync(join(dist, 'runtime-config.js'));
+
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (
-      req.method === 'GET' &&
-      req.path === '/' &&
-      String(req.headers.accept || '').includes('text/html')
-    ) {
-      res.sendFile(indexFile);
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
       return;
     }
-    next();
+    serveFiles(req, res, () => {
+      if (req.path === '/runtime-config.js' && !hasRuntimeConfigFile) {
+        res.type('application/javascript');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(runtimeConfigScript());
+        return;
+      }
+      if (isHtmlNavigation(req) && isSpaRoute(req.path)) {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.sendFile(indexFile);
+        return;
+      }
+      next();
+    });
   };
 }
+/** The earlier name, when this middleware served only `GET /`. */
+export const createSpaRootMiddleware = createFrontendMiddleware;

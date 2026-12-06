@@ -746,6 +746,8 @@ const ANTHROPIC_PRICING: DefaultModelPricing[] = [
   { match: 'claude-fable-5', input: 0.01, output: 0.05 },
   { match: 'claude-opus-5', input: 0.005, output: 0.025 },
   { match: 'claude-sonnet-5', input: 0.002, output: 0.01 },
+  // Claude Haiku 5.5, prompts up to 100K tokens (the starter model's default).
+  { match: 'claude-haiku-5', input: 0.0001, output: 0.0005 },
   { match: 'claude-haiku-4-5', input: 0.001, output: 0.005 },
   { match: 'claude-opus-4-5', input: 0.005, output: 0.025 },
   { match: 'claude-opus-4-6', input: 0.005, output: 0.025 },

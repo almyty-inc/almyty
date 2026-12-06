@@ -258,6 +258,13 @@ export default defineConfig({
         changeOrigin: true,
         bypass: bypassHtmlGetRequests,
       },
+      // The connector's OAuth routes (/oauth/authorize, /oauth/consent-info,
+      // ...). The consent page itself is the SPA's /oauth/consent, an HTML GET.
+      '/oauth': {
+        target: apiTarget,
+        changeOrigin: true,
+        bypass: bypassHtmlGetRequests,
+      },
       // Enterprise surfaces. These live in backend/ee rather than
       // backend/src, which is why they had no rule for so long: the
       // dev-proxy check only walked backend/src and reported everything
