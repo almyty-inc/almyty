@@ -67,6 +67,8 @@ Two ways to self-host:
 
   Persist these values securely outside version control and restore them before later starts. Keep the same `ENCRYPTION_KEY` for an existing installation: regenerating it makes stored credentials unreadable. Existing database volumes also require their original database password. For managed services, replace the database/cache services and configure their connection settings; PostgreSQL must provide the `vector` extension. Configure TLS before exposing the app publicly.
 
+  Without `RESEND_API_KEY` the first account on the new install is confirmed at sign-up, so you can sign in; later sign-ups need the email. To open the install from other machines over plain HTTP (`http://<lan-ip>:3000`), also `export ALLOW_INSECURE_HTTP=true`. See the [self-hosting guide](https://docs.almyty.com/self-hosting#single-image).
+
 ## How it works
 
 ```

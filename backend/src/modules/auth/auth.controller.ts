@@ -40,15 +40,23 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { User } from '../../entities/user.entity';
 import { REFERRAL_COOKIE, clientIpOf } from '../referrals/referrals.constants';
 import { effectiveMemberships } from '../../common/authorization/membership';
+import { secureCookies } from '../../common/security/insecure-http';
 
-/** Shared cookie options for the access_token httpOnly cookie */
-const ACCESS_TOKEN_COOKIE_OPTIONS = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: 'lax' as const,
-  path: '/',
-  maxAge: 24 * 60 * 60 * 1000, // 24 hours
-};
+/**
+ * Cookie options for the access_token httpOnly cookie. `Secure` in
+ * production unless the install opted into plain HTTP (ALLOW_INSECURE_HTTP,
+ * see common/security/insecure-http.ts); read per response so the setting
+ * is the one the process runs with.
+ */
+export function accessTokenCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: secureCookies(),
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: 24 * 60 * 60 * 1000, // 24 hours
+  };
+}
 
 /**
  * What a browser login or registration returns in the body: nothing that
@@ -202,7 +210,7 @@ export class AuthController {
 
     // The session is the httpOnly cookie, and only the cookie: a token in
     // the body is readable by any script on the page.
-    res.cookie('access_token', tokens.accessToken, ACCESS_TOKEN_COOKIE_OPTIONS);
+    res.cookie('access_token', tokens.accessToken, accessTokenCookieOptions());
 
     return {
       success: true,
@@ -339,7 +347,7 @@ export class AuthController {
 
     // The caller's old token died with the rest; the new session is the
     // httpOnly cookie, and only the cookie.
-    res.cookie('access_token', tokens.accessToken, ACCESS_TOKEN_COOKIE_OPTIONS);
+    res.cookie('access_token', tokens.accessToken, accessTokenCookieOptions());
 
     return {
       success: true,

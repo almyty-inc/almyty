@@ -13,6 +13,8 @@
  * and font-src 'self' https: data:, which already admits Google Fonts files,
  * stay as helmet sets them).
  */
+import type { HelmetOptions } from 'helmet';
+import { allowInsecureHttp } from './insecure-http';
 
 /** Cloudflare Turnstile: script-src + frame-src, as Cloudflare documents. */
 export const TURNSTILE_SOURCES = ['https://challenges.cloudflare.com'];
@@ -29,3 +31,19 @@ export const CSP_DIRECTIVES: Record<string, string[]> = {
   connectSrc: ["'self'", ...SENTRY_SOURCES, ...HCAPTCHA_SOURCES],
   frameSrc: ["'self'", ...TURNSTILE_SOURCES, ...HCAPTCHA_SOURCES],
 };
+
+/**
+ * The options main.ts hands helmet. With ALLOW_INSECURE_HTTP set (see
+ * insecure-http.ts) HSTS is off and `upgrade-insecure-requests` is removed
+ * from the policy (helmet drops a default directive set to null); every other
+ * header is the same in both modes.
+ */
+export function helmetOptions(env: NodeJS.ProcessEnv = process.env): HelmetOptions {
+  if (!allowInsecureHttp(env)) {
+    return { contentSecurityPolicy: { directives: CSP_DIRECTIVES } };
+  }
+  return {
+    contentSecurityPolicy: { directives: { ...CSP_DIRECTIVES, upgradeInsecureRequests: null } },
+    strictTransportSecurity: false,
+  };
+}

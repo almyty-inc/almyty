@@ -635,6 +635,69 @@ describe('AuthService', () => {
           .rejects.toThrow(ForbiddenException);
       });
     });
+
+    // A self-hosted install with no mail provider cannot deliver the
+    // verification link, so its first account would never sign in. Only
+    // that first account, on an empty users table, is confirmed at creation;
+    // an install that can send mail (almyty's own) never takes this path.
+    describe('install without outbound email', () => {
+      let txQuery: jest.Mock;
+      let txCount: jest.Mock;
+
+      function withUserCount(count: number) {
+        txQuery = jest.fn().mockResolvedValue([]);
+        txCount = jest.fn().mockResolvedValue(count);
+        const original = (userRepository as any).manager.transaction;
+        (userRepository as any).manager.transaction = jest.fn(async (cb: any) =>
+          original(async (m: any) => cb({ ...m, query: txQuery, count: txCount })),
+        );
+      }
+
+      function capturedUser(): any {
+        const calls = userRepository.create.mock.calls as any[];
+        return calls[calls.length - 1][0];
+      }
+
+      it('confirms the first account on an empty install and mails nothing', async () => {
+        mailService.isConfigured = jest.fn().mockReturnValue(false);
+        withUserCount(0);
+        mockSuccessfulRegistration();
+        const verifySpy = jest.spyOn(service, 'requestEmailVerification');
+
+        const result = await service.register(createUserDto);
+
+        expect(result.verificationRequired).toBe(false);
+        expect(capturedUser().isVerified).toBe(true);
+        expect(capturedUser().verifiedAt).toBeInstanceOf(Date);
+        expect(verifySpy).not.toHaveBeenCalled();
+        expect(txQuery).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock($1)', [expect.any(Number)]);
+      });
+
+      it('still requires confirmation for every later account', async () => {
+        mailService.isConfigured = jest.fn().mockReturnValue(false);
+        withUserCount(1);
+        mockSuccessfulRegistration();
+
+        const result = await service.register(createUserDto);
+
+        expect(result.verificationRequired).toBe(true);
+        expect(capturedUser().isVerified).toBe(false);
+      });
+
+      it('never applies when email is configured, even on an empty install', async () => {
+        mailService.isConfigured = jest.fn().mockReturnValue(true);
+        withUserCount(0);
+        mockSuccessfulRegistration();
+        const verifySpy = jest.spyOn(service, 'requestEmailVerification');
+
+        const result = await service.register(createUserDto);
+
+        expect(result.verificationRequired).toBe(true);
+        expect(capturedUser().isVerified).toBe(false);
+        expect(verifySpy).toHaveBeenCalledWith('user-123');
+        expect(txCount).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe('login', () => {

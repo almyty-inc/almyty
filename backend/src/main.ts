@@ -8,8 +8,8 @@ import helmet from 'helmet';
 import { json } from 'express';
 import { SCIM_ROUTES, scimJsonParser } from './common/middleware/scim-json-parser';
 import { AppModule } from './app.module';
-import { createSpaRootMiddleware } from './common/frontend/frontend-static';
-import { CSP_DIRECTIVES } from './common/security/content-security-policy';
+import { createFrontendMiddleware } from './common/frontend/frontend-static';
+import { helmetOptions } from './common/security/content-security-policy';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { RequestLoggingInterceptor } from './common/interceptors/request-logging.interceptor';
 import { CorrelatedConsoleLogger } from './common/logging/correlated-console.logger';
@@ -93,10 +93,9 @@ export async function createApp() {
   // JSON parser does not read.
   app.use(SCIM_ROUTES, scimJsonParser());
 
-  // Security middleware
-  app.use(helmet({
-    contentSecurityPolicy: { directives: CSP_DIRECTIVES },
-  }));
+  // Security middleware. HSTS and upgrade-insecure-requests stay on unless a
+  // self-hosted install opts into plain HTTP (ALLOW_INSECURE_HTTP=true).
+  app.use(helmet(helmetOptions()));
 
   // Keep the API, and the dashboard the single image serves, out of search
   // results (X-Robots-Tag) and answer /robots.txt; hosted chat is left as is.
@@ -119,12 +118,13 @@ export async function createApp() {
   );
   app.use(cookieParser());
 
-  // Single-image (almyty/almyty) SPA root fallback. Serves index.html for a
-  // bare `GET /` HTML navigation, which the unified gateway's `@All('/')`
-  // controller would otherwise shadow. No-op (null) for the api-only image.
-  const spaRootMiddleware = createSpaRootMiddleware();
-  if (spaRootMiddleware) {
-    app.use(spaRootMiddleware);
+  // Single image (almyty/almyty): the built files, /runtime-config.js and
+  // HTML navigations to SPA routes are answered before Nest routing, which
+  // would otherwise hand `/` and every two-segment path (`/assets/x.js`) to
+  // the unified gateway. No-op (null) for the api-only image.
+  const frontendMiddleware = createFrontendMiddleware();
+  if (frontendMiddleware) {
+    app.use(frontendMiddleware);
   }
 
   // CORS configuration — origin allowlist from env, NOT `origin: true`.

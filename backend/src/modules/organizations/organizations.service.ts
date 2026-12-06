@@ -35,6 +35,7 @@ import type { WipedConnection } from '../connections/member-connection-offboardi
 
 import { ORGANIZATION_ROLE_RANK } from './organization-role-rank';
 import { countsTowardGatewayQuota } from '../gateways/gateway-quota';
+import { avoidReservedOrgSlug, isReservedOrgSlug } from '../../common/frontend/spa-routes';
 
 /** Fields on a User row that must never reach another user. */
 export const USER_SECRET_FIELDS = [
@@ -114,6 +115,11 @@ export class OrganizationsService {
     // The UI omits this optional field; strict TypeORM rejects an
     // undefined WHERE value before the first organization can be saved.
     const slug = createOrganizationDto.slug || this.generateSlug(createOrganizationDto.name);
+    // A gateway is served at /<orgSlug>/<gatewaySlug>; an explicit slug the
+    // single image's frontend answers first (spa-routes.ts) is refused.
+    if (createOrganizationDto.slug && isReservedOrgSlug(createOrganizationDto.slug)) {
+      throw new BadRequestException(`"${createOrganizationDto.slug}" is reserved and cannot be an organization slug`);
+    }
     // Check if organization name or slug already exists
     const existingOrg = await this.organizationRepository.findOne({
       where: [
@@ -287,6 +293,9 @@ export class OrganizationsService {
       }
 
       // Only check for conflicts if the slug is actually changing
+      if (updateOrganizationDto.slug && updateOrganizationDto.slug !== organization.slug && isReservedOrgSlug(updateOrganizationDto.slug)) {
+        throw new BadRequestException(`"${updateOrganizationDto.slug}" is reserved and cannot be an organization slug`);
+      }
       if (updateOrganizationDto.slug && updateOrganizationDto.slug !== organization.slug) {
         conflictWhere.push({ slug: updateOrganizationDto.slug });
       }
@@ -926,11 +935,13 @@ export class OrganizationsService {
   }
 
   private generateSlug(name: string): string {
-    return name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .substring(0, 50);
+    return avoidReservedOrgSlug(
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .substring(0, 50),
+    );
   }
 
   async userHasPermission(userId: string, organizationId: string, permission: string): Promise<boolean> {
