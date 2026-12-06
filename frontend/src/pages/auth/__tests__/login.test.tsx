@@ -40,6 +40,13 @@ describe('LoginPage', () => {
     ;(useAuthStore as any).mockReturnValue({ login: loginMock, isLoading: false })
   })
 
+  it('keeps the active connection when a new user switches to sign-up', () => {
+    const destination = '/cli-login?code=demo'
+    const query = new URLSearchParams({ returnTo: destination })
+    render(<MemoryRouter initialEntries={[`/auth/login?${query}`]}><LoginPage /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: /sign up/i })).toHaveAttribute('href', `/auth/register?${query}`)
+  })
+
   it('renders the verify-required state and resends when login returns EMAIL_NOT_VERIFIED', async () => {
     loginMock.mockRejectedValue(makeVerifiedError())
     ;(authApi.resendVerificationByEmail as any).mockResolvedValue({ success: true })

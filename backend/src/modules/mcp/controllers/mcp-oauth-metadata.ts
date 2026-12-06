@@ -58,3 +58,63 @@ export function authorizationServerMetadata(
 export function gatewayIssuer(base: string, orgSlug: string, gatewaySlug: string): string {
   return `${base}/${orgSlug}/${gatewaySlug}`;
 }
+
+// ---------------------------------------------------------------------------
+// The connector: one MCP server URL for every organization, `{base}/mcp`.
+//
+// Its authorization server is org-agnostic: the issuer is the API origin
+// itself, so a client finds its metadata at the RFC 8414 root path
+// (`/.well-known/oauth-authorization-server`). The organization is picked on
+// the consent page and bound to the code and the tokens.
+// ---------------------------------------------------------------------------
+
+/** The resource every connector token is issued for (RFC 8707). */
+export function connectorResource(base: string): string {
+  return `${base}/mcp`;
+}
+
+/** The connector authorization server's issuer: the API origin. */
+export function connectorIssuer(base: string): string {
+  return base;
+}
+
+/** RFC 9728 protected resource metadata for `{base}/mcp`. */
+export function connectorProtectedResourceMetadata(base: string): Record<string, unknown> {
+  return {
+    resource: connectorResource(base),
+    authorization_servers: [connectorIssuer(base)],
+    scopes_supported: MCP_OAUTH_SCOPES,
+    bearer_methods_supported: ['header'],
+    resource_name: 'almyty',
+    resource_documentation: `${base}/docs`,
+  };
+}
+
+/**
+ * RFC 8414 metadata for the connector authorization server. The same fields
+ * a gateway's document carries (authorizationServerMetadata), at `/oauth/*`.
+ */
+export function connectorAuthorizationServerMetadata(base: string): Record<string, unknown> {
+  const oauth = `${base}/oauth`;
+  return {
+    issuer: connectorIssuer(base),
+    authorization_endpoint: `${oauth}/authorize`,
+    token_endpoint: `${oauth}/token`,
+    registration_endpoint: `${oauth}/register`,
+    revocation_endpoint: `${oauth}/revoke`,
+    response_types_supported: ['code'],
+    grant_types_supported: ['authorization_code', 'refresh_token'],
+    token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+    code_challenge_methods_supported: ['S256'],
+    scopes_supported: MCP_OAUTH_SCOPES,
+    client_id_metadata_document_supported: gatewayAcceptsMetadataDocuments(null),
+    authorization_response_iss_parameter_supported: true,
+    service_documentation: `${base}/docs`,
+  };
+}
+
+/** The challenge a 401 on `/mcp` carries (RFC 9728 section 5.1). */
+export function connectorWwwAuthenticate(base: string, bearerError?: 'invalid_token'): string {
+  const errorParam = bearerError ? `, error="${bearerError}"` : '';
+  return `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"${errorParam}`;
+}
