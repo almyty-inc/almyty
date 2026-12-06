@@ -24,7 +24,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import {
   LIFECYCLE_EMAIL_QUEUE,
   LIFECYCLE_WELCOME_JOB,
-} from '../lifecycle/lifecycle-email.processor';
+} from '../lifecycle/lifecycle-queue';
 import { AuditAction, AuditResource } from '../../entities/audit-log.entity';
 import { CaptchaService } from './captcha.service';
 import { normalizeEmail, isDisposableEmail } from './email-normalization';
@@ -991,6 +991,22 @@ export class AuthService implements OnModuleInit {
     // unverified account as for one that gets a mail, or the delivery time
     // is the oracle the neutral message was meant to remove.
     this.mailService.sendEmailVerification(user.email, token, user.firstName).catch(() => {});
+  }
+
+  /**
+   * A reminder to confirm the address, for the lifecycle sweep: a fresh
+   * link through the same verify flow, in the reminder wording. Returns
+   * true only when a mail went out; an account already verified (or gone)
+   * gets nothing, so the sweep never records a reminder it did not send.
+   */
+  async sendEmailVerificationReminder(userId: string, unsubscribeUrl?: string): Promise<boolean> {
+    const user = await this.userRepository.findOne({ where: { id: userId } });
+    if (!user || user.verifiedAt || user.isVerified) return false;
+    const token = this.mintEmailVerificationToken(user);
+    return this.mailService.sendEmailVerification(user.email, token, user.firstName, {
+      reminder: true,
+      unsubscribeUrl,
+    });
   }
 
   /**
