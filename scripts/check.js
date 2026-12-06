@@ -44,6 +44,8 @@ const STEPS = [
   { name: 'Check the MCP Registry server.json agrees with @almyty/mcp-server', cmd: 'node scripts/check-server-json.js' },
   { name: 'Test the release config check', cmd: 'node --test scripts/check-release-config.test.js' },
   { name: 'Check the release tooling covers every publishable package', cmd: 'node scripts/check-release-config.js' },
+  { name: 'Test the npm package metadata check', cmd: 'node --test scripts/check-package-metadata.test.js' },
+  { name: 'Check every published package has its npm metadata and README', cmd: 'node scripts/check-package-metadata.js' },
   { name: 'Test the release PR opener', cmd: 'node --test scripts/open-release-pr.test.js' },
   { name: 'Test the release tooling', cmd: 'node --test scripts/release-packages.test.js' },
   { name: 'Test the npm audit retry classification', cmd: 'node --test scripts/npm-audit-retry.test.js' },
@@ -55,6 +57,8 @@ const STEPS = [
   { name: 'Check screenshot inventory and source freshness', cmd: 'node docs-site/scripts/check-screenshots.mjs' },
   { name: 'Test the docs llms.txt generator', cmd: 'node --test docs-site/scripts/check-llms.test.mjs' },
   { name: 'Check docs llms.txt and llms-full.txt list every docs page', cmd: 'node docs-site/scripts/check-llms.mjs' },
+  { name: 'Test the docs link check', cmd: 'node --test docs-site/scripts/check-links.test.mjs' },
+  { name: 'Check every docs link and redirect lands on a page', cmd: 'node docs-site/scripts/check-links.mjs' },
   // The one step that installs: the demo seed's walk engine needs zod. Its
   // tests prove every local-demo screenshot above is taken by a walk step.
   { name: 'Test the demo-seed walks, their schema and manifest coverage', cmd: 'sh scripts/demo-seed/check.sh' },

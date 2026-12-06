@@ -182,12 +182,14 @@ The same table in every `@almyty/*` CLI.
 
 ## About almyty
 
-almyty is the platform for AI agents, agnostic by design: any LLM, any API
-turned into tools, served over MCP, A2A, UTCP and Agent Skills.
+Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.
 
-- Website: https://almyty.com
+- Docs for this package: https://docs.almyty.com/models/cli
+- All docs: https://docs.almyty.com
 - Design notes: `docs/models.md` in the almyty repository
+- Website: https://almyty.com
 - Source: https://github.com/almyty-inc/almyty
+- Issues: https://github.com/almyty-inc/almyty/issues
 
 Run `almyty models --help` for the full surface.
 

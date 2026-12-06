@@ -18,6 +18,7 @@ import { sentryInitOptions } from './common/observability/sentry-options';
 import { SurfaceCorsService } from './modules/gateways/channels/surface-cors';
 import { csrfOriginCheck } from './common/security/csrf-origin';
 import { dashboardAllowedOrigins } from './common/security/allowed-origins';
+import { searchIndexingMiddleware } from './common/security/search-indexing';
 import { GLOBAL_VALIDATION_OPTIONS } from './common/validation-options';
 // No global response interceptor — each controller is responsible for consistent {success, data} format
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -95,6 +96,11 @@ export async function createApp() {
   // Security middleware. HSTS and upgrade-insecure-requests stay on unless a
   // self-hosted install opts into plain HTTP (ALLOW_INSECURE_HTTP=true).
   app.use(helmet(helmetOptions()));
+
+  // Keep the API, and the dashboard the single image serves, out of search
+  // results (X-Robots-Tag) and answer /robots.txt; hosted chat is left as is.
+  // Before the SPA root middleware and the static files, so they carry it too.
+  app.use(searchIndexingMiddleware);
 
   // Performance middleware. Skip Server-Sent Events: compression buffers the
   // response to gzip it, which stalls SSE (events never flush to the client)

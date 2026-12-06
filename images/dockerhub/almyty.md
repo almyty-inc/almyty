@@ -6,17 +6,20 @@ This image is the **all-in-one build**: the API and the web UI served from a sin
 
 ## Run it
 
+Generate secrets for a **new installation**, then start it:
+
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/almyty-inc/almyty/master/docker-compose.allinone.yml
 
-JWT_SECRET=$(openssl rand -hex 32) \
-ENCRYPTION_KEY=$(openssl rand -hex 32) \
-docker compose -f docker-compose.allinone.yml up -d
-
-open http://localhost:3000
+export JWT_SECRET="$(openssl rand -hex 32)"
+export ENCRYPTION_KEY="$(openssl rand -hex 32)"
+export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+docker compose -f docker-compose.allinone.yml up -d   # http://localhost:3000
 ```
 
-That compose file includes Postgres 16 and Redis 7. Using managed databases instead? Delete those two service blocks and point `DATABASE_HOST` / `REDIS_HOST` at yours.
+Persist these values securely outside version control and restore them before later starts. Keep the same `ENCRYPTION_KEY` for an existing installation: regenerating it makes stored credentials unreadable. Existing database volumes also require their original database password. Configure TLS before exposing the app publicly.
+
+That compose file includes PostgreSQL 16 with pgvector, and Redis 7. Using managed services instead? Delete those two service blocks and point `DATABASE_HOST` / `REDIS_HOST` at yours; PostgreSQL must provide the `vector` extension.
 
 ## Configuration
 
@@ -25,6 +28,7 @@ That compose file includes Postgres 16 and Redis 7. Using managed databases inst
 | `JWT_SECRET` | **yes** | Session signing secret — the app refuses to start without it |
 | `ENCRYPTION_KEY` | **yes** | 32-byte hex key encrypting stored credentials at rest |
 | `DATABASE_HOST/PORT/USERNAME/PASSWORD/NAME` | yes | PostgreSQL connection |
+| `POSTGRES_PASSWORD` | no | Password of the bundled PostgreSQL container in the compose file (default `postgres`; set your own) |
 | `REDIS_HOST` / `REDIS_PORT` | yes | Redis connection |
 | `PORT` | no | Listen port (default 3000) |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, … | no | Seed provider keys — you can also add providers in the UI |
@@ -43,7 +47,7 @@ Full guide, including production hardening and air-gapped installs: [docs.almyty
 
 ## Which tag?
 
-**Use `latest`**, or pin a release like `0.1.0`, and stop reading.
+**Use `latest`**, or pin a release line like `0.2` or an exact release like `0.2.58`, and stop reading.
 
 Everything else on the tags page is machinery: `dev` / `staging` / `prod` and `*-<sha>` are our CI's internal build stream (not releases — don't self-host from them), and `sha256-*.sig` / `.att` are the cosign signatures and SBOM attestations for the release images.
 

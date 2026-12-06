@@ -2,7 +2,9 @@ import 'reflect-metadata';
 import { Reflector } from '@nestjs/core';
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { McpController } from '../mcp.controller';
+import { McpRootAuthGuard } from '../mcp-root-auth.guard';
 import { McpTransportController } from '../controllers/mcp-transport.controller';
 import { WorkerStreamController } from '../../runner/transport/worker-stream.controller';
 import { RolesGuard } from '../../auth/guards/roles.guard';
@@ -52,8 +54,9 @@ describe('MCP surface role gate', () => {
 
   // Every authenticated handler on McpController. The per-method REST
   // routes (/mcp/tools/call and friends) are gone; POST /mcp is the one
-  // door, and the last test below keeps it that way.
-  const mcpHandlers = ['handleMcp'] as const;
+  // door (GET and DELETE only answer 405 behind the same gate), and the
+  // last test below keeps it that way.
+  const mcpHandlers = ['handleMcp', 'streamNotSupported', 'sessionNotSupported'] as const;
 
   const transportHandlers = [
     'handleSse',
@@ -80,9 +83,14 @@ describe('MCP surface role gate', () => {
       );
     });
 
-    it('has no handler besides POST /mcp and the two unauthenticated probes', () => {
+    it('has no handler besides POST /mcp, its GET/DELETE 405s and the two unauthenticated probes', () => {
       const handlers = Object.getOwnPropertyNames(McpController.prototype).filter((n) => n !== 'constructor');
-      expect(handlers.sort()).toEqual(['handleMcp', 'health', 'wellKnown']);
+      expect(handlers.sort()).toEqual(['handleMcp', 'health', 'sessionNotSupported', 'streamNotSupported', 'wellKnown']);
+    });
+
+    // RolesGuard runs inside McpRootAuthGuard for sessions and API keys.
+    it.each(mcpHandlers)('%s is behind McpRootAuthGuard', (handler) => {
+      expect(Reflect.getMetadata(GUARDS_METADATA, McpController.prototype[handler])).toEqual([McpRootAuthGuard]);
     });
 
     it('leaves the unauthenticated probes ungated', () => {

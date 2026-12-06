@@ -169,6 +169,7 @@ Things to know:
   per item with n8n's **Execute Workflow** node.
 - Max wait still limits a workflow agent's one call; an autonomous agent's
   step does not wait at all.
+
 ### Workflow agents and autonomous agents
 
 With **Input type** set to **Text**, an autonomous agent gets your input as
@@ -214,7 +215,6 @@ tag: travel
 ```
 
 A value that is a list or an object is written out as JSON on its line.
-has not answered by then, the step fails.
 
 ## Example workflow
 
@@ -284,3 +284,13 @@ npm run build
 mkdir -p ~/.n8n/custom && cd ~/.n8n/custom
 npm link /path/to/almyty/packages/n8n-nodes-almyty
 ```
+
+## Links
+
+- almyty agents: https://docs.almyty.com/agents
+- Agents API: https://docs.almyty.com/api-reference/agents-api
+- All docs: https://docs.almyty.com
+- Source: https://github.com/almyty-inc/almyty/tree/master/packages/n8n-nodes-almyty
+- Issues: https://github.com/almyty-inc/almyty/issues
+
+MIT © almyty

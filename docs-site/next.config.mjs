@@ -1,4 +1,5 @@
 import nextra from 'nextra'
+import { redirects } from './redirects.mjs'
 
 // Nextra 4 no longer takes a theme config here — the theme is
 // applied in app/layout.tsx as a React component tree. All the
@@ -16,14 +17,10 @@ export default withNextra({
   // with `node server.js` — matches the docs-site Dockerfile.
   output: 'standalone',
   reactStrictMode: true,
-  // Pages that moved keep their old address working.
+  // Pages that moved, and API addresses crawlers pick out of the pages,
+  // keep landing somewhere real. The list lives in redirects.mjs so the
+  // link check can read it without loading Next.
   async redirects() {
-    return [
-      {
-        source: '/examples/give-claude-your-api',
-        destination: '/examples/your-api-in-a-coding-assistant',
-        permanent: true,
-      },
-    ]
+    return redirects
   },
 })

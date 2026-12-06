@@ -20,8 +20,9 @@ export function safeReturnTo(raw: string | null | undefined, origin: string = wi
 
 /**
  * Where the login page may send the user after signing in: a path on this
- * origin, or the one kind of API URL that bounces through login, the MCP
- * OAuth `/authorize` endpoint of a gateway. Any other API URL is refused:
+ * origin, or the one kind of API URL that bounces through login, an MCP
+ * OAuth `/authorize` endpoint: a gateway's (`/{org}/{gateway}/authorize`) or
+ * the connector's (`/oauth/authorize`). Any other API URL is refused:
  * the API has routes that redirect onward (an organization's SSO login goes
  * to whatever IdP that organization configured), so "anything on the API
  * origin" was an open redirect one hop removed.
@@ -43,7 +44,7 @@ export function loginReturnTo(
     const prefix = api.pathname.replace(/\/+$/, '')
     if (prefix && !url.pathname.startsWith(`${prefix}/`)) return null
     const path = url.pathname.slice(prefix.length)
-    if (!/^\/[^/]+\/[^/]+\/authorize\/?$/.test(path)) return null
+    if (!/^\/(?:[^/]+\/[^/]+|oauth)\/authorize\/?$/.test(path)) return null
     return url.toString()
   } catch {
     return null

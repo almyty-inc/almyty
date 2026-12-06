@@ -1,7 +1,7 @@
 # @almyty/mcp-server
 
-An MCP server that connects any AI coding agent to your almyty tools, skills
-and agents — over stdio, with two tools in context instead of twenty.
+Connect an MCP client to your almyty tools, skills and agents over stdio.
+The client sees two tools in context instead of twenty.
 
 [![almyty MCP server on Glama](https://glama.ai/mcp/servers/almyty-inc/almyty/badges/score.svg)](https://glama.ai/mcp/servers/almyty-inc/almyty)
 
@@ -185,13 +185,13 @@ Run `almyty login` once; credentials are read from
 
 ## About almyty
 
-almyty is the platform for AI agents, agnostic by design: any LLM, any API
-turned into tools, served over MCP, A2A, UTCP and Agent Skills. Open source,
-no lock-in.
+Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.
 
+- Docs for this package: https://docs.almyty.com/cli/mcp-server
+- All docs: https://docs.almyty.com
 - Website: https://almyty.com
-- Docs: https://docs.almyty.com
 - Source: https://github.com/almyty-inc/almyty
+- Issues: https://github.com/almyty-inc/almyty/issues
 
 This CLI is part of the `@almyty/*` suite (versioned together at 1.x) and
 works with the almyty platform 0.1 and later.

@@ -53,7 +53,7 @@
     "fast-uri": "^3.1.5",
     "ip-address": "^10.4.0"
   },
-  "homepage": "https://almyty.com",
+  "homepage": "https://docs.almyty.com/cli/mcp-server",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/almyty-inc/almyty.git",

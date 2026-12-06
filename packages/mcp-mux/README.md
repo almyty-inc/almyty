@@ -59,6 +59,12 @@ If anything throws before the ownership-transfer point, the ledger is unwound in
 reverse. The `FD-LEAK HAMMER` test runs 500 failing starts and asserts the net
 open-handle count returns to zero.
 
+## Install
+
+```bash
+npm i @almyty/mcp-mux
+```
+
 ## Usage
 
 ```ts
@@ -92,12 +98,12 @@ npm run build       # emits dist/ (tests excluded)
 
 ## About almyty
 
-almyty is the full-stack platform for AI agents, agnostic by design: any LLM, any
-API turned into tools, served over MCP, A2A, UTCP, and Agent Skills. Open source,
-no lock-in.
+Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.
 
+- MCP servers as tools in almyty: https://docs.almyty.com/tools/mcp-tools
+- All docs: https://docs.almyty.com
 - Website: https://almyty.com
-- Docs: https://docs.almyty.com
 - Source: https://github.com/almyty-inc/almyty
+- Issues: https://github.com/almyty-inc/almyty/issues
 
 Apache-2.0 © Almyty Inc.
