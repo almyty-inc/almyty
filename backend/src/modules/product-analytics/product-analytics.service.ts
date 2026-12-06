@@ -113,7 +113,7 @@ export class ProductAnalyticsService {
       if (!run?.agentId) return;
       const agent = await this.agents.findOne({
         where: { id: run.agentId },
-        select: { id: true, organizationId: true, isTemporary: true, metadata: true, createdBy: true, mode: true },
+        select: { id: true, organizationId: true, isTemporary: true, metadata: true, createdBy: true, mode: true, models: true, pipeline: true },
       });
       if (!agent || !isOwnAgent(agent)) return;
       // The person who started it; a scheduled, webhook or visitor run
@@ -129,18 +129,44 @@ export class ProductAnalyticsService {
       );
       if (!claimed?.affected || !this.isEnabled()) return;
 
-      const [user, organization] = await Promise.all([
+      const [user, organization, starterModel] = await Promise.all([
         this.users.findOne({ where: { id: userId }, select: { id: true, signupAttribution: true } }),
         this.organizations.findOne({ where: { id: agent.organizationId }, select: { id: true, plan: true } }),
+        this.ranOnStarterModel(agent),
       ]);
       await this.capture(userId, FIRST_RUN_SUCCEEDED_EVENT, {
         organization_id: agent.organizationId,
         plan: organization?.plan ?? null,
         agent_mode: agent.mode === 'workflow' ? 'workflow' : 'autonomous',
+        // The free model almyty pays for (docs/models.md, "Starter model"):
+        // how many first runs it made possible.
+        starter_model: starterModel,
         ...attributionOf(user),
       });
     } catch (err) {
       this.logger.warn(`first_run_succeeded for agent ${run?.agentId} not sent: ${(err as Error)?.message}`);
+    }
+  }
+
+  /**
+   * Whether the agent runs on the starter connection: one of the
+   * connections it names is the starter, or it names none (routed, or the
+   * default) and the starter is the only connection its organization has.
+   */
+  private async ranOnStarterModel(agent: Pick<Agent, 'id' | 'organizationId' | 'models' | 'pipeline'>): Promise<boolean> {
+    try {
+      const ids = new Set<string>();
+      for (const role of agent.models?.roles ?? []) if ((role as any)?.providerId) ids.add((role as any).providerId);
+      for (const node of (agent.pipeline as any)?.nodes ?? []) if (node?.data?.providerId) ids.add(node.data.providerId);
+      const rows: Array<{ id: string; starter: boolean }> = await this.agents.manager.query(
+        `SELECT "id", "starter" FROM "llm_providers" WHERE "organizationId" = $1`,
+        [agent.organizationId],
+      );
+      const named = rows.filter((r) => ids.has(r.id));
+      if (named.length > 0) return named.some((r) => r.starter === true);
+      return rows.length > 0 && rows.every((r) => r.starter === true);
+    } catch {
+      return false;
     }
   }
 

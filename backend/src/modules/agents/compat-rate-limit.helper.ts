@@ -22,12 +22,12 @@ export interface CompatRateLimitInfo {
 }
 
 /** The window as seen by the `count`-th request in it. */
-function windowInfo(count: number, resetAt: number): CompatRateLimitInfo {
+function windowInfo(count: number, resetAt: number, limit: number = COMPAT_RATE_LIMIT_RPM): CompatRateLimitInfo {
   return {
-    remaining: Math.max(0, COMPAT_RATE_LIMIT_RPM - count),
-    limit: COMPAT_RATE_LIMIT_RPM,
+    remaining: Math.max(0, limit - count),
+    limit,
     resetAt,
-    limited: count > COMPAT_RATE_LIMIT_RPM,
+    limited: count > limit,
   };
 }
 
@@ -54,6 +54,8 @@ export class CompatRateLimiter {
     private readonly keyPrefix: string,
     private readonly logger: Logger,
     private readonly redis?: Redis.Redis,
+    /** Requests per key per minute; the compat routes' own limit unless another is given (the starter model's). */
+    private readonly limit: number = COMPAT_RATE_LIMIT_RPM,
   ) {}
 
   async track(apiKeyId: string): Promise<CompatRateLimitInfo> {
@@ -72,7 +74,7 @@ export class CompatRateLimiter {
       if (count === 1) {
         await this.redis.expire(key, 70);
       }
-      return windowInfo(count, resetAt);
+      return windowInfo(count, resetAt, this.limit);
     } catch (err: any) {
       this.logger.warn(
         `Rate-limit Redis unavailable, falling back to per-pod counter: ${err?.message}`,
@@ -109,11 +111,11 @@ export class CompatRateLimiter {
       this.evictIfFull(now);
       const resetAt = now + 60_000;
       this.counts.set(apiKeyId, { count: 1, resetAt });
-      return windowInfo(1, resetAt);
+      return windowInfo(1, resetAt, this.limit);
     }
 
     existing.count++;
-    return windowInfo(existing.count, existing.resetAt);
+    return windowInfo(existing.count, existing.resetAt, this.limit);
   }
 
   /**

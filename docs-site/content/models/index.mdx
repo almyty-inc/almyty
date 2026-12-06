@@ -4,6 +4,19 @@ A model is the AI that writes the answers, such as GPT-4o or Claude. A provider 
 
 You set up one thing: a **provider connection**. That is a named key for one provider (or the address of a server you run), such as "OpenAI" or "HF - Llama 70B only". Connect one and every model its key can reach appears by itself. You can switch an agent to another model at any time.
 
+## The starter model
+
+A new organization does not need a key to start. On almyty's hosted service it gets one connection already, **almyty starter**, with one fast, low-cost model (Claude Haiku 5.5 by default). almyty pays for it, up to a free allowance of $1.00 per organization. That is enough for many test runs, so a new agent can be saved and run right after sign-up.
+
+- **New agents start on it** while it is your only connection. Pick another model at any time.
+- **Your email must be verified.** The owner of the organization has to confirm their email address before the starter model answers.
+- **How much is left** is shown on **Models**, for example "$0.73 of $1.00 left". Every call is counted at the model's list price.
+- **When the allowance is used up**, calls on it stop with a message saying so, and its model is no longer offered. Connect your own provider below to keep going. Agents that used it need another model.
+- **It keeps working next to your own connections** until the allowance runs out. You cannot change its key or model, and you cannot remove it.
+- There is a limit on how many calls it takes per minute (20 by default).
+
+On a server you run yourself, there is no starter model unless the operator sets one up (see the starter model settings in the developer docs).
+
 ## Connect a provider
 
 1. Open **Models** and click **Connect a provider**. Every model chooser also has **Add a connection**, which opens the same form right under the field.

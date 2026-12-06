@@ -140,6 +140,14 @@ export class Organization {
   @Column({ nullable: true })
   planExpiresAt: Date;
 
+  /**
+   * What the organization has spent on the starter model, in USD, ever
+   * (StarterModelService). Grown only by an atomic increment, so a save of
+   * this row never writes it back.
+   */
+  @Column({ type: 'double precision', default: 0, insert: false, update: false })
+  starterSpentUsd: number;
+
   @CreateDateColumn()
   createdAt: Date;
 

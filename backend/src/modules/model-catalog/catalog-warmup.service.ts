@@ -11,6 +11,7 @@ import { usableProviders } from '../llm-providers/private-provider';
 import { AccessPolicyService } from '../../common/authorization/access-policy.service';
 import { providerListsModels } from '../llm-providers/provider-profile';
 import { ModelCatalogService } from './model-catalog.service';
+import { StarterModelService } from '../llm-providers/starter-model.service';
 
 /** The session advisory lock one instance holds while it runs the boot sync. */
 export const BOOT_SYNC_LOCK_KEY = 'model-catalog:boot-sync';
@@ -96,6 +97,7 @@ export class CatalogWarmupService {
     @InjectRedis() private readonly redis: Redis.Redis,
     @Optional() @Inject(CATALOG_WARMUP_OPTIONS) options?: Partial<CatalogWarmupOptions>,
     @Optional() private readonly accessPolicy?: AccessPolicyService,
+    @Optional() @Inject(forwardRef(() => StarterModelService)) private readonly starter?: StarterModelService,
   ) {
     this.options = { ...DEFAULT_OPTIONS, ...(options ?? {}) };
   }
@@ -148,6 +150,9 @@ export class CatalogWarmupService {
    */
   async warmOnLoad(organizationId: string, viewerId: string | null, providerId?: string): Promise<boolean> {
     try {
+      // An organization with no provider yet gets the starter connection
+      // first (when this server offers one); it is then synced below.
+      if (!providerId) await this.starter?.ensureFor(organizationId);
       const where: Record<string, any> = { organizationId, status: LlmProviderStatus.ACTIVE };
       if (providerId) where.id = providerId;
       const providers = await usableProviders(this.accessPolicy, organizationId, viewerId, await this.providers.find({ where, order: { createdAt: 'ASC' } }));
