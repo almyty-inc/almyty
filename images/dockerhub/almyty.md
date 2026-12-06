@@ -28,6 +28,8 @@ That compose file includes Postgres 16 and Redis 7. Using managed databases inst
 | `REDIS_HOST` / `REDIS_PORT` | yes | Redis connection |
 | `PORT` | no | Listen port (default 3000) |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, … | no | Seed provider keys — you can also add providers in the UI |
+| `RESEND_API_KEY` | no | Outbound email. Without it the first account on an empty install is confirmed at sign-up; later sign-ups need the email |
+| `ALLOW_INSECURE_HTTP` | no | `true` to use the install over plain HTTP from other machines (`http://<lan-ip>:3000`). Drops HSTS, `upgrade-insecure-requests` and the `Secure` cookie flag. Leave unset behind HTTPS |
 
 Full guide, including production hardening and air-gapped installs: [docs.almyty.com/self-hosting](https://docs.almyty.com/self-hosting)
 

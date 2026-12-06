@@ -72,6 +72,16 @@ export class MailService {
     return (process.env.NODE_ENV ?? '').toLowerCase() === 'production';
   }
 
+  /**
+   * True when a mail provider is set up (RESEND_API_KEY), i.e. a
+   * verification link can actually reach the person. Sign-up reads it: an
+   * install that cannot send mail cannot ask its first user to confirm an
+   * address (see AuthService.register).
+   */
+  isConfigured(): boolean {
+    return this.resend !== null;
+  }
+
   async send(options: SendEmailOptions): Promise<boolean> {
     if (!this.resend) {
       // The body is never logged.

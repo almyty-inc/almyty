@@ -57,9 +57,19 @@ services:
       - JWT_SECRET=${JWT_SECRET:?set JWT_SECRET}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?set ENCRYPTION_KEY (32-byte hex)}
       # Optional model provider keys.
+      # Optional model provider keys.
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-    depends_on:
+      # Outbound email (verification, password reset, invites). Without it
+      # the first account on the empty install is confirmed at sign-up so
+      # you can sign in; every later sign-up needs the email.
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
+      # Plain HTTP from other machines (http://<lan-ip>:3000): set
+      # ALLOW_INSECURE_HTTP=true. It drops HSTS, the CSP
+      # upgrade-insecure-requests directive and the Secure cookie flag,
+      # which otherwise blank the page and break sign-in over http.
+      # http://localhost works without it. Leave it off behind HTTPS.
+      - ALLOW_INSECURE_HTTP=${ALLOW_INSECURE_HTTP:-false}
       postgres:
         condition: service_healthy
       redis:

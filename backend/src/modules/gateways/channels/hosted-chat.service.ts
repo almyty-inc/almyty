@@ -18,6 +18,7 @@ import { AuditLogService } from '../../audit-log/audit-log.service';
 import { OrgLicenseResolver } from '../../licensing/org-license.resolver';
 import { EE_ENTITLEMENTS } from '../../licensing/license.constants';
 import { isPrivateGateway } from '../private-gateway';
+import { secureCookies } from '../../../common/security/insecure-http';
 import { providerLabel, visitorOAuthConfigured } from './visitor-oauth';
 import { ChannelLinkService } from '../channel-link.service';
 import { FilesService } from '../../files/files.service';
@@ -63,7 +64,7 @@ export class HostedChatService {
     return {
       httpOnly: true,
       sameSite: 'lax' as const,
-      secure: process.env.NODE_ENV === 'production',
+      secure: secureCookies(),
       maxAge: HostedChatService.SESSION_MAX_AGE_MS,
       path: '/',
     };
