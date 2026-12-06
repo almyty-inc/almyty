@@ -43,6 +43,13 @@ describe('loginReturnTo', () => {
     )
   })
 
+  it('keeps the connector authorize endpoint, the one a chat app sends a new user to', () => {
+    const connector = `${API}/oauth/authorize?response_type=code&client_id=c1&state=s`
+    expect(loginReturnTo(connector, API, ORIGIN)).toBe(connector)
+    expect(loginReturnTo(`${API}/oauth/token`, API, ORIGIN)).toBeNull()
+    expect(loginReturnTo(`${API}/oauth/x/authorize/../../../sso/x/oidc/login`, API, ORIGIN)).toBeNull()
+  })
+
   it('refuses every other API URL, since some of them redirect onward', () => {
     for (const bad of [
       // An organization's SSO login redirects to the IdP that organization configured.

@@ -74,6 +74,10 @@ import { LocalStrategy } from '../modules/auth/strategies/local.strategy';
 // MCP
 import { McpOAuthController } from '../modules/mcp/controllers/mcp-oauth.controller';
 import { McpOAuthDiscoveryController } from '../modules/mcp/controllers/mcp-oauth-discovery.controller';
+import { McpConnectorOAuthController } from '../modules/mcp/controllers/mcp-connector-oauth.controller';
+import { McpConnectorAuthService } from '../modules/mcp/services/mcp-connector-auth.service';
+import { McpRootAuthGuard } from '../modules/mcp/mcp-root-auth.guard';
+import { McpController } from '../modules/mcp/mcp.controller';
 import { McpOAuthService } from '../modules/mcp/services/mcp-oauth.service';
 import { McpOAuthTokensHelper } from '../modules/mcp/services/mcp-oauth-tokens.helper';
 import { MCP_CIMD_FETCHER, McpOAuthCimdService } from '../modules/mcp/services/mcp-oauth-cimd.service';
@@ -236,8 +240,10 @@ const mockRedis = {
 
   controllers: [
     AuthController,
+    McpConnectorOAuthController,
     McpOAuthDiscoveryController,
     McpOAuthController,
+    McpController,
     UnifiedEndpointController,
     // A real platform route for the management MCP's operations to run
     // (management-mcp-operations.integration.spec.ts).
@@ -278,12 +284,21 @@ const mockRedis = {
     ManagementRouteInvoker,
     ManagementOperationsService,
     McpSessionService,
+    // The connector (POST /mcp with an MCP OAuth token, /oauth/*).
+    McpConnectorAuthService,
+    McpRootAuthGuard,
 
     // McpService has deep dependency chain (ToolsService, ToolExecutorService, etc.)
     // Mock it — system gateway uses AlmytyMcpService instead.
     {
       provide: McpService,
       useValue: {
+        // The org tool surface POST /mcp serves a session or API key.
+        handleJsonRpcMessage: async (body: any) => ({
+          jsonrpc: '2.0',
+          id: body?.id ?? null,
+          result: { tools: [{ name: 'org_tool', inputSchema: { type: 'object' } }] },
+        }),
         handleJsonRpc: () => ({ jsonrpc: '2.0', id: 0, error: { code: -32601, message: 'Not available in test' } }),
       },
     },

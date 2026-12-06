@@ -53,8 +53,10 @@ export class OAuthClient {
   gatewayId: string;
 
   /**
-   * Null only on a Client ID Metadata Document client, which no
-   * organization owns (CHK_oauth_clients_owner).
+   * Null on a Client ID Metadata Document client, which no organization
+   * owns, and on a connector client (no gateway either: it registered with
+   * the `/oauth/*` authorization server before an organization was picked).
+   * A gateway's client always has one (CHK_oauth_clients_owner).
    */
   @Column({ type: 'uuid', nullable: true })
   organizationId: string | null;

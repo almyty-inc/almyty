@@ -57,6 +57,21 @@ RUN npm run build:ee && node scripts/ee-di-smoke.js
 FROM node:26-alpine AS production
 WORKDIR /app
 
+# Image metadata, read by Artifact Hub (artifacthub.io/docs/topics/repositories/container-images).
+# created and version are set per release by the release workflow.
+LABEL org.opencontainers.image.title="almyty" \
+      org.opencontainers.image.description="Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application." \
+      org.opencontainers.image.url="https://almyty.com" \
+      org.opencontainers.image.documentation="https://docs.almyty.com" \
+      org.opencontainers.image.source="https://github.com/almyty-inc/almyty" \
+      org.opencontainers.image.vendor="almyty" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      io.artifacthub.package.readme-url="https://raw.githubusercontent.com/almyty-inc/almyty/master/images/dockerhub/almyty.md" \
+      io.artifacthub.package.logo-url="https://raw.githubusercontent.com/almyty-inc/almyty/master/frontend/public/favicon.svg" \
+      io.artifacthub.package.license="Apache-2.0" \
+      io.artifacthub.package.category="ai-machine-learning" \
+      io.artifacthub.package.keywords="ai,agents,llm,mcp,a2a,agent-skills,self-hosted"
+
 # Non-root user (mirrors backend/Dockerfile production stage)
 RUN addgroup --system --gid 1001 nodejs \
  && adduser --system --uid 1001 nestjs

@@ -17,7 +17,10 @@
     "check-screenshots": "node scripts/check-screenshots.mjs",
     "test-screenshots": "node --test scripts/check-screenshots.test.mjs",
     "check-llms": "node scripts/check-llms.mjs",
-    "test-llms": "node --test scripts/check-llms.test.mjs"
+    "test-llms": "node --test scripts/check-llms.test.mjs",
+    "check-links": "node scripts/check-links.mjs",
+    "check-links:built": "node scripts/check-links.mjs --built",
+    "test-links": "node --test scripts/check-links.test.mjs"
   },
   "dependencies": {
     "next": "^16.4.5",

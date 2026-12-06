@@ -55,6 +55,24 @@ describe('RegisterPage', () => {
     ctl.register.mockResolvedValue({ email: 'dana@example.com', verificationRequired: true })
   })
 
+  it('keeps the gateway authorization request through registration and the email check', async () => {
+    vi.stubEnv('ALMYTY_API_BASE_URL', 'https://api.example.test')
+    try {
+      const returnTo = 'https://api.example.test/acme/almyty/authorize?client_id=client&state=state-1'
+      ctl.search = new URLSearchParams({ returnTo }).toString()
+      const signIn = `/auth/login?${ctl.search}`
+      const user = userEvent.setup()
+      render(<RegisterPage />)
+      expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', signIn)
+      await fillValidForm(user)
+      await user.click(screen.getByRole('button', { name: /create account/i }))
+      expect(await screen.findByText(/come back to this tab/i)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', signIn)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   // Accepting them is required, so they have to be readable: they were
   // plain text with nowhere to go.
   it('links Terms of Service and Privacy Policy to the website, in a new tab', () => {

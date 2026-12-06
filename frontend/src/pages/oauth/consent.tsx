@@ -12,6 +12,7 @@ import {
   CardFooter,
 } from '@/components/ui/card'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
+import { OptionList } from '@/components/ui/option-list'
 import { apiGet, apiPost } from '@/lib/api'
 
 interface ConsentInfo {
@@ -23,6 +24,8 @@ interface ConsentInfo {
   scopes: string[]
   // RFC 9207: sent back to the client as `iss` on every outcome.
   issuer?: string
+  // Connector requests only: the organizations the user can connect.
+  organizations?: { id: string; name: string; slug?: string | null; role?: string | null }[]
 }
 
 // Schemes that run or read something in the browser that follows them.
@@ -45,6 +48,14 @@ const SCOPE_LABELS: Record<string, string> = {
   'mcp:*': 'Full access to this gateway’s MCP tools and resources',
   'mcp:tools': 'Call this gateway’s tools',
   'mcp:resources': 'Read this gateway’s resources',
+}
+
+// The same scopes on a connector request, which reaches the organization
+// picked below rather than one gateway.
+const CONNECTOR_SCOPE_LABELS: Record<string, string> = {
+  'mcp:*': 'Use almyty for the organization you pick',
+  'mcp:tools': 'Use almyty’s tools for the organization you pick',
+  'mcp:resources': 'Read resources in the organization you pick',
 }
 
 /**
@@ -71,9 +82,14 @@ export function OAuthConsentPage() {
   // reach the code, or the token carries no audience the client asked for.
   const resource = params.get('resource') || ''
 
+  // No org and gateway in the request: it came from the connector, the one
+  // MCP URL (`/mcp`) for every organization, and the user picks which.
+  const connector = !org && !gateway
+
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<ConsentInfo | null>(null)
+  const [orgId, setOrgId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   // Kept apart from `error`: a rejected approval must leave the consent UI
   // (scopes + Approve/Deny) on screen so the user can retry or deny.
@@ -83,18 +99,22 @@ export function OAuthConsentPage() {
     let cancelled = false
 
     async function load() {
-      if (!org || !gateway || !clientId || !redirectUri) {
+      if ((!connector && (!org || !gateway)) || !clientId || !redirectUri) {
         setError('This authorization request is missing required parameters.')
         setLoading(false)
         return
       }
       try {
         const data = await apiGet<ConsentInfo>(
-          `/${encodeURIComponent(org)}/${encodeURIComponent(gateway)}/oauth-consent`,
+          connector
+            ? '/oauth/consent-info'
+            : `/${encodeURIComponent(org)}/${encodeURIComponent(gateway)}/oauth-consent`,
           { params: { client_id: clientId, redirect_uri: redirectUri, scope } },
         )
         if (!cancelled) {
           setInfo(data)
+          // One organization: nothing to pick.
+          if (data.organizations?.length === 1) setOrgId(data.organizations[0].id)
           setLoading(false)
         }
       } catch (err: any) {
@@ -118,7 +138,7 @@ export function OAuthConsentPage() {
     return () => {
       cancelled = true
     }
-  }, [org, gateway, clientId, redirectUri, scope])
+  }, [connector, org, gateway, clientId, redirectUri, scope])
 
   // Build a redirect back to the client, preserving `state`. Used for both
   // the approved (code) and denied (error) outcomes. Returns false when the
@@ -151,11 +171,17 @@ export function OAuthConsentPage() {
   }
 
   async function approve() {
+    if (connector && !orgId) {
+      setSubmitError('Pick an organization first.')
+      return
+    }
     setSubmitting(true)
     setSubmitError(null)
     try {
       const res = await apiPost<{ code: string }>(
-        `/${encodeURIComponent(org)}/${encodeURIComponent(gateway)}/authorize`,
+        connector
+          ? '/oauth/authorize'
+          : `/${encodeURIComponent(org)}/${encodeURIComponent(gateway)}/authorize`,
         {
           response_type: responseType,
           client_id: clientId,
@@ -165,6 +191,7 @@ export function OAuthConsentPage() {
           scope,
           state,
           ...(resource ? { resource } : {}),
+          ...(connector ? { organization_id: orgId } : {}),
         },
       )
       redirectToClient({ code: res.code })
@@ -194,7 +221,9 @@ export function OAuthConsentPage() {
           <CardTitle>Authorize access</CardTitle>
           <CardDescription>
             {info
-              ? `${info.clientName} is requesting access to ${info.gatewayName}.`
+              ? connector
+                ? `${info.clientName} wants to connect to almyty.`
+                : `${info.clientName} is requesting access to ${info.gatewayName}.`
               : 'Review this authorization request.'}
             {info?.clientHost && (
               <span className="mt-1 block text-xs" data-testid="consent-client-host">
@@ -238,6 +267,24 @@ export function OAuthConsentPage() {
                   {submitError}
                 </div>
               )}
+              {connector && (
+                <div className="space-y-2" data-testid="consent-org-picker">
+                  {info.organizations && info.organizations.length > 0 ? (
+                    <OptionList
+                      label="Organization"
+                      value={orgId}
+                      onChange={setOrgId}
+                      disabled={submitting}
+                      testIdPrefix="consent-org"
+                      options={info.organizations.map((o) => ({ value: o.id, label: o.name }))}
+                    />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      You are not a member of any organization yet.
+                    </p>
+                  )}
+                </div>
+              )}
               <p className="text-sm font-medium text-foreground">
                 This will allow it to:
               </p>
@@ -245,13 +292,15 @@ export function OAuthConsentPage() {
                 {info.scopes.map((s) => (
                   <li key={s} className="flex items-start gap-2 text-sm text-muted-foreground">
                     <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                    <span>{SCOPE_LABELS[s] || s}</span>
+                    <span>{(connector ? CONNECTOR_SCOPE_LABELS[s] : SCOPE_LABELS[s]) || s}</span>
                   </li>
                 ))}
               </ul>
-              <p className="pt-1 text-xs text-muted-foreground">
-                You can revoke this access at any time from your gateway settings.
-              </p>
+              {!connector && (
+                <p className="pt-1 text-xs text-muted-foreground">
+                  You can revoke this access at any time from your gateway settings.
+                </p>
+              )}
             </div>
           )}
         </CardContent>
@@ -261,7 +310,7 @@ export function OAuthConsentPage() {
             <Button variant="outline" className="flex-1" onClick={deny} disabled={submitting}>
               Deny
             </Button>
-            <Button className="flex-1" onClick={approve} disabled={submitting}>
+            <Button className="flex-1" onClick={approve} disabled={submitting || (connector && !orgId)}>
               {submitting ? 'Authorizing…' : submitError ? 'Try again' : 'Approve'}
             </Button>
           </CardFooter>

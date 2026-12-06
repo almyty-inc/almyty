@@ -20,6 +20,9 @@ import { McpOAuthService } from './services/mcp-oauth.service';
 import { McpOAuthTokensHelper } from './services/mcp-oauth-tokens.helper';
 import { McpOAuthCimdService } from './services/mcp-oauth-cimd.service';
 import { McpOAuthResolveHelper } from './controllers/mcp-oauth-resolve.helper';
+import { McpConnectorOAuthController } from './controllers/mcp-connector-oauth.controller';
+import { McpConnectorAuthService } from './services/mcp-connector-auth.service';
+import { McpRootAuthGuard } from './mcp-root-auth.guard';
 import { McpToolHandler } from './services/mcp-tool.handler';
 import { McpContentHandler } from './services/mcp-content.handler';
 import { PromotedSkillsModule } from '../promoted-skills/promoted-skills.module';
@@ -80,7 +83,9 @@ import { jwtSecretOrDevFallback } from '../auth/dev-jwt-secret';
       },
     }),
   ],
-  controllers: [CompanySigninController, McpOAuthDiscoveryController, McpOAuthController, McpController, McpTransportController],
+  // The connector routes go first: their paths are fixed (`/oauth/...`,
+  // the root `.well-known` documents) and must not be read as `/:org/:gateway`.
+  controllers: [McpConnectorOAuthController, CompanySigninController, McpOAuthDiscoveryController, McpOAuthController, McpController, McpTransportController],
   providers: [
     McpToolHandler,
     McpContentHandler,
@@ -96,6 +101,8 @@ import { jwtSecretOrDevFallback } from '../auth/dev-jwt-secret';
     McpOAuthTokensHelper,
     McpOAuthCimdService,
     McpOAuthResolveHelper,
+    McpConnectorAuthService,
+    McpRootAuthGuard,
     SseTransport,
   ],
   exports: [
