@@ -8,7 +8,8 @@
 #
 # Also writes /tmp/almyty-csp.conf, the API origin the CSP admits (see
 # nginx-security-headers.inc), from ALMYTY_API_BASE_URL: the API URL the
-# bundle was built against, carried into this stage by the Dockerfile.
+# bundle was built against, carried into this stage by the Dockerfile; and
+# the per-host X-Robots-Tag value (below).
 # ALMYTY_RUNTIME_DIR moves both files, for the tests only.
 set -eu
 
@@ -38,3 +39,23 @@ cat > "$out/almyty-csp.conf" <<EOF
 map \$host \$almyty_api_connect_src { default "${connect_src}"; }
 map \$host \$almyty_api_frame_src { default "${origin}"; }
 EOF
+
+# X-Robots-Tag ($almyty_robots_tag in security-headers.inc). The dashboard
+# must stay out of search results; a tenant's hosted chat app on
+# {slug}.<base domain>, served by this same container and the same
+# index.html, must not change. So the value is "noindex, nofollow" for every
+# host except a tenant host, and empty there: nginx sends no header for an
+# empty value. "Tenant host" is exactly the SPA's rule, slugFromHost in
+# src/lib/tenant-host.ts: one label under the base domain, not reserved.
+# The reserved labels below mirror RESERVED_SLUGS there (a test compares them).
+base="$(printf '%s' "${domain:-almyty.app}" | tr 'A-Z' 'a-z')"
+base_re="$(printf '%s' "$base" | sed 's/\./\\\\./g')"
+{
+  echo 'map $host $almyty_robots_tag {'
+  echo '    default "noindex, nofollow";'
+  for label in www api app admin docs status staging dev chat mail assets static cdn; do
+    echo "    ${label}.${base} \"noindex, nofollow\";"
+  done
+  echo "    \"~^[a-z0-9-]+\\.${base_re}\$\" \"\";"
+  echo '}'
+} >> "$out/almyty-csp.conf"
