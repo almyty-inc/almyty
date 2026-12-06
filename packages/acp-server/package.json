@@ -31,15 +31,15 @@
   "author": "almyty",
   "license": "Apache-2.0",
   "dependencies": {
-    "@almyty/auth": "^1.5.17",
-    "@almyty/client": "^1.5.17",
+    "@almyty/auth": "^1.5.18",
+    "@almyty/client": "^1.5.18",
     "eventsource-parser": "^4.1.2"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "tsx": "^4.0.0",
     "typescript": "^5.7.0",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "homepage": "https://docs.almyty.com/cli/acp-server",
   "repository": {
