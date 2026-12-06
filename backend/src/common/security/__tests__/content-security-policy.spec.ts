@@ -3,7 +3,7 @@ import { join } from 'path';
 import express from 'express';
 import helmet from 'helmet';
 import request from 'supertest';
-import { CSP_DIRECTIVES } from '../content-security-policy';
+import { CSP_DIRECTIVES, helmetOptions } from '../content-security-policy';
 import { serveOnLoopback } from '../../../test/http';
 
 /**
@@ -81,6 +81,7 @@ describe('backend Content-Security-Policy', () => {
 
   it('is the policy main.ts installs', () => {
     const main = readFileSync(join(__dirname, '../../../main.ts'), 'utf8');
-    expect(main).toMatch(/contentSecurityPolicy:\s*\{\s*directives:\s*CSP_DIRECTIVES\s*\}/);
+    expect(main).toMatch(/helmet\(helmetOptions\(\)\)/);
+    expect(helmetOptions({} as NodeJS.ProcessEnv)).toEqual({ contentSecurityPolicy: { directives: CSP_DIRECTIVES } });
   });
 });

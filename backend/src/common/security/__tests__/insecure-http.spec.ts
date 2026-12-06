@@ -5,6 +5,7 @@ import { helmetOptions } from '../content-security-policy';
 import { allowInsecureHttp, secureCookies } from '../insecure-http';
 import { accessTokenCookieOptions } from '../../../modules/auth/auth.controller';
 import { serveOnLoopback } from '../../../test/http';
+import { restoreEnv } from '../../../test/env';
 
 /**
  * A self-hosted install on http://<lan-ip>:3000 could not be used: HSTS and
@@ -31,9 +32,8 @@ async function headersFor(env: NodeJS.ProcessEnv) {
 describe('ALLOW_INSECURE_HTTP', () => {
   const original = { NODE_ENV: process.env.NODE_ENV, ALLOW_INSECURE_HTTP: process.env.ALLOW_INSECURE_HTTP };
   afterEach(() => {
-    process.env.NODE_ENV = original.NODE_ENV;
-    if (original.ALLOW_INSECURE_HTTP === undefined) delete process.env.ALLOW_INSECURE_HTTP;
-    else process.env.ALLOW_INSECURE_HTTP = original.ALLOW_INSECURE_HTTP;
+    restoreEnv('NODE_ENV', original.NODE_ENV);
+    restoreEnv('ALLOW_INSECURE_HTTP', original.ALLOW_INSECURE_HTTP);
   });
 
   it('reads only explicit yes values', () => {
