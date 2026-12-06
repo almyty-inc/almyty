@@ -1647,6 +1647,43 @@ describe('AuthService email verification', () => {
     });
   });
 
+  describe('sendEmailVerificationReminder (lifecycle sweep)', () => {
+    it('mints a fresh verify-flow token and sends it in the reminder wording', async () => {
+      const { svc, userRepo, jwt, mail } = makeDirect();
+      userRepo.findOne.mockResolvedValue({ id: 'u1', email: 'a@example.com', firstName: 'Ada', isVerified: false, verifiedAt: null });
+
+      const sent = await svc.sendEmailVerificationReminder('u1', 'https://app.example.com/lifecycle/unsubscribe?token=x');
+
+      expect(sent).toBe(true);
+      expect(jwt.sign).toHaveBeenCalledWith(
+        { sub: 'u1', email: 'a@example.com', purpose: 'email_verify' },
+        { expiresIn: '7d', audience: 'almyty-email-verify' },
+      );
+      expect(mail.sendEmailVerification).toHaveBeenCalledWith('a@example.com', 'signed-token', 'Ada', {
+        reminder: true,
+        unsubscribeUrl: 'https://app.example.com/lifecycle/unsubscribe?token=x',
+      });
+    });
+
+    it('sends nothing, and says so, once the account is verified or gone', async () => {
+      const { svc, userRepo, mail } = makeDirect();
+      userRepo.findOne.mockResolvedValueOnce({ id: 'u1', email: 'a@example.com', verifiedAt: new Date() });
+      expect(await svc.sendEmailVerificationReminder('u1')).toBe(false);
+      userRepo.findOne.mockResolvedValueOnce({ id: 'u1', email: 'a@example.com', isVerified: true, verifiedAt: null });
+      expect(await svc.sendEmailVerificationReminder('u1')).toBe(false);
+      userRepo.findOne.mockResolvedValueOnce(null);
+      expect(await svc.sendEmailVerificationReminder('u1')).toBe(false);
+      expect(mail.sendEmailVerification).not.toHaveBeenCalled();
+    });
+
+    it('reports a failed send so the sweep does not record it', async () => {
+      const { svc, userRepo, mail } = makeDirect();
+      userRepo.findOne.mockResolvedValue({ id: 'u1', email: 'a@example.com', isVerified: false, verifiedAt: null });
+      mail.sendEmailVerification.mockResolvedValue(false);
+      expect(await svc.sendEmailVerificationReminder('u1')).toBe(false);
+    });
+  });
+
   describe('email-verification enforcement on login', () => {
     it('rejects an unverified user with EMAIL_NOT_VERIFIED and issues no token', async () => {
       const { svc, userRepo, jwt } = makeDirect();

@@ -6,9 +6,12 @@ import {
   STATE_NUDGE_DAY,
   SHOWCASE_DAY,
   LAST_TOUCH_DAY,
+  VERIFY_REMINDER_FIRST_DAY,
+  VERIFY_REMINDER_SECOND_DAY,
 } from './lifecycle-email.service';
 import { User } from '../../entities/user.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
+import { AuthService } from '../auth/auth.service';
 import { MailService } from '../mail/mail.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
 import { restoreEnv } from '../../test/env';
@@ -48,6 +51,7 @@ describe('LifecycleEmailService', () => {
   let userOrgRepo: any;
   let mailService: any;
   let onboardingService: any;
+  let authService: any;
   let saved: any[];
 
   const ORIGINAL_ENV = process.env.LIFECYCLE_EMAILS_ENABLED;
@@ -71,6 +75,7 @@ describe('LifecycleEmailService', () => {
     };
     mailService = { sendTemplate: jest.fn().mockResolvedValue(true) };
     onboardingService = { getState: jest.fn() };
+    authService = { sendEmailVerificationReminder: jest.fn().mockResolvedValue(true) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -79,6 +84,7 @@ describe('LifecycleEmailService', () => {
         { provide: getRepositoryToken(UserOrganization), useValue: userOrgRepo },
         { provide: MailService, useValue: mailService },
         { provide: OnboardingService, useValue: onboardingService },
+        { provide: AuthService, useValue: authService },
       ],
     }).compile();
 
@@ -313,5 +319,121 @@ describe('LifecycleEmailService', () => {
 
     expect(() => service.verifyUnsubToken(`${USER_ID}.${multiByte}`)).not.toThrow();
     expect(service.verifyUnsubToken(`${USER_ID}.${multiByte}`)).toBeNull();
+  });
+
+  // ── Confirm-your-email reminders (unverified signups) ──────────────
+
+  /** An unverified user `days` days old. */
+  function unverified(days: number, lifecycle: Record<string, any> = {}): User {
+    return makeUser(days, lifecycle, { verifiedAt: null, isVerified: false } as Partial<User>);
+  }
+
+  /** Sweep with no verified candidates and the given unverified ones. */
+  function primeReminders(...users: User[]) {
+    userRepo.find.mockImplementation(async ({ where }: any) =>
+      where.verifiedAt?.type === 'isNull' ? users : [],
+    );
+    userRepo.findOne.mockImplementation(async () => users[0]);
+  }
+
+  it('the reminder days are +1 and +3', () => {
+    expect(VERIFY_REMINDER_FIRST_DAY).toBe(1);
+    expect(VERIFY_REMINDER_SECOND_DAY).toBe(3);
+  });
+
+  it('sends nothing on the signup day', async () => {
+    primeReminders(unverified(0));
+    const res = await service.runNudgeSweep();
+    expect(res.sent).toBe(0);
+    expect(authService.sendEmailVerificationReminder).not.toHaveBeenCalled();
+  });
+
+  it('+1 day: sends the first reminder through AuthService and records it', async () => {
+    primeReminders(unverified(1));
+    const res = await service.runNudgeSweep();
+    expect(res.sent).toBe(1);
+    expect(authService.sendEmailVerificationReminder).toHaveBeenCalledWith(
+      USER_ID,
+      expect.stringContaining('/lifecycle/unsubscribe?token='),
+    );
+    const last = saved[saved.length - 1];
+    expect(last.lifecycle.verifyReminder1).toEqual(expect.any(String));
+    expect(last.lifecycle.verifyReminder2).toBeUndefined();
+  });
+
+  it('+2 days after the first: nothing (no double send)', async () => {
+    primeReminders(unverified(1, { verifyReminder1: '2020-01-01' }));
+    await service.runNudgeSweep();
+    primeReminders(unverified(2, { verifyReminder1: '2020-01-01' }));
+    await service.runNudgeSweep();
+    expect(authService.sendEmailVerificationReminder).not.toHaveBeenCalled();
+  });
+
+  it('+3 days: sends the second reminder and records it', async () => {
+    primeReminders(unverified(3, { verifyReminder1: '2020-01-01' }));
+    const res = await service.runNudgeSweep();
+    expect(res.sent).toBe(1);
+    expect(authService.sendEmailVerificationReminder).toHaveBeenCalledTimes(1);
+    expect(saved[saved.length - 1].lifecycle.verifyReminder2).toEqual(expect.any(String));
+  });
+
+  it('never more than two: nothing after the second, on any later day', async () => {
+    for (const days of [3, 4, 5]) {
+      primeReminders(unverified(days, { verifyReminder1: '2020-01-01', verifyReminder2: '2020-01-03' }));
+      await service.runNudgeSweep();
+    }
+    expect(authService.sendEmailVerificationReminder).not.toHaveBeenCalled();
+  });
+
+  it('a sweep that first sees the account on day 3 sends only the second, never the first afterwards', async () => {
+    primeReminders(unverified(3));
+    await service.runNudgeSweep();
+    expect(authService.sendEmailVerificationReminder).toHaveBeenCalledTimes(1);
+    const state = saved[saved.length - 1].lifecycle;
+    expect(state.verifyReminder2).toEqual(expect.any(String));
+
+    primeReminders(unverified(4, state));
+    await service.runNudgeSweep();
+    expect(authService.sendEmailVerificationReminder).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops once verified: a verified account is never reminded', async () => {
+    // The query asks for unverified accounts; a row verified in between
+    // is still skipped here, before AuthService is asked.
+    primeReminders(makeUser(1, {}));
+    const res = await service.runNudgeSweep();
+    expect(res.sent).toBe(0);
+    expect(authService.sendEmailVerificationReminder).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when AuthService sent nothing (verified meanwhile, or the send failed)', async () => {
+    authService.sendEmailVerificationReminder.mockResolvedValue(false);
+    primeReminders(unverified(1));
+    const res = await service.runNudgeSweep();
+    expect(res.sent).toBe(0);
+    expect(saved).toHaveLength(0);
+  });
+
+  it('asks only for recent, active, unverified accounts', async () => {
+    primeReminders();
+    await service.runNudgeSweep();
+    const call = userRepo.find.mock.calls.find(([q]: any[]) => q.where.verifiedAt?.type === 'isNull');
+    expect(call).toBeDefined();
+    expect(call[0].where.isVerified).toBe(false);
+    expect(call[0].where.isActive).toBe(true);
+    expect(call[0].where.createdAt).toBeDefined();
+  });
+
+  it('honours the lifecycle opt-out', async () => {
+    primeReminders(unverified(1, { optOut: true }));
+    await service.runNudgeSweep();
+    expect(authService.sendEmailVerificationReminder).not.toHaveBeenCalled();
+  });
+
+  it('sends no reminder while the feature is off', async () => {
+    delete process.env.LIFECYCLE_EMAILS_ENABLED;
+    primeReminders(unverified(1));
+    expect(await service.runVerifyReminders()).toEqual({ scanned: 0, sent: 0 });
+    expect(authService.sendEmailVerificationReminder).not.toHaveBeenCalled();
   });
 });
