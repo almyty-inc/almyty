@@ -141,6 +141,11 @@ export class Organization {
   @Column({ nullable: true })
   planExpiresAt: Date;
 
+  // organizations."starterSpentUsd" (migration StarterModel1791002500000) is
+  // deliberately not mapped here: StarterModelService grows and reads it
+  // with its own SQL, so no save writes it back and no other read or insert
+  // of an organization touches it.
+
   @CreateDateColumn()
   createdAt: Date;
 

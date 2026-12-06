@@ -26,6 +26,8 @@ import { modelsApi } from '@/lib/models-api'
 import { modelSearchScorer, rankBy } from '@/lib/model-search'
 import type { ModelCard } from '@/types/models'
 import { pluralized } from '@/lib/utils'
+import { isStarterConnection, type MaybeStarter } from '@/lib/starter-model'
+import { StarterConnectionNotice } from '@/components/llm-providers/starter-connection-notice'
 
 /** Shared with every other reader of the full model list (the model chooser too). */
 export const MODELS_QUERY_KEY = ['models', 'catalog'] as const
@@ -92,6 +94,7 @@ export function ModelsPage() {
   const connections = useMemo(() => allProviders.filter((p: any) => !isHostedModelPlumbing(p)), [allProviders])
   const plumbing = useMemo(() => new Set(allProviders.filter(isHostedModelPlumbing).map((p: any) => p.id as string)), [allProviders])
   const byId = useMemo(() => Object.fromEntries(connections.map((p: any) => [p.id, p])), [connections])
+  const starter = useMemo(() => connections.find(isStarterConnection) as (MaybeStarter & { id: string; name: string; configuration?: { model?: string } }) | undefined, [connections])
 
   const rows: Row[] = useMemo(() => {
     const out: Row[] = []
@@ -241,6 +244,7 @@ export function ModelsPage() {
         />
       ) : (
         <>
+          {starter && <StarterConnectionNotice provider={starter} />}
           {orphans.length > 0 && (
             <Card data-testid="hosted-starting">
               <CardContent className="p-0">
