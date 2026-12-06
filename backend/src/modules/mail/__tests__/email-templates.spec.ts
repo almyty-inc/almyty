@@ -1,4 +1,5 @@
 import {
+  EMAIL_COPY,
   renderEmailTemplate,
   renderBaseLayout,
   hasEmailTemplate,
@@ -54,9 +55,9 @@ describe('email templates', () => {
       const rendered = renderEmailTemplate(type, params);
       expect(rendered.subject.length).toBeGreaterThan(0);
       expect(rendered.subject).not.toMatch(/[\r\n]/);
-      // Branded base layout: wordmark + violet primary, inline CSS only.
+      // Branded base layout: wordmark + brand-blue primary, inline CSS only.
       expect(rendered.html).toContain('almyty');
-      expect(rendered.html).toContain('#7C3AED');
+      expect(rendered.html).toContain('#1469EC');
       expect(rendered.html).not.toMatch(/<link|<script|https?:\/\/(fonts|cdn)\./);
       // Plain-text alternative present and single-line safe.
       expect(rendered.text.length).toBeGreaterThan(0);
@@ -80,7 +81,8 @@ describe('email templates', () => {
     const rendered = renderEmailTemplate('account.password_reset', {
       resetUrl: 'https://app.example.com/auth/reset-password?token=abc',
     });
-    expect(rendered.html).toContain('https:&#x2F;&#x2F;app.example.com&#x2F;auth&#x2F;reset-password?token=abc');
+    // The href carries the URL as itself (only attribute-breaking characters are escaped).
+    expect(rendered.html).toContain('href="https://app.example.com/auth/reset-password?token=abc"');
     expect(rendered.text).toContain('https://app.example.com/auth/reset-password?token=abc');
   });
 
@@ -165,7 +167,7 @@ describe('MailService (template integration, dev mode: no RESEND_API_KEY)', () =
     const args = spy.mock.calls[0][0];
     expect(args.to).toBe('to@example.com');
     expect(args.subject).toBe('Verify your email for almyty');
-    expect(args.html).toContain('#7C3AED');
+    expect(args.html).toContain('#1469EC');
     expect(args.text).toContain('https://app.example.com/auth/verify-email?token=t');
   });
 
@@ -187,7 +189,7 @@ describe('MailService (template integration, dev mode: no RESEND_API_KEY)', () =
     expect(args.subject).toContain("You're invited to Acme");
     // Token URL-encoded into the accept link.
     expect(args.text).toContain('token=tok%26en');
-    expect(args.html).toContain('#7C3AED');
+    expect(args.html).toContain('#1469EC');
   });
 
   it('sendPasswordReset keeps its signature and routes through the branded template', async () => {
@@ -209,5 +211,174 @@ describe('MailService (template integration, dev mode: no RESEND_API_KEY)', () =
 
     const args = spy.mock.calls[0][0];
     expect(args.text).toContain('verify-email?token=a%20b');
+  });
+});
+
+describe('email layout: design system v1', () => {
+  const ALL = Object.keys(EMAIL_COPY);
+  const LIFECYCLE = ALL.filter((id) => id.startsWith('lifecycle.'));
+  const params = {
+    firstName: 'Ada',
+    organizationName: 'Acme',
+    appUrl: 'https://app.example.com',
+    unsubscribeUrl: 'https://app.example.com/lifecycle/unsubscribe?token=u1.sig',
+    verifyUrl: 'https://app.example.com/auth/verify-email?token=t',
+    resetUrl: 'https://app.example.com/reset?token=t',
+    acceptUrl: 'https://app.example.com/invite?token=t',
+    dashboardUrl: 'https://app.example.com/dashboard',
+    approvalUrl: 'https://app.example.com/approvals/1',
+    agentName: 'Agent',
+    code: '123456',
+    models: [{ name: 'm1' }],
+    url: 'https://app.example.com/models',
+  };
+
+  it('covers the whole journey, including the new verification reminder', () => {
+    for (const id of [
+      'account.verify_email',
+      'account.verify_email_reminder',
+      'account.welcome',
+      'lifecycle.welcome',
+      'lifecycle.nudge-provider',
+      'lifecycle.nudge-api',
+      'lifecycle.nudge-gateway',
+      'lifecycle.nudge-first-call',
+      'lifecycle.example-showcase',
+      'lifecycle.last-touch',
+      'lifecycle.activated-congrats',
+    ]) {
+      expect(hasEmailTemplate(id)).toBe(true);
+    }
+  });
+
+  it.each(ALL)('%s is a full, email-safe document in the v1 colours', (id) => {
+    const { html } = renderEmailTemplate(id, params);
+    expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
+    expect(html).toContain('<meta name="color-scheme" content="light dark">');
+    expect(html).toContain('role="presentation"');
+    // White page, v1 text / secondary / rule tokens.
+    expect(html).toContain('background-color: #FFFFFF');
+    expect(html).toContain('color: #141E30');
+    expect(html).toContain('color: #5C6980');
+    expect(html).toContain('border-top: 1px solid #E6EBF2');
+    // Manrope first, with email-safe fallbacks.
+    expect(html).toContain('font-family: Manrope, Arial, Helvetica, sans-serif');
+    // The lightning mark from almyty.com and the lowercase wordmark.
+    expect(html).toContain('<img src="https://almyty.com/favicon.svg"');
+    expect(html).toMatch(/>almyty<\/td>/);
+    expect(html).not.toMatch(/>Almyty</);
+    // Dark-mode tolerant: the v1 dark tokens behind prefers-color-scheme.
+    expect(html).toContain('@media (prefers-color-scheme: dark)');
+    expect(html).toContain('#101827');
+    // Old identity gone; no gradient, no violet, no web font or script.
+    expect(html).not.toMatch(/#7C3AED|#8b5cf6|#a78bfa|violet|gradient/i);
+    expect(html).not.toMatch(/<link|<script|https?:\/\/(fonts|cdn)\./);
+    expect(html).not.toContain('—'); // em-dash
+  });
+
+  it('the primary button is solid brand blue', () => {
+    const { html } = renderEmailTemplate('account.password_reset', params);
+    expect(html).toContain('bgcolor="#1469EC" style="border-radius: 8px; background-color: #1469EC;"');
+    expect(html).toMatch(/class="am-btn-link" href="https:\/\/app\.example\.com\/reset\?token=t"[^>]*color: #FFFFFF/);
+  });
+
+  it('EMAIL_LOGO_URL swaps the mark (e.g. for a PNG)', () => {
+    const restore = snapshotEnv('EMAIL_LOGO_URL');
+    process.env.EMAIL_LOGO_URL = 'https://almyty.com/mark.png';
+    try {
+      expect(renderEmailTemplate('account.password_reset', params).html).toContain('<img src="https://almyty.com/mark.png"');
+    } finally {
+      restore();
+    }
+  });
+
+  it.each(LIFECYCLE)('%s keeps its unsubscribe link in the HTML footer and in the text part', (id) => {
+    const rendered = renderEmailTemplate(id, params);
+    expect(rendered.html).toContain(`href="${params.unsubscribeUrl}"`);
+    expect(rendered.html).toContain('>Unsubscribe</a>');
+    expect(rendered.text).toContain(`Unsubscribe: ${params.unsubscribeUrl}`);
+  });
+
+  it('transactional emails carry no unsubscribe link', () => {
+    for (const id of ['account.verify_email', 'account.password_reset', 'invite.received', 'approval.pending']) {
+      expect(renderEmailTemplate(id, params).html).not.toContain('Unsubscribe');
+    }
+  });
+
+  it('the footer keeps the org line and the tagline', () => {
+    const { html } = renderEmailTemplate('approval.pending', params);
+    expect(html).toContain('Sent for Acme');
+    expect(html).toContain('almyty: the full-stack platform for AI agents');
+  });
+
+  it('a link that is not http(s) or mailto never reaches an href', () => {
+    const { html } = renderEmailTemplate('account.password_reset', { resetUrl: 'javascript:alert(1)' });
+    expect(html).not.toContain('javascript:');
+    expect(html).toContain('href="#"');
+  });
+
+  it('a name in a heading is escaped once, not twice', () => {
+    const { html } = renderEmailTemplate('lifecycle.welcome', { ...params, firstName: "O'Brien <b>" });
+    expect(html).toContain('Welcome to almyty, O&#x27;Brien &lt;b&gt;');
+    expect(html).not.toContain('&amp;#x27;');
+  });
+
+  it('the verification reminder is the verify email marked as a reminder, with a fresh link and an unsubscribe', () => {
+    const reminder = renderEmailTemplate('account.verify_email_reminder', params);
+    const verify = renderEmailTemplate('account.verify_email', params);
+    expect(reminder.subject).toBe(`Reminder: ${verify.subject}`);
+    expect(reminder.html).toContain('Reminder: Verify your email address');
+    expect(reminder.html).toContain(`href="${params.verifyUrl}"`);
+    expect(reminder.html).toContain(`href="${params.unsubscribeUrl}"`);
+    expect(reminder.text).toContain(params.verifyUrl);
+  });
+
+  it('copy and layout are separate: copy entries carry no colours', () => {
+    for (const id of ALL) {
+      const copy = EMAIL_COPY[id](params);
+      const all = JSON.stringify(copy);
+      expect(all).not.toMatch(/#[0-9A-Fa-f]{6}/);
+    }
+  });
+
+  it('layout snapshot', () => {
+    const restore = snapshotEnv('EMAIL_LOGO_URL');
+    delete process.env.EMAIL_LOGO_URL;
+    try {
+      expect(
+        renderBaseLayout({
+          heading: 'Heading',
+          bodyHtml: '<p style="margin: 0 0 12px;">Body with <code>code</code></p>',
+          button: { label: 'Do it', url: 'https://app.example.com/x' },
+          footerNote: 'Small print.',
+          orgName: 'Acme',
+          unsubscribeUrl: 'https://app.example.com/u',
+        }),
+      ).toMatchSnapshot();
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe('MailService verification reminder', () => {
+  const restore = snapshotEnv('RESEND_API_KEY', 'FRONTEND_URL');
+  beforeEach(() => {
+    delete process.env.RESEND_API_KEY;
+    process.env.FRONTEND_URL = 'https://app.example.com';
+  });
+  afterAll(() => restore());
+
+  it('sends the reminder template with the same verify link', async () => {
+    const service = new MailService();
+    const spy = jest.spyOn(service, 'send');
+    await service.sendEmailVerification('u@example.com', 'tok', 'Ada', {
+      reminder: true,
+      unsubscribeUrl: 'https://app.example.com/lifecycle/unsubscribe?token=x',
+    });
+    const args = spy.mock.calls[0][0];
+    expect(args.subject).toBe('Reminder: Verify your email for almyty');
+    expect(args.text).toContain('https://app.example.com/auth/verify-email?token=tok');
+    expect(args.html).toContain('href="https://app.example.com/lifecycle/unsubscribe?token=x"');
   });
 });

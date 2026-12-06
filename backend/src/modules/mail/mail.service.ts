@@ -215,13 +215,26 @@ export class MailService {
   /**
    * Email-address verification link. The token is a purpose-scoped
    * signed JWT minted by AuthService; the link lands on the frontend
-   * page which calls GET /auth/verify-email?token=.
+   * page which calls GET /auth/verify-email?token=. `reminder` sends the
+   * same link in the reminder wording (lifecycle sweep, +1 and +3 days).
    */
-  async sendEmailVerification(to: string, verifyToken: string, firstName?: string): Promise<boolean> {
+  async sendEmailVerification(
+    to: string,
+    verifyToken: string,
+    firstName?: string,
+    options: { reminder?: boolean; unsubscribeUrl?: string } = {},
+  ): Promise<boolean> {
     const baseUrl = process.env.FRONTEND_URL || 'https://app.staging.almyty.com';
     const encodedToken = encodeURIComponent(verifyToken);
     const verifyUrl = `${baseUrl}/auth/verify-email?token=${encodedToken}`;
 
+    if (options.reminder) {
+      return this.sendTemplate(to, 'account.verify_email_reminder', {
+        verifyUrl,
+        firstName,
+        unsubscribeUrl: options.unsubscribeUrl,
+      });
+    }
     return this.sendTemplate(to, 'account.verify_email', { verifyUrl, firstName });
   }
 }
