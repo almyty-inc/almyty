@@ -10,6 +10,13 @@ add_header X-Frame-Options "SAMEORIGIN" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header X-XSS-Protection "0" always;
 add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+# Search engines: the dashboard (app.almyty.com and every other host) is
+# "noindex, nofollow"; a tenant's hosted chat host ({slug}.<base domain>)
+# gets an empty value, which nginx does not send. docker-entrypoint.sh writes
+# the per-host map. /robots.txt allows crawling on purpose: a crawler that
+# may not fetch a page never sees this header, and a URL already in the
+# index stays there.
+add_header X-Robots-Tag $almyty_robots_tag always;
 # Fonts: index.html loads Manrope, DM Sans and JetBrains Mono from Google
 # Fonts (stylesheet from fonts.googleapis.com, files from fonts.gstatic.com);
 # without these two sources production silently fell back to system fonts.
