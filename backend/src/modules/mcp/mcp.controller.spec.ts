@@ -1,12 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { McpController } from './mcp.controller';
 import { McpService } from './mcp.service';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { AlmytyMcpService } from './almyty-mcp.service';
+import { McpRootAuthGuard } from './mcp-root-auth.guard';
 import { getProtocolContext } from '../../common/interceptors/protocol-context';
 
 describe('McpController', () => {
   let controller: McpController;
   let mcpService: { handleJsonRpcMessage: jest.Mock; healthCheck: jest.Mock };
+  let almytyMcpService: { handleJsonRpc: jest.Mock };
 
   const makeRes = () => {
     const res: any = { statusCode: 200 };
@@ -16,6 +18,7 @@ describe('McpController', () => {
     });
     res.json = jest.fn().mockReturnValue(res);
     res.end = jest.fn().mockReturnValue(res);
+    res.setHeader = jest.fn();
     return res;
   };
 
@@ -27,18 +30,77 @@ describe('McpController', () => {
       handleJsonRpcMessage: jest.fn(),
       healthCheck: jest.fn(),
     };
+    almytyMcpService = { handleJsonRpc: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [McpController],
-      providers: [{ provide: McpService, useValue: mcpService }],
+      providers: [
+        { provide: McpService, useValue: mcpService },
+        { provide: AlmytyMcpService, useValue: almytyMcpService },
+      ],
     })
-      .overrideGuard(JwtAuthGuard)
+      .overrideGuard(McpRootAuthGuard)
       .useValue({ canActivate: jest.fn(() => true) })
       .compile();
 
     controller = module.get<McpController>(McpController);
   });
 
+  describe('a connector token', () => {
+    const connector = {
+      organizationId: 'org-a',
+      userId: 'user-a',
+      gateway: { type: 'mcp' },
+      auth: { isValid: true, userId: 'user-a', scopes: ['mcp:*'], metadata: { authMethod: 'oauth2' } },
+    };
+
+    it("answers with the chosen organization's management tools, not the org tool surface", async () => {
+      almytyMcpService.handleJsonRpc.mockResolvedValue({ jsonrpc: '2.0', id: 1, result: { tools: [] } });
+      const req: any = { headers: {}, mcpConnector: connector };
+      const res = makeRes();
+      await controller.handleMcp(req, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, res);
+      expect(almytyMcpService.handleJsonRpc).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'tools/list' }),
+        'org-a',
+        'user-a',
+        expect.anything(),
+      );
+      expect(mcpService.handleJsonRpcMessage).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(200);
+    });
+
+    it('never reads the organization from the request: only the token names it', async () => {
+      almytyMcpService.handleJsonRpc.mockResolvedValue({ jsonrpc: '2.0', id: 1, result: {} });
+      const req: any = {
+        headers: { 'x-organization-id': 'org-b' },
+        user: { id: 'x', currentOrganizationId: 'org-b' },
+        mcpConnector: connector,
+      };
+      await controller.handleMcp(req, { jsonrpc: '2.0', id: 1, method: 'ping' }, makeRes());
+      expect(almytyMcpService.handleJsonRpc.mock.calls[0][1]).toBe('org-a');
+    });
+
+    it('holds the token to its scopes', async () => {
+      const req: any = {
+        headers: {},
+        mcpConnector: { ...connector, auth: { ...connector.auth, scopes: ['mcp:resources'] } },
+      };
+      await expect(
+        controller.handleMcp(req, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_apis' } }, makeRes()),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(almytyMcpService.handleJsonRpc).not.toHaveBeenCalled();
+    });
+  });
+
+  it('answers GET and DELETE with 405 Allow: POST', () => {
+    for (const method of ['GET', 'DELETE']) {
+      const res = makeRes();
+      const handler = method === 'GET' ? controller.streamNotSupported : controller.sessionNotSupported;
+      handler.call(controller, { method } as any, res);
+      expect(res.statusCode).toBe(405);
+      expect(res.setHeader).toHaveBeenCalledWith('Allow', 'POST');
+    }
+  });
   describe('handleMcp', () => {
     it('answers through the core at the version the header names', async () => {
       const body = { jsonrpc: '2.0', id: '1', method: 'tools/list' };
