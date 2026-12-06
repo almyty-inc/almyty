@@ -105,6 +105,6 @@ describe('the API and the dashboard stay out of search results', () => {
     const main = readFileSync(join(__dirname, '../../../main.ts'), 'utf8');
     const installed = main.indexOf('app.use(searchIndexingMiddleware);');
     expect(installed).toBeGreaterThan(-1);
-    expect(installed).toBeLessThan(main.indexOf('app.use(spaRootMiddleware);'));
+    expect(installed).toBeLessThan(main.indexOf('app.use(frontendMiddleware);'));
   });
 });
