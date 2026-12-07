@@ -1725,6 +1725,7 @@ describe('AuthService email verification', () => {
       expect(mail.sendEmailVerification).toHaveBeenCalledWith('a@example.com', 'signed-token', 'Ada', {
         reminder: true,
         unsubscribeUrl: 'https://app.example.com/lifecycle/unsubscribe?token=x',
+        final: false,
       });
     });
 

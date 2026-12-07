@@ -51,9 +51,6 @@ function insertsGateways(src: string): boolean {
 const EXEMPT: Record<string, string> = {
   // One agent API auth target per agent; an A2A support row, outside the MCP/UTCP/Skills quota.
   [join('modules', 'agents', 'agent-api-access.service.ts')]: 'agent API authentication target, not counted',
-  // Operator script run by hand against staging to seed a lifecycle
-  // fixture; not reachable from any tenant request.
-  [join('scripts', 'lifecycle-staging-verify.ts')]: 'operator verification script',
   // The platform's own `/almyty` management gateway (isSystem). It is
   // infrastructure, not counted by the quota, and an organization at its
   // limit must still get it.
