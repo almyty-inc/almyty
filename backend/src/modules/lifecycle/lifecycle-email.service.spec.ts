@@ -8,12 +8,18 @@ import {
   LAST_TOUCH_DAY,
   VERIFY_REMINDER_FIRST_DAY,
   VERIFY_REMINDER_SECOND_DAY,
+  agentHasTool,
+  pickStateNudge,
 } from './lifecycle-email.service';
 import { User } from '../../entities/user.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
+import { Agent } from '../../entities/agent.entity';
+import { LlmProvider } from '../../entities/llm-provider.entity';
 import { AuthService } from '../auth/auth.service';
 import { MailService } from '../mail/mail.service';
+import { EMAIL_COPY } from '../mail/email-copy';
 import { OnboardingService } from '../onboarding/onboarding.service';
+import { StarterModelService } from '../llm-providers/starter-model.service';
 import { restoreEnv } from '../../test/env';
 
 const USER_ID = 'user-1';
@@ -45,6 +51,21 @@ function makeUser(days: number, lifecycle: Record<string, any> = {}, over: Parti
   } as unknown as User;
 }
 
+/** An agent with one successful run and nothing else. */
+function agent(over: Record<string, any> = {}) {
+  return { id: 'agent-1', isTemporary: false, metadata: null, toolIds: [], agentConfig: null, pipeline: null, ...over };
+}
+
+/** A provider of the workspace's own whose key check passed. */
+function ownProvider(over: Record<string, any> = {}) {
+  return { id: 'p-own', starter: false, status: 'active', isHealthy: true, lastHealthCheckAt: new Date(), ...over };
+}
+
+/** The starter connection, checked. */
+function starterProvider(over: Record<string, any> = {}) {
+  return { id: 'p-starter', starter: true, status: 'active', isHealthy: true, lastHealthCheckAt: new Date(), ...over };
+}
+
 describe('LifecycleEmailService', () => {
   let service: LifecycleEmailService;
   let userRepo: any;
@@ -52,6 +73,9 @@ describe('LifecycleEmailService', () => {
   let mailService: any;
   let onboardingService: any;
   let authService: any;
+  let agentRepo: any;
+  let providerRepo: any;
+  let starterModels: any;
   let saved: any[];
 
   const ORIGINAL_ENV = process.env.LIFECYCLE_EMAILS_ENABLED;
@@ -76,15 +100,21 @@ describe('LifecycleEmailService', () => {
     mailService = { sendTemplate: jest.fn().mockResolvedValue(true) };
     onboardingService = { getState: jest.fn() };
     authService = { sendEmailVerificationReminder: jest.fn().mockResolvedValue(true) };
+    agentRepo = { find: jest.fn().mockResolvedValue([]) };
+    providerRepo = { find: jest.fn().mockResolvedValue([]) };
+    starterModels = { allowanceFor: jest.fn().mockResolvedValue(null) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         LifecycleEmailService,
         { provide: getRepositoryToken(User), useValue: userRepo },
         { provide: getRepositoryToken(UserOrganization), useValue: userOrgRepo },
+        { provide: getRepositoryToken(Agent), useValue: agentRepo },
+        { provide: getRepositoryToken(LlmProvider), useValue: providerRepo },
         { provide: MailService, useValue: mailService },
         { provide: OnboardingService, useValue: onboardingService },
         { provide: AuthService, useValue: authService },
+        { provide: StarterModelService, useValue: starterModels },
       ],
     }).compile();
 
@@ -96,11 +126,18 @@ describe('LifecycleEmailService', () => {
     jest.clearAllMocks();
   });
 
-  /** Configure a single-candidate sweep with the given user + steps. */
-  function primeSweep(user: User, stepState: ReturnType<typeof steps>) {
+  /** Configure a single-candidate sweep with the given user, steps and workspace. */
+  function primeSweep(
+    user: User,
+    stepState: ReturnType<typeof steps>,
+    world: { agents?: any[]; providers?: any[]; allowance?: any } = {},
+  ) {
     userRepo.find.mockResolvedValue([user]);
     userRepo.findOne.mockResolvedValue(user); // for writeState
     onboardingService.getState.mockResolvedValue({ steps: stepState });
+    agentRepo.find.mockResolvedValue(world.agents ?? []);
+    providerRepo.find.mockResolvedValue(world.providers ?? []);
+    starterModels.allowanceFor.mockResolvedValue(world.allowance ?? null);
   }
 
   /** The template name of the (single) send this sweep, if any. */
@@ -151,39 +188,132 @@ describe('LifecycleEmailService', () => {
     expect(userRepo.findOne).not.toHaveBeenCalled();
   });
 
-  // ── State-aware nudge (T+2) targeting ──────────────────────────────
+  // ── State nudge (T+2): first-call -> api -> gateway -> provider ────
 
-  it('T+2 with no provider -> nudge-provider', async () => {
-    primeSweep(makeUser(STATE_NUDGE_DAY, {}), steps());
+  /** Activated users get the congrats first; these start after it. */
+  const congratsDone = { activatedCongrats: '2020-01-01', activated: '2020-01-01' };
+
+  it('T+2, usable model, no successful run -> nudge-first-call', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, {}), steps(), { providers: [ownProvider()] });
     const res = await service.runNudgeSweep();
     expect(res.sent).toBe(1);
-    expect(sentTemplate()).toBe('lifecycle.nudge-provider');
+    expect(sentTemplate()).toBe('lifecycle.nudge-first-call');
     expect(saved[saved.length - 1].lifecycle.stateNudge).toEqual(expect.any(String));
   });
 
-  it('T+2 with provider but no api -> nudge-api', async () => {
-    primeSweep(makeUser(STATE_NUDGE_DAY, {}), steps({ provider: true }));
-    await service.runNudgeSweep();
-    expect(sentTemplate()).toBe('lifecycle.nudge-api');
-  });
-
-  it('T+2 with api but no gateway -> nudge-gateway', async () => {
-    primeSweep(makeUser(STATE_NUDGE_DAY, {}), steps({ provider: true, api: true }));
-    await service.runNudgeSweep();
-    expect(sentTemplate()).toBe('lifecycle.nudge-gateway');
-  });
-
-  it('T+2 with gateway but no first_call -> nudge-first-call', async () => {
-    primeSweep(makeUser(STATE_NUDGE_DAY, {}), steps({ provider: true, api: true, gateway: true }));
+  it('T+2 on the starter connection with allowance left counts as a usable model', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, {}), steps(), {
+      providers: [starterProvider()],
+      allowance: { allowanceUsd: 5, spentUsd: 0, remainingUsd: 5, exhausted: false },
+    });
     await service.runNudgeSweep();
     expect(sentTemplate()).toBe('lifecycle.nudge-first-call');
   });
 
-  it('dedupes the state-aware nudge (stateNudge already sent)', async () => {
-    primeSweep(makeUser(STATE_NUDGE_DAY, { stateNudge: '2020-01-01' }), steps());
+  it('T+2 with no usable model sends no state nudge and records nothing', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, {}), steps(), {
+      providers: [ownProvider({ lastHealthCheckAt: null }), starterProvider()],
+      allowance: { allowanceUsd: 5, spentUsd: 5, remainingUsd: 0, exhausted: true },
+    });
+    const res = await service.runNudgeSweep();
+    expect(res.sent).toBe(0);
+    expect(saved).toHaveLength(0);
+  });
+
+  it('after a run, when no working agent has a tool -> nudge-api', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ first_call: true }), {
+      agents: [agent()],
+      providers: [ownProvider()],
+    });
+    await service.runNudgeSweep();
+    expect(sentTemplate()).toBe('lifecycle.nudge-api');
+  });
+
+  it('a working agent with a tool and no shared channel -> nudge-gateway', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps(), {
+      agents: [agent({ agentConfig: { apiIds: ['api-1'] } })],
+      providers: [ownProvider()],
+    });
+    await service.runNudgeSweep();
+    expect(sentTemplate()).toBe('lifecycle.nudge-gateway');
+  });
+
+  it('tool + channel, running on the starter allowance -> nudge-provider', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ channel: true }), {
+      agents: [agent({ toolIds: ['t1'] })],
+      providers: [starterProvider()],
+      allowance: { allowanceUsd: 5, spentUsd: 0.4, remainingUsd: 4.6, exhausted: false },
+    });
+    await service.runNudgeSweep();
+    expect(sentTemplate()).toBe('lifecycle.nudge-provider');
+  });
+
+  it('no provider nudge for a workspace with its own provider', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ channel: true }), {
+      agents: [agent({ toolIds: ['t1'] })],
+      providers: [starterProvider(), ownProvider()],
+      allowance: { allowanceUsd: 5, spentUsd: 0.4, remainingUsd: 4.6, exhausted: false },
+    });
+    const res = await service.runNudgeSweep();
+    expect(res.sent).toBe(0);
+    expect(starterModels.allowanceFor).not.toHaveBeenCalled();
+  });
+
+  it('sample and scratch agents do not count as a working agent', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, {}), steps(), {
+      agents: [agent({ metadata: { sampleWorkspace: true } })],
+      providers: [ownProvider()],
+    });
+    await service.runNudgeSweep();
+    expect(sentTemplate()).toBe('lifecycle.nudge-first-call');
+  });
+
+  it('dedupes the state nudge (stateNudge already sent)', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, { stateNudge: '2020-01-01' }), steps(), { providers: [ownProvider()] });
     const res = await service.runNudgeSweep();
     expect(res.sent).toBe(0);
     expect(mailService.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  it('the nudges link to the pages the copy names', async () => {
+    primeSweep(makeUser(STATE_NUDGE_DAY, {}), steps(), { providers: [ownProvider()] });
+    await service.runNudgeSweep();
+    const [, template, params] = mailService.sendTemplate.mock.calls[0];
+    const copy = EMAIL_COPY[template](params);
+    expect(copy.button?.url).toBe(`${params.appUrl}/agents`);
+    expect(copy.unsubscribeUrl).toBe(params.unsubscribeUrl);
+    expect(copy.unsubscribeUrl).toContain('/lifecycle/unsubscribe?token=');
+  });
+
+  describe('pickStateNudge', () => {
+    const none = { usableModel: false, agentRun: false, workingAgentHasTool: false, sharedChannel: false, onStarterAllowance: false };
+    it.each([
+      [{}, null],
+      [{ usableModel: true }, 'lifecycle.nudge-first-call'],
+      [{ usableModel: true, agentRun: true }, 'lifecycle.nudge-api'],
+      [{ agentRun: true, workingAgentHasTool: true }, 'lifecycle.nudge-gateway'],
+      [{ agentRun: true, workingAgentHasTool: true, sharedChannel: true }, null],
+      [{ agentRun: true, workingAgentHasTool: true, sharedChannel: true, onStarterAllowance: true }, 'lifecycle.nudge-provider'],
+      // The earlier step wins: a starter workspace with no tool hears about tools.
+      [{ agentRun: true, onStarterAllowance: true }, 'lifecycle.nudge-api'],
+      // No run: the starter reminder never goes to someone who has not tried their agent.
+      [{ usableModel: true, onStarterAllowance: true }, 'lifecycle.nudge-first-call'],
+    ])('%j -> %s', (facts, expected) => {
+      expect(pickStateNudge({ ...none, ...facts })).toBe(expected);
+    });
+  });
+
+  describe('agentHasTool', () => {
+    it.each([
+      [{}, false],
+      [{ toolIds: ['t'] }, true],
+      [{ agentConfig: { apiIds: ['a'] } }, true],
+      [{ pipeline: { nodes: [{ id: 'n', type: 'tool_call' }], edges: [] } }, true],
+      [{ pipeline: { nodes: [{ id: 'n', type: 'code' }], edges: [] } }, true],
+      [{ pipeline: { nodes: [{ id: 'n', type: 'llm_call' }], edges: [] } }, false],
+    ])('%j -> %s', (a, expected) => {
+      expect(agentHasTool({ toolIds: [], agentConfig: {}, pipeline: undefined, ...a } as any)).toBe(expected);
+    });
   });
 
   // ── Showcase (T+5) + last touch (T+10) ─────────────────────────────
@@ -237,21 +367,34 @@ describe('LifecycleEmailService', () => {
     expect(last.lifecycle.activatedCongrats).toEqual(expect.any(String));
   });
 
-  it('activated-congrats is the ONLY email that sends post-activation (dedupes after)', async () => {
-    // Already-activated + congrats already sent: no further email, even
-    // though the user is well past the last-touch day.
+  it('a successful agent run also counts as activation (congrats)', async () => {
+    primeSweep(makeUser(SHOWCASE_DAY, { stateNudge: '2020-01-01' }), steps(), { agents: [agent()] });
+    await service.runNudgeSweep();
+    expect(sentTemplate()).toBe('lifecycle.activated-congrats');
+  });
+
+  it('after the congrats, an activated workspace with nothing left to suggest gets nothing', async () => {
     primeSweep(
       makeUser(LAST_TOUCH_DAY, { activatedCongrats: '2020-01-05', activated: '2020-01-05' }),
-      steps({ provider: true, api: true, gateway: true, first_call: true }),
+      steps({ first_call: true, channel: true }),
+      { agents: [agent({ toolIds: ['t1'] })], providers: [ownProvider()] },
     );
     const res = await service.runNudgeSweep();
     expect(res.sent).toBe(0);
     expect(mailService.sendTemplate).not.toHaveBeenCalled();
   });
 
-  it('never sends a nudge/showcase/last-touch to an activated user (only congrats)', async () => {
-    // Day 10, activated, congrats not yet sent: the ONLY email is congrats,
-    // never last-touch.
+  it('never sends the showcase or last touch to an activated workspace', async () => {
+    // Day 10, activated, congrats already sent, state nudge already sent.
+    primeSweep(
+      makeUser(LAST_TOUCH_DAY, { activatedCongrats: 'x', activated: 'x', stateNudge: 'x' }),
+      steps({ first_call: true }),
+    );
+    const res = await service.runNudgeSweep();
+    expect(res.sent).toBe(0);
+  });
+
+  it('day 10, activated, congrats not yet sent: the only email is the congrats', async () => {
     primeSweep(makeUser(LAST_TOUCH_DAY, {}), steps({ first_call: true }));
     await service.runNudgeSweep();
     expect(mailService.sendTemplate).toHaveBeenCalledTimes(1);
@@ -355,6 +498,7 @@ describe('LifecycleEmailService', () => {
     expect(authService.sendEmailVerificationReminder).toHaveBeenCalledWith(
       USER_ID,
       expect.stringContaining('/lifecycle/unsubscribe?token='),
+      false,
     );
     const last = saved[saved.length - 1];
     expect(last.lifecycle.verifyReminder1).toEqual(expect.any(String));
@@ -374,6 +518,8 @@ describe('LifecycleEmailService', () => {
     const res = await service.runNudgeSweep();
     expect(res.sent).toBe(1);
     expect(authService.sendEmailVerificationReminder).toHaveBeenCalledTimes(1);
+    // The second is the last one: it goes out in the "last reminder" wording.
+    expect(authService.sendEmailVerificationReminder).toHaveBeenCalledWith(USER_ID, expect.any(String), true);
     expect(saved[saved.length - 1].lifecycle.verifyReminder2).toEqual(expect.any(String));
   });
 
