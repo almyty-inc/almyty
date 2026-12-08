@@ -182,7 +182,7 @@ export async function createApp() {
   if (swaggerEnabled) {
     const config = new DocumentBuilder()
       .setTitle('almyty API')
-      .setDescription('almyty - Universal API to AI Tool Gateway System')
+      .setDescription("Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.")
       .setVersion('1.0')
       .addBearerAuth(
         {
