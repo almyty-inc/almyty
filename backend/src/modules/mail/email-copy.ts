@@ -45,7 +45,6 @@ export type EmailCopyFn = (p: Record<string, any>) => EmailCopy;
 
 /** Words the shared layout itself shows, around every email. */
 export const LAYOUT_COPY = {
-  tagline: 'almyty: the full-stack platform for AI agents',
   sentFor: (org: string) => `Sent for ${org}`,
   unsubscribe: 'Unsubscribe',
 };

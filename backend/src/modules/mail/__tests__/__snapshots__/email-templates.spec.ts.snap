@@ -80,7 +80,7 @@ exports[`email layout: design system v1 layout snapshot 1`] = `
           </tr>
           <tr>
             <td class="am-rule am-muted" style="padding: 20px 0 0; border-top: 1px solid #E6EBF2; font-family: Manrope, Arial, Helvetica, sans-serif; font-size: 12px; line-height: 18px; color: #5C6980;">
-              <p class="am-muted" style="margin: 0 0 4px; font-size: 12px; line-height: 18px; color: #5C6980;">Sent for Acme</p><p class="am-muted" style="margin: 0; font-size: 12px; line-height: 18px; color: #5C6980;">almyty: the full-stack platform for AI agents</p>
+              <p class="am-muted" style="margin: 0; font-size: 12px; line-height: 18px; color: #5C6980;">Sent for Acme</p>
             </td>
           </tr>
         </table>

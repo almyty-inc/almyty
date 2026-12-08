@@ -8,6 +8,7 @@ import { User } from '../../entities/user.entity';
 import { UserOrganization } from '../../entities/user-organization.entity';
 import { Agent } from '../../entities/agent.entity';
 import { LlmProvider } from '../../entities/llm-provider.entity';
+import { AuditLog } from '../../entities/audit-log.entity';
 import { OnboardingModule } from '../onboarding/onboarding.module';
 import { AuthModule } from '../auth/auth.module';
 import { LlmProvidersModule } from '../llm-providers/llm-providers.module';
@@ -31,7 +32,8 @@ import { jwtSecretOrDevFallback } from '../auth/dev-jwt-secret';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, UserOrganization, Agent, LlmProvider]),
+    // AuditLog: whether the workspace tried to add a provider of its own.
+    TypeOrmModule.forFeature([User, UserOrganization, Agent, LlmProvider, AuditLog]),
     OnboardingModule,
     AuthModule,
     // StarterModelService: whether a workspace runs on the starter allowance.

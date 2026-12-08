@@ -15,6 +15,7 @@ import { User } from '../../entities/user.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
 import { Agent } from '../../entities/agent.entity';
 import { LlmProvider } from '../../entities/llm-provider.entity';
+import { AuditLog } from '../../entities/audit-log.entity';
 import { AuthService } from '../auth/auth.service';
 import { MailService } from '../mail/mail.service';
 import { EMAIL_COPY } from '../mail/email-copy';
@@ -76,6 +77,7 @@ describe('LifecycleEmailService', () => {
   let agentRepo: any;
   let providerRepo: any;
   let starterModels: any;
+  let auditRepo: any;
   let saved: any[];
 
   const ORIGINAL_ENV = process.env.LIFECYCLE_EMAILS_ENABLED;
@@ -103,6 +105,7 @@ describe('LifecycleEmailService', () => {
     agentRepo = { find: jest.fn().mockResolvedValue([]) };
     providerRepo = { find: jest.fn().mockResolvedValue([]) };
     starterModels = { allowanceFor: jest.fn().mockResolvedValue(null) };
+    auditRepo = { count: jest.fn().mockResolvedValue(0) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -111,6 +114,7 @@ describe('LifecycleEmailService', () => {
         { provide: getRepositoryToken(UserOrganization), useValue: userOrgRepo },
         { provide: getRepositoryToken(Agent), useValue: agentRepo },
         { provide: getRepositoryToken(LlmProvider), useValue: providerRepo },
+        { provide: getRepositoryToken(AuditLog), useValue: auditRepo },
         { provide: MailService, useValue: mailService },
         { provide: OnboardingService, useValue: onboardingService },
         { provide: AuthService, useValue: authService },
@@ -130,7 +134,7 @@ describe('LifecycleEmailService', () => {
   function primeSweep(
     user: User,
     stepState: ReturnType<typeof steps>,
-    world: { agents?: any[]; providers?: any[]; allowance?: any } = {},
+    world: { agents?: any[]; providers?: any[]; allowance?: any; providerAdds?: number } = {},
   ) {
     userRepo.find.mockResolvedValue([user]);
     userRepo.findOne.mockResolvedValue(user); // for writeState
@@ -138,6 +142,7 @@ describe('LifecycleEmailService', () => {
     agentRepo.find.mockResolvedValue(world.agents ?? []);
     providerRepo.find.mockResolvedValue(world.providers ?? []);
     starterModels.allowanceFor.mockResolvedValue(world.allowance ?? null);
+    auditRepo.count.mockResolvedValue(world.providerAdds ?? 0);
   }
 
   /** The template name of the (single) send this sweep, if any. */
@@ -238,25 +243,78 @@ describe('LifecycleEmailService', () => {
     expect(sentTemplate()).toBe('lifecycle.nudge-gateway');
   });
 
-  it('tool + channel, running on the starter allowance -> nudge-provider', async () => {
-    primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ channel: true }), {
-      agents: [agent({ toolIds: ['t1'] })],
-      providers: [starterProvider()],
-      allowance: { allowanceUsd: 5, spentUsd: 0.4, remainingUsd: 4.6, exhausted: false },
-    });
-    await service.runNudgeSweep();
-    expect(sentTemplate()).toBe('lifecycle.nudge-provider');
-  });
+  describe('the provider nudge', () => {
+    const shipped = () => ({ agents: [agent({ toolIds: ['t1'] })] });
+    const someSpent = { allowanceUsd: 5, spentUsd: 0.4, remainingUsd: 4.6, exhausted: false };
+    const usedUp = { allowanceUsd: 5, spentUsd: 5, remainingUsd: 0, exhausted: true };
 
-  it('no provider nudge for a workspace with its own provider', async () => {
-    primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ channel: true }), {
-      agents: [agent({ toolIds: ['t1'] })],
-      providers: [starterProvider(), ownProvider()],
-      allowance: { allowanceUsd: 5, spentUsd: 0.4, remainingUsd: 4.6, exhausted: false },
+    it('goes out once the starter allowance is used up', async () => {
+      primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ channel: true }), {
+        ...shipped(),
+        providers: [starterProvider()],
+        allowance: usedUp,
+      });
+      await service.runNudgeSweep();
+      expect(sentTemplate()).toBe('lifecycle.nudge-provider');
     });
-    const res = await service.runNudgeSweep();
-    expect(res.sent).toBe(0);
-    expect(starterModels.allowanceFor).not.toHaveBeenCalled();
+
+    it('goes out when a provider of its own is saved but failed its key check', async () => {
+      primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ channel: true }), {
+        ...shipped(),
+        providers: [starterProvider(), ownProvider({ isHealthy: false })],
+        allowance: someSpent,
+      });
+      await service.runNudgeSweep();
+      expect(sentTemplate()).toBe('lifecycle.nudge-provider');
+    });
+
+    it('goes out when the audit log records a provider being added (a failed connect removes the row)', async () => {
+      primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ channel: true }), {
+        ...shipped(),
+        providers: [starterProvider()],
+        allowance: someSpent,
+        providerAdds: 1,
+      });
+      await service.runNudgeSweep();
+      expect(sentTemplate()).toBe('lifecycle.nudge-provider');
+      expect(auditRepo.count).toHaveBeenCalledWith({
+        where: { organizationId: ORG_ID, resourceType: 'llm_provider', action: 'create' },
+      });
+    });
+
+    it('is not sent for starter usage alone, while allowance is left and nothing of its own was tried', async () => {
+      primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ channel: true }), {
+        ...shipped(),
+        providers: [starterProvider()],
+        allowance: someSpent,
+      });
+      const res = await service.runNudgeSweep();
+      expect(res.sent).toBe(0);
+      expect(mailService.sendTemplate).not.toHaveBeenCalled();
+      expect(auditRepo.count).toHaveBeenCalled();
+    });
+
+    it('is not sent to a workspace with a working provider of its own', async () => {
+      primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps({ channel: true }), {
+        ...shipped(),
+        providers: [starterProvider(), ownProvider()],
+        allowance: usedUp,
+        providerAdds: 1,
+      });
+      const res = await service.runNudgeSweep();
+      expect(res.sent).toBe(0);
+      expect(starterModels.allowanceFor).not.toHaveBeenCalled();
+    });
+
+    it('waits for a first successful run, a tool and a channel, even when due', async () => {
+      primeSweep(makeUser(STATE_NUDGE_DAY, congratsDone), steps(), {
+        providers: [starterProvider()],
+        allowance: { ...usedUp },
+        providerAdds: 1,
+      });
+      await service.runNudgeSweep();
+      expect(mailService.sendTemplate).not.toHaveBeenCalled();
+    });
   });
 
   it('sample and scratch agents do not count as a working agent', async () => {
@@ -286,18 +344,18 @@ describe('LifecycleEmailService', () => {
   });
 
   describe('pickStateNudge', () => {
-    const none = { usableModel: false, agentRun: false, workingAgentHasTool: false, sharedChannel: false, onStarterAllowance: false };
+    const none = { usableModel: false, agentRun: false, workingAgentHasTool: false, sharedChannel: false, needsOwnProvider: false };
     it.each([
       [{}, null],
       [{ usableModel: true }, 'lifecycle.nudge-first-call'],
       [{ usableModel: true, agentRun: true }, 'lifecycle.nudge-api'],
       [{ agentRun: true, workingAgentHasTool: true }, 'lifecycle.nudge-gateway'],
       [{ agentRun: true, workingAgentHasTool: true, sharedChannel: true }, null],
-      [{ agentRun: true, workingAgentHasTool: true, sharedChannel: true, onStarterAllowance: true }, 'lifecycle.nudge-provider'],
-      // The earlier step wins: a starter workspace with no tool hears about tools.
-      [{ agentRun: true, onStarterAllowance: true }, 'lifecycle.nudge-api'],
-      // No run: the starter reminder never goes to someone who has not tried their agent.
-      [{ usableModel: true, onStarterAllowance: true }, 'lifecycle.nudge-first-call'],
+      [{ agentRun: true, workingAgentHasTool: true, sharedChannel: true, needsOwnProvider: true }, 'lifecycle.nudge-provider'],
+      // The earlier step wins: a workspace that needs a provider but has no tool hears about tools.
+      [{ agentRun: true, needsOwnProvider: true }, 'lifecycle.nudge-api'],
+      // No run: the provider nudge never goes to someone who has not tried their agent.
+      [{ usableModel: true, needsOwnProvider: true }, 'lifecycle.nudge-first-call'],
     ])('%j -> %s', (facts, expected) => {
       expect(pickStateNudge({ ...none, ...facts })).toBe(expected);
     });
