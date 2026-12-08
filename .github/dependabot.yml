@@ -106,6 +106,10 @@ updates:
       # against a live account; held from #1029.
       - dependency-name: "@getzep/zep-cloud"
         update-types: ["version-update:semver-major"]
+      # frontend: on v13 edges sit above nodes and an edge's hit area
+      # swallows clicks on the node under it (staging gate J7/J8, v0.2.60).
+      - dependency-name: "@xyflow/react"
+        update-types: ["version-update:semver-major"]
     groups:
       # The monthly version bumps for every npm folder, as one PR.
       npm-monthly:
