@@ -1,8 +1,7 @@
 {
   "name": "almyty",
   "version": "1.0.0",
-  "description": "almyty - Universal API to AI Tool Gateway System",
-  "main": "index.js",
+  "description": "Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.",
   "scripts": {
     "bench": "cd benchmarks && npm ci --no-audit --no-fund && node run.mjs",
     "bench:test": "cd benchmarks && npm ci --no-audit --no-fund && npm test",
@@ -36,9 +35,9 @@
     "clean:backend": "cd backend && rimraf dist coverage node_modules",
     "clean:frontend": "cd frontend && rimraf dist coverage node_modules playwright-report test-results",
     "playwright:install": "cd frontend && npx playwright install",
-    "docker:build": "docker-compose build",
-    "docker:up": "docker-compose up -d",
-    "docker:down": "docker-compose down",
+    "docker:build": "docker compose build",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
     "migrate": "cd backend && npm run typeorm:migration:run",
     "migrate:generate": "cd backend && npm run typeorm:migration:generate"
   },
