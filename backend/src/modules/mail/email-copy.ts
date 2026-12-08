@@ -20,8 +20,8 @@
  * through esc() before it lands in body HTML. heading, footerNote and the
  * button label are plain text: the layout escapes them.
  *
- * MARKETING: the lifecycle.* and account.* wording is placeholder copy,
- * owned by the marketing agent. Replace it here.
+ * The lifecycle.* and account.* (signup) wording is the copywriter's;
+ * change it there first, then here.
  */
 
 import { esc } from './email-html';
@@ -45,7 +45,6 @@ export type EmailCopyFn = (p: Record<string, any>) => EmailCopy;
 
 /** Words the shared layout itself shows, around every email. */
 export const LAYOUT_COPY = {
-  tagline: 'almyty: the full-stack platform for AI agents',
   sentFor: (org: string) => `Sent for ${org}`,
   unsubscribe: 'Unsubscribe',
 };
@@ -63,17 +62,80 @@ function list(itemsHtml: string): { html: string } {
 
 // ── Account ───────────────────────────────────────────────────────────
 
-const verifyEmail: EmailCopyFn = (p) => ({
-  subject: 'Verify your email for almyty',
-  heading: 'Verify your email address',
-  body: [
-    `${p.firstName ? `Hi ${esc(p.firstName)}, ` : ''}please confirm this email address so we know it's really you.`,
-  ],
-  button: { label: 'Verify email', url: p.verifyUrl },
-  footerNote:
-    "This link expires in 7 days. You can keep using almyty while unverified, but some features (like referral rewards) require a verified email.",
-  text: `Verify your almyty email: ${p.verifyUrl} (expires in 7 days).`,
-});
+/** Signs the account welcome. */
+const SIGNATURE = 'The almyty team';
+
+/** The verification token's lifetime (AuthService.mintEmailVerificationToken: 7d). */
+const LINK_EXPIRY = 'This link expires in seven days.';
+
+/**
+ * The confirm-your-email family: one paragraph and the "Confirm my email"
+ * button. Transactional, so no unsubscribe link unless the caller passes
+ * one (the lifecycle reminders do).
+ */
+function verifyEmail(
+  p: Record<string, any>,
+  c: { subject: string; heading: string; body: string; footerNote: string },
+  unsubscribeUrl?: string,
+): EmailCopy {
+  const label = 'Confirm my email';
+  return {
+    subject: c.subject,
+    heading: c.heading,
+    body: [c.body],
+    button: { label, url: p.verifyUrl },
+    footerNote: c.footerNote,
+    unsubscribeUrl,
+    text: `${c.body} ${label}: ${p.verifyUrl} ${c.footerNote}${unsubscribeUrl ? ` Unsubscribe: ${unsubscribeUrl}` : ''}`,
+  };
+}
+
+// ── Lifecycle (setup series) ──────────────────────────────────────────
+
+/** Small print on every setup-series email, followed by its Unsubscribe link. */
+const SETUP_FOOTER = 'You’re receiving setup tips for your almyty account.';
+
+const DOCS_URL = 'https://docs.almyty.com/';
+const ONBOARDING_EXAMPLE_URL = 'https://docs.almyty.com/tutorials/customer-onboarding';
+
+/** App pages the setup emails link to (frontend/src/App.tsx routes). */
+export const APP_PATHS = {
+  dashboard: '/dashboard',
+  agents: '/agents',
+  newAgent: '/agents/new',
+  connectApi: '/apis/new',
+  connectProvider: '/models/providers/new',
+} as const;
+
+/** A page of the app under the sweep's base URL (`appUrl`). */
+function appLink(p: Record<string, any>, path: string): string {
+  const base = String(p.appUrl || '');
+  return `${base.endsWith('/') ? base.slice(0, -1) : base}${path}`;
+}
+
+/**
+ * A setup-series email: plain paragraphs, one button, the setup footer and
+ * the Unsubscribe link. The text part is the same words, then
+ * "<button>: <url>", then the footer and its link.
+ */
+function setupEmail(
+  p: Record<string, any>,
+  c: { subject: string; heading: string; body: string[]; button: { label: string; url: string } },
+): EmailCopy {
+  return {
+    ...c,
+    footerNote: SETUP_FOOTER,
+    unsubscribeUrl: p.unsubscribeUrl,
+    text: [
+      ...c.body,
+      `${c.button.label}: ${c.button.url}`,
+      SETUP_FOOTER,
+      p.unsubscribeUrl ? `Unsubscribe: ${p.unsubscribeUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  };
+}
 
 export const EMAIL_COPY: Record<string, EmailCopyFn> = {
   'invite.received': (p) => {
@@ -102,24 +164,35 @@ export const EMAIL_COPY: Record<string, EmailCopyFn> = {
     text: `Reset your almyty password: ${p.resetUrl} (expires in 1 hour). If you didn't request this, ignore this email.`,
   }),
 
-  'account.verify_email': verifyEmail,
+  'account.verify_email': (p) =>
+    verifyEmail(p, {
+      subject: 'Confirm your email for almyty',
+      heading: 'Is this the right address?',
+      body: 'Confirm this address to finish setting up your almyty account.',
+      footerNote: `${LINK_EXPIRY} If you didn’t sign up, you can ignore this email.`,
+    }),
 
   // Sent by the lifecycle sweep to accounts still unverified one and
   // three days after signup, with a fresh link (see
-  // LifecycleEmailService.runVerifyReminders).
-  // MARKETING: placeholder copy. It is the verify email with "Reminder:"
-  // in front; replace subject, heading and body with real reminder copy.
-  'account.verify_email_reminder': (p) => {
-    const base = verifyEmail(p);
-    return {
-      ...base,
-      subject: `Reminder: ${base.subject}`,
-      heading: `Reminder: ${base.heading}`,
-      unsubscribeUrl: p.unsubscribeUrl,
-      text: `Reminder: ${base.text}${p.unsubscribeUrl ? ` Unsubscribe: ${p.unsubscribeUrl}` : ''}`,
-    };
-  },
-
+  // LifecycleEmailService.runVerifyReminders). `final` marks the second.
+  'account.verify_email_reminder': (p) =>
+    verifyEmail(
+      p,
+      p.final
+        ? {
+            subject: 'One last reminder to confirm your almyty email',
+            heading: 'Still want to try almyty?',
+            body: 'You can confirm your address below. This is the last confirmation reminder.',
+            footerNote: LINK_EXPIRY,
+          }
+        : {
+            subject: 'Your almyty confirmation link',
+            heading: 'Finish confirming your email',
+            body: 'Here’s a fresh link for the almyty account you started yesterday.',
+            footerNote: LINK_EXPIRY,
+          },
+      p.unsubscribeUrl,
+    ),
   // Sent to the address an account USED to have. The whole point is that
   // the person who owns it hears about the change even if it was not
   // them, so it names the new address only partially and never carries a
@@ -157,17 +230,16 @@ export const EMAIL_COPY: Record<string, EmailCopyFn> = {
   },
 
   'account.welcome': (p) => ({
-    subject: 'Welcome to almyty',
-    heading: `Welcome to almyty${p.firstName ? `, ${p.firstName}` : ''}`,
+    subject: 'Your almyty workspace is ready',
+    heading: 'Welcome to almyty',
     body: [
-      `Your organization <strong>${esc(p.organizationName || 'your workspace')}</strong> is ready. Connect an API, generate tools, and build your first agent in minutes.`,
-      'If you get stuck, the in-app docs cover every step from schema import to agent deployment.',
+      'Your workspace is where you build agents and decide which tools they can use. Open it whenever you’re ready to make your first one.',
     ],
-    button: { label: 'Open your dashboard', url: p.dashboardUrl },
+    button: { label: 'Open my workspace', url: p.dashboardUrl },
+    footerNote: SIGNATURE,
     orgName: p.organizationName,
-    text: `Welcome to almyty. Your organization ${p.organizationName || ''} is ready: ${p.dashboardUrl}`,
+    text: `Your workspace is where you build agents and decide which tools they can use. Open it whenever you’re ready to make your first one. Open my workspace: ${p.dashboardUrl} ${SIGNATURE}`,
   }),
-
   // ── Approvals, runs, always-on agents ─────────────────────────────────
 
   'approval.pending': (p) => ({
@@ -558,130 +630,100 @@ export const EMAIL_COPY: Record<string, EmailCopyFn> = {
       text: `Changes to your models. ${fresh.map((f) => `New on ${f.connection}: ${[f.count ? f.models : '', f.notOfferedCount ? `not allowed until ticked: ${f.notOffered}` : ''].filter(Boolean).join('; ')}.`).join(' ')} ${gone.map((g) => `No longer available on ${g.connection}: ${g.models}.`).join(' ')} ${p.url ?? ''}`,
     };
   },
-
   // ── Lifecycle activation emails (new-signup cadence) ──────────────────
-  // Sent by the lifecycle module: welcome on verify, a state-aware T+2
-  // nudge, a T+5 showcase, a T+10 last touch, and a post-activation
-  // congrats. Every one carries an unsubscribe link (params.unsubscribeUrl)
-  // in the footer. `appUrl` defaults to https://app.almyty.com in the
-  // service. Cadence day thresholds are exported constants in
-  // lifecycle-email.service.ts.
-  // MARKETING: refine copy + cadence
+  // Sent by the lifecycle module (lifecycle-email.service.ts, which also
+  // decides who is eligible for each): welcome on verify, one state nudge
+  // from T+2 (first-call, api, gateway or provider, in that order), a T+5
+  // showcase, a T+10 last touch, and a congrats once something worked.
+  // Every one carries the setup footer and an unsubscribe link
+  // (params.unsubscribeUrl). Buttons point at app pages under `appUrl`.
 
-  // Welcome: fires on email verification. Payoff-first, CLI-forward CTA.
-  'lifecycle.welcome': (p) => ({
-    subject: 'Your first agent is minutes away on almyty',
-    heading: `Welcome to almyty${p.firstName ? `, ${p.firstName}` : ''}`,
-    body: [
-      'almyty turns any API into tools your agents can call, served over MCP, A2A, UTCP, and Agent Skills. No glue code.',
-      'The fastest first win: connect a model, point almyty at an API, and call it from Claude Code, usually a few minutes. Install the CLI to start: <code>npm install -g @almyty/cli</code> then <code>almyty login</code>.',
-    ],
-    button: { label: 'Open your dashboard', url: p.appUrl },
-    footerNote: 'You are getting almyty setup tips because you just signed up. Not useful right now?',
-    unsubscribeUrl: p.unsubscribeUrl,
-    text: `Welcome to almyty${p.firstName ? `, ${p.firstName}` : ''}. almyty turns any API into tools your agents call over MCP, A2A, UTCP, and Agent Skills. Get started: ${p.appUrl} (CLI: npm install -g @almyty/cli, then almyty login). Unsubscribe: ${p.unsubscribeUrl}`,
-  }),
+  'lifecycle.welcome': (p) =>
+    setupEmail(p, {
+      subject: 'Give your first agent a small job',
+      heading: 'What do you find yourself doing twice?',
+      body: [
+        'Start with something you already know how to check. If you review meeting notes, for example, give your agent one instruction: “Pull out every promise and who made it.” Save it, open Try it and paste a few lines of notes. You’ll know right away whether it missed one.',
+      ],
+      button: { label: 'Build my first agent', url: appLink(p, APP_PATHS.newAgent) },
+    }),
 
-  // State-aware nudge (T+2): no provider connected yet.
-  'lifecycle.nudge-provider': (p) => ({
-    subject: 'Connect a model and almyty comes alive',
-    heading: `One step to a working workspace${p.firstName ? `, ${p.firstName}` : ''}`,
-    body: [
-      'Everything in almyty runs on a model provider. Add one and your agents can actually think: OpenAI, Anthropic, Mistral, or a local Ollama, whichever you already use.',
-      'Ollama needs no key at all, so you can be running fully local in under a minute.',
-    ],
-    button: { label: 'Add a model provider', url: p.appUrl },
-    footerNote: 'You are getting almyty setup tips because you signed up recently. Done, or not interested?',
-    unsubscribeUrl: p.unsubscribeUrl,
-    text: `Connect a model provider and almyty comes alive: OpenAI, Anthropic, Mistral, or a keyless local Ollama. Add one: ${p.appUrl}. Unsubscribe: ${p.unsubscribeUrl}`,
-  }),
+  // A verified workspace with a usable model and no successful agent run.
+  'lifecycle.nudge-first-call': (p) =>
+    setupEmail(p, {
+      subject: 'Try your agent on one real example',
+      heading: 'See what it does',
+      body: [
+        'Open your agent, choose Try it and give it a small task. If the answer misses something, change one instruction and try the same example again.',
+      ],
+      button: { label: 'Open my agents', url: appLink(p, APP_PATHS.agents) },
+    }),
 
-  // State-aware nudge (T+2): provider present but no API yet.
-  'lifecycle.nudge-api': (p) => ({
-    subject: 'Turn any API into agent tools on almyty',
-    heading: 'Import an API, get tools for free',
-    body: [
-      'Paste an OpenAPI, GraphQL, SOAP, or Protobuf schema and almyty turns every operation into a typed tool. No code required.',
-      'No schema handy? Load the sample workspace and watch the tools appear.',
-    ],
-    button: { label: 'Import an API', url: p.appUrl },
-    footerNote: 'You are getting almyty setup tips because you signed up recently. Not for you?',
-    unsubscribeUrl: p.unsubscribeUrl,
-    text: `Paste an OpenAPI, GraphQL, SOAP, or Protobuf schema and almyty turns every operation into a typed tool, no code. Import one: ${p.appUrl}. Unsubscribe: ${p.unsubscribeUrl}`,
-  }),
+  // After a first successful run, when no agent that worked has a tool.
+  'lifecycle.nudge-api': (p) =>
+    setupEmail(p, {
+      subject: 'Give your agent a way to look things up',
+      heading: 'Connect one tool',
+      body: [
+        'Pick a question your agent can’t answer from the conversation alone. Connect the system that has the answer and give your agent one lookup it may use. Ask the question again and open the run to see what came back.',
+      ],
+      button: { label: 'Connect a tool', url: appLink(p, APP_PATHS.connectApi) },
+    }),
 
-  // State-aware nudge: api present but no gateway yet.
-  'lifecycle.nudge-gateway': (p) => ({
-    subject: 'Publish a gateway and your tools go live',
-    heading: 'One gateway away from callable tools',
-    body: [
-      'Your tools are generated. A gateway is what serves them: to your agents, over MCP, A2A, UTCP, or an OpenAI-compatible endpoint. Publish one and anything that speaks the protocol can call your tools.',
-      'Pick the tools, name the gateway, and almyty gives you the connection string.',
-    ],
-    button: { label: 'Publish a gateway', url: p.appUrl },
-    footerNote: 'You are getting almyty setup tips because you signed up recently. Not for you?',
-    unsubscribeUrl: p.unsubscribeUrl,
-    text: `Your tools are generated. Publish a gateway to serve them over MCP, A2A, UTCP, or an OpenAI-compatible endpoint: ${p.appUrl}. Unsubscribe: ${p.unsubscribeUrl}`,
-  }),
+  // An agent works and the workspace has no shared (live or built) channel.
+  'lifecycle.nudge-gateway': (p) =>
+    setupEmail(p, {
+      subject: 'Let a teammate try your agent',
+      heading: 'Give it a chat link',
+      body: [
+        'Open the agent’s Channels tab and add a web chat. Choose who can use it, set its limits and share the link. Your teammate can ask a question without opening the builder.',
+      ],
+      button: { label: 'Open my agents', url: appLink(p, APP_PATHS.agents) },
+    }),
 
-  // State-aware nudge: gateway published but no external/first call yet.
-  'lifecycle.nudge-first-call': (p) => ({
-    subject: 'Give Claude your API in one command',
-    heading: 'Make the first call: point an agent at your gateway',
-    body: [
-      'Your gateway is live but nothing has called it yet. The payoff moment is one command away: run <code>claude mcp add</code> with your gateway URL and Claude can use every tool you generated.',
-      "The exact command, with your gateway URL and key, is on the gateway's Integrations tab.",
-    ],
-    button: { label: 'Make your first call', url: p.appUrl },
-    footerNote: 'You are getting almyty setup tips because you signed up recently. Not for you?',
-    unsubscribeUrl: p.unsubscribeUrl,
-    text: `Your gateway is live but nothing has called it. Run claude mcp add with your gateway URL (grab it from the gateway's Integrations tab). Details: ${p.appUrl}. Unsubscribe: ${p.unsubscribeUrl}`,
-  }),
+  // Only for a workspace whose agents run on the starter model and that
+  // has spent some of its allowance.
+  'lifecycle.nudge-provider': (p) =>
+    setupEmail(p, {
+      subject: 'Choose the model for your agent’s next runs',
+      heading: 'Bring your own model',
+      body: [
+        'If you plan to keep using your agent beyond the starter allowance, connect your model provider. Select its model on the agent and rerun a familiar task to check the result.',
+      ],
+      button: { label: 'Connect a model', url: appLink(p, APP_PATHS.connectProvider) },
+    }),
 
-  // Showcase (T+5, still not activated): one concrete ~5-min win + docs.
-  'lifecycle.example-showcase': (p) => ({
-    subject: 'Give Claude your API in about five minutes',
-    heading: 'A concrete five-minute win',
-    body: [
-      'Here is the shortest path from zero to a working agent: take any API you already use, import its schema, publish a gateway, and run <code>claude mcp add</code> against it. Five minutes, no glue code, and Claude can call your API.',
-      'The in-app docs walk the whole path step by step, from schema import to the first call.',
-    ],
-    button: { label: 'Try the five-minute path', url: p.appUrl },
-    footerNote: 'You are getting almyty setup tips because you signed up recently. Not for you?',
-    unsubscribeUrl: p.unsubscribeUrl,
-    text: `Give Claude your API in about five minutes: import a schema, publish a gateway, run claude mcp add. Start: ${p.appUrl}. Unsubscribe: ${p.unsubscribeUrl}`,
-  }),
+  'lifecycle.example-showcase': (p) =>
+    setupEmail(p, {
+      subject: 'The customer says the files will arrive Monday',
+      heading: 'The reminder can wait',
+      body: [
+        'In this onboarding example, the agent picks up the customer’s reply and waits. When the files arrive in Drive, it shows the proposed kickoff invite to the person who can approve it. The walkthrough shows how to give an agent that responsibility.',
+      ],
+      button: { label: 'See the onboarding example', url: ONBOARDING_EXAMPLE_URL },
+    }),
 
-  // Last touch (T+10, still not activated): show range, then stop.
-  'lifecycle.last-touch': (p) => ({
-    subject: 'What people build on almyty (last note)',
-    heading: 'A few things people build on almyty',
-    body: [
-      'Teams use almyty to turn internal APIs into MCP tools their coding agents can call, to wire multi-model agent pipelines with the visual builder, and to run those agents on their own machines with the runner.',
-      'This is the last setup email we will send. If almyty is not the right fit right now, no worries: everything is here when you come back.',
-    ],
-    button: { label: 'See what you can build', url: p.appUrl },
-    footerNote: 'This is the final almyty setup email. Prefer none at all?',
-    unsubscribeUrl: p.unsubscribeUrl,
-    text: `What people build on almyty: internal APIs as MCP tools, multi-model agent pipelines, agents running on their own machines via the runner. This is the last setup email we will send: ${p.appUrl}. Unsubscribe: ${p.unsubscribeUrl}`,
-  }),
+  'lifecycle.last-touch': (p) =>
+    setupEmail(p, {
+      subject: 'Keep this guide for your next idea',
+      heading: 'When you’re ready to build',
+      body: [
+        'Here’s the getting-started guide for the next time you have a job in mind. It walks you from choosing a model to trying your agent. This is the last email in this setup series.',
+      ],
+      button: { label: 'Open the guide', url: DOCS_URL },
+    }),
 
-  // Post-activation congrats (fires ON first successful call, once). The
-  // one lifecycle email that sends AFTER activation: the good moment.
-  'lifecycle.activated-congrats': (p) => ({
-    subject: 'Your first agent call landed on almyty',
-    heading: `Nicely done${p.firstName ? `, ${p.firstName}` : ''}: you are live`,
-    body: [
-      'That was your first successful call through almyty. From here it only gets more useful: add verify panels to catch bad runs, give agents memory so they remember across calls, and use runners to execute on your own machines.',
-      'The in-app docs cover each of these next steps whenever you are ready.',
-    ],
-    button: { label: 'Explore what is next', url: p.appUrl },
-    footerNote: 'You are getting this because you just activated your almyty workspace.',
-    unsubscribeUrl: p.unsubscribeUrl,
-    text: `Your first almyty call landed. Next: verify panels, agent memory, and runners for on-machine execution. Explore: ${p.appUrl}. Unsubscribe: ${p.unsubscribeUrl}`,
-  }),
+  // Once, when the first call or agent run succeeded.
+  'lifecycle.activated-congrats': (p) =>
+    setupEmail(p, {
+      subject: 'Your first almyty call went through',
+      heading: 'Try it with a different input',
+      body: [
+        'Your first call succeeded. Try a case where you already know the answer. Open the result and check what came back before you give someone else access.',
+      ],
+      button: { label: 'Open my workspace', url: appLink(p, APP_PATHS.dashboard) },
+    }),
 };
-
 /** Copy for an unknown template id: whatever title/body the caller passed. */
 export const GENERIC_COPY: EmailCopyFn = (p) => {
   const title = String(p.title || 'Notification from almyty');

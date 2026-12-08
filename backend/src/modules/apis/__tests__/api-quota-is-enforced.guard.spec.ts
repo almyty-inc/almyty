@@ -52,9 +52,6 @@ function insertsApis(src: string): boolean {
 
 /** Files that insert Api rows outside the quota, with the reason. */
 const EXEMPT: Record<string, string> = {
-  // Operator script run by hand against staging to seed a lifecycle
-  // fixture; not reachable from any tenant request.
-  [join('scripts', 'lifecycle-staging-verify.ts')]: 'operator verification script',
 };
 
 /** Every production file that inserts Api rows today. */

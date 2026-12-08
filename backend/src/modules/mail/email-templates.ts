@@ -148,12 +148,27 @@ export function renderBaseLayout(input: BaseLayoutInput): string {
     : '';
 
   const orgLine = input.orgName
-    ? `<p class="am-muted" style="margin: 0 0 4px; font-size: 12px; line-height: 18px; color: ${T.secondary};">${esc(LAYOUT_COPY.sentFor(input.orgName))}</p>`
+    ? `<p class="am-muted" style="margin: 0; font-size: 12px; line-height: 18px; color: ${T.secondary};">${esc(LAYOUT_COPY.sentFor(input.orgName))}</p>`
     : '';
 
   const unsubscribe =
     unsubscribeLink && !input.footerNote
-      ? `<p style="margin: 8px 0 0; font-size: 12px; line-height: 18px;">${unsubscribeLink}</p>`
+      ? `<p style="margin: ${orgLine ? '8px' : '0'} 0 0; font-size: 12px; line-height: 18px;">${unsubscribeLink}</p>`
+      : '';
+
+  // The rule and what sits under it: who it was sent for and the
+  // unsubscribe link. An email with neither ends with its body.
+  const footer =
+    orgLine || unsubscribe
+      ? `
+          <tr>
+            <td style="height: 40px; line-height: 40px; font-size: 0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td class="am-rule am-muted" style="padding: 20px 0 0; border-top: 1px solid ${T.rule}; font-family: ${FONT}; font-size: 12px; line-height: 18px; color: ${T.secondary};">
+              ${orgLine}${unsubscribe}
+            </td>
+          </tr>`
       : '';
 
   return `<!DOCTYPE html>
@@ -194,15 +209,7 @@ export function renderBaseLayout(input: BaseLayoutInput): string {
               </tr>${button}${footerNote}
               </table>
             </td>
-          </tr>
-          <tr>
-            <td style="height: 40px; line-height: 40px; font-size: 0;">&nbsp;</td>
-          </tr>
-          <tr>
-            <td class="am-rule am-muted" style="padding: 20px 0 0; border-top: 1px solid ${T.rule}; font-family: ${FONT}; font-size: 12px; line-height: 18px; color: ${T.secondary};">
-              ${orgLine}<p class="am-muted" style="margin: 0; font-size: 12px; line-height: 18px; color: ${T.secondary};">${esc(LAYOUT_COPY.tagline)}</p>${unsubscribe}
-            </td>
-          </tr>
+          </tr>${footer}
         </table>
       </td>
     </tr>

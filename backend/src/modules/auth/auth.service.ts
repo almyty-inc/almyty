@@ -1029,17 +1029,19 @@ export class AuthService implements OnModuleInit {
 
   /**
    * A reminder to confirm the address, for the lifecycle sweep: a fresh
-   * link through the same verify flow, in the reminder wording. Returns
-   * true only when a mail went out; an account already verified (or gone)
-   * gets nothing, so the sweep never records a reminder it did not send.
+   * link through the same verify flow, in the reminder wording (`final`
+   * for the second and last one). Returns true only when a mail went out;
+   * an account already verified (or gone) gets nothing, so the sweep never
+   * records a reminder it did not send.
    */
-  async sendEmailVerificationReminder(userId: string, unsubscribeUrl?: string): Promise<boolean> {
+  async sendEmailVerificationReminder(userId: string, unsubscribeUrl?: string, final = false): Promise<boolean> {
     const user = await this.userRepository.findOne({ where: { id: userId } });
     if (!user || user.verifiedAt || user.isVerified) return false;
     const token = this.mintEmailVerificationToken(user);
     return this.mailService.sendEmailVerification(user.email, token, user.firstName, {
       reminder: true,
       unsubscribeUrl,
+      final,
     });
   }
 

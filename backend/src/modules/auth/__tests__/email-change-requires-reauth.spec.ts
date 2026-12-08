@@ -90,7 +90,7 @@ describe('changing the login address', () => {
     });
 
     const [verify] = sentTo('N.e.w+tag@gmail.com');
-    expect(verify.subject).toMatch(/Verify your email/);
+    expect(verify.subject).toBe('Confirm your email for almyty');
     const [notice] = sentTo('ada@example.com');
     expect(notice.subject).toBe('Your almyty email address was changed');
     // Nothing verification-shaped went to the old mailbox.
