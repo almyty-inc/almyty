@@ -7,6 +7,7 @@ import { User } from '../../entities/user.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
 import { Agent } from '../../entities/agent.entity';
 import { LlmProvider, keyCheckPassed } from '../../entities/llm-provider.entity';
+import { AuditLog, AuditAction, AuditResource } from '../../entities/audit-log.entity';
 import { AuthService } from '../auth/auth.service';
 import { MailService } from '../mail/mail.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
@@ -49,8 +50,13 @@ export interface NudgeFacts {
   workingAgentHasTool: boolean;
   /** A channel is live or built (shared with people). */
   sharedChannel: boolean;
-  /** No provider of its own, and it has spent some of the starter allowance. */
-  onStarterAllowance: boolean;
+  /**
+   * No working provider of its own, and either it tried to add one (a
+   * provider that failed its key check, or a recorded attempt) or it used
+   * up the starter allowance. Having spent some of the allowance is not
+   * enough.
+   */
+  needsOwnProvider: boolean;
 }
 
 /**
@@ -62,7 +68,7 @@ export function pickStateNudge(f: NudgeFacts): string | null {
   if (!f.agentRun) return f.usableModel ? 'lifecycle.nudge-first-call' : null;
   if (!f.workingAgentHasTool) return 'lifecycle.nudge-api';
   if (!f.sharedChannel) return 'lifecycle.nudge-gateway';
-  if (f.onStarterAllowance) return 'lifecycle.nudge-provider';
+  if (f.needsOwnProvider) return 'lifecycle.nudge-provider';
   return null;
 }
 
@@ -166,6 +172,8 @@ export class LifecycleEmailService {
     private readonly agentRepo: Repository<Agent>,
     @InjectRepository(LlmProvider)
     private readonly providerRepo: Repository<LlmProvider>,
+    @InjectRepository(AuditLog)
+    private readonly auditRepo: Repository<AuditLog>,
     private readonly mailService: MailService,
     private readonly onboardingService: OnboardingService,
     private readonly authService: AuthService,
@@ -460,14 +468,30 @@ export class LifecycleEmailService {
       allowance = await this.starterModels.allowanceFor(organizationId).catch(() => null);
     }
     const starterUsable = active.some((p) => p.starter) && !!allowance && !allowance.exhausted;
+    const starterUsedUp = !!allowance && allowance.exhausted;
 
     return {
       usableModel: ownProvider || starterUsable,
       agentRun: working.length > 0,
       workingAgentHasTool: working.some(agentHasTool),
       sharedChannel: !!steps.channel,
-      onStarterAllowance: !ownProvider && !!allowance && allowance.spentUsd > 0,
+      needsOwnProvider:
+        !ownProvider && (starterUsedUp || (await this.triedOwnProvider(organizationId, providers))),
     };
+  }
+
+  /**
+   * The workspace tried to add a provider of its own: one is saved that has
+   * not passed its key check, or the audit log has a provider being added
+   * (a connect whose check failed removes the row but leaves that entry).
+   * The starter connection is never audited, so it does not count.
+   */
+  private async triedOwnProvider(organizationId: string, providers: Array<Pick<LlmProvider, 'starter'>>): Promise<boolean> {
+    if (providers.some((p) => !p.starter)) return true;
+    const added = await this.auditRepo
+      .count({ where: { organizationId, resourceType: AuditResource.LLM_PROVIDER, action: AuditAction.CREATE } })
+      .catch(() => 0);
+    return added > 0;
   }
 
   private async sendNudge(

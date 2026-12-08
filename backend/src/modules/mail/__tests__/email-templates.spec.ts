@@ -260,11 +260,10 @@ describe('email layout: design system v1', () => {
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(html).toContain('<meta name="color-scheme" content="light dark">');
     expect(html).toContain('role="presentation"');
-    // White page, v1 text / secondary / rule tokens.
+    // White page, v1 text / secondary tokens (the rule: see the footer tests).
     expect(html).toContain('background-color: #FFFFFF');
     expect(html).toContain('color: #141E30');
     expect(html).toContain('color: #5C6980');
-    expect(html).toContain('border-top: 1px solid #E6EBF2');
     // Manrope first, with email-safe fallbacks.
     expect(html).toContain('font-family: Manrope, Arial, Helvetica, sans-serif');
     // The lightning mark from almyty.com and the lowercase wordmark.
@@ -309,10 +308,27 @@ describe('email layout: design system v1', () => {
     }
   });
 
-  it('the footer keeps the org line and the tagline', () => {
+  it('the footer keeps the org line and carries no tagline, in any email', () => {
     const { html } = renderEmailTemplate('approval.pending', params);
     expect(html).toContain('Sent for Acme');
-    expect(html).toContain('almyty: the full-stack platform for AI agents');
+    expect(html).toContain('border-top: 1px solid #E6EBF2');
+    for (const id of Object.keys(EMAIL_COPY)) {
+      const rendered = renderEmailTemplate(id, params);
+      expect(rendered.html).not.toMatch(/full-stack platform/i);
+      expect(rendered.text).not.toMatch(/full-stack platform/i);
+    }
+  });
+
+  it('the account welcome keeps its signature', () => {
+    const { html, text } = renderEmailTemplate('account.welcome', params);
+    expect(html).toContain('The almyty team');
+    expect(text).toContain('The almyty team');
+  });
+
+  it('an email with nothing to put under the rule ends with its body: no rule, no empty footer', () => {
+    expect(renderEmailTemplate('lifecycle.nudge-api', params).html).not.toContain('border-top: 1px solid');
+    const reset = renderEmailTemplate('account.password_reset', { resetUrl: 'https://app.almyty.com/reset?t=1' });
+    expect(reset.html).not.toContain('border-top: 1px solid');
   });
 
   it('a link that is not http(s) or mailto never reaches an href', () => {
