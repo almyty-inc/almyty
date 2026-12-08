@@ -232,7 +232,8 @@ export class MailService {
     to: string,
     verifyToken: string,
     firstName?: string,
-    options: { reminder?: boolean; unsubscribeUrl?: string } = {},
+    /** reminder: the lifecycle wording; final: the second (last) reminder. */
+    options: { reminder?: boolean; unsubscribeUrl?: string; final?: boolean } = {},
   ): Promise<boolean> {
     const baseUrl = process.env.FRONTEND_URL || 'https://app.staging.almyty.com';
     const encodedToken = encodeURIComponent(verifyToken);
@@ -243,6 +244,7 @@ export class MailService {
         verifyUrl,
         firstName,
         unsubscribeUrl: options.unsubscribeUrl,
+        final: options.final === true,
       });
     }
     return this.sendTemplate(to, 'account.verify_email', { verifyUrl, firstName });

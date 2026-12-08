@@ -230,6 +230,9 @@ describe('McpController', () => {
       expect(result.version).toBe('2026-07-28');
       expect(result.supportedVersions).toEqual(['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
       expect(result.server.name).toBe('almyty');
+      expect(result.server.description).toBe(
+        "Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.",
+      );
       expect(result.transports.http).toContain('/mcp');
     });
 

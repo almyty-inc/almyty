@@ -7,6 +7,7 @@ export default {
   scheduling: 'Scheduling',
   'always-on': 'Always on',
   webhooks: 'Webhooks',
+  n8n: 'n8n',
   versioning: 'Versioning & rollback',
   'workflow-separator': { type: 'separator', title: 'Workflow builder' },
   builder: 'Visual builder',

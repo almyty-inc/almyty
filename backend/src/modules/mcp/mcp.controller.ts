@@ -176,7 +176,7 @@ export class McpController {
       server: {
         name: 'almyty',
         version: '1.0.0',
-        description: 'Universal API-to-AI Tool Translation Platform',
+        description: "Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.",
       },
       capabilities: {
         tools: { listChanged: false },

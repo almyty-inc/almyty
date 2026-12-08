@@ -1,3 +1,6 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
 import {
   EMAIL_COPY,
   renderEmailTemplate,
@@ -5,6 +8,7 @@ import {
   hasEmailTemplate,
   escapeHtml,
 } from '../email-templates';
+import { APP_PATHS } from '../email-copy';
 import { NOTIFICATION_EVENT_TYPES } from '../../notifications/notification-types';
 import { MailService } from '../mail.service';
 import { snapshotEnv } from '../../../test/env';
@@ -166,7 +170,7 @@ describe('MailService (template integration, dev mode: no RESEND_API_KEY)', () =
     expect(spy).toHaveBeenCalledTimes(1);
     const args = spy.mock.calls[0][0];
     expect(args.to).toBe('to@example.com');
-    expect(args.subject).toBe('Verify your email for almyty');
+    expect(args.subject).toBe('Confirm your email for almyty');
     expect(args.html).toContain('#1469EC');
     expect(args.text).toContain('https://app.example.com/auth/verify-email?token=t');
   });
@@ -256,11 +260,10 @@ describe('email layout: design system v1', () => {
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(html).toContain('<meta name="color-scheme" content="light dark">');
     expect(html).toContain('role="presentation"');
-    // White page, v1 text / secondary / rule tokens.
+    // White page, v1 text / secondary tokens (the rule: see the footer tests).
     expect(html).toContain('background-color: #FFFFFF');
     expect(html).toContain('color: #141E30');
     expect(html).toContain('color: #5C6980');
-    expect(html).toContain('border-top: 1px solid #E6EBF2');
     // Manrope first, with email-safe fallbacks.
     expect(html).toContain('font-family: Manrope, Arial, Helvetica, sans-serif');
     // The lightning mark from almyty.com and the lowercase wordmark.
@@ -305,10 +308,27 @@ describe('email layout: design system v1', () => {
     }
   });
 
-  it('the footer keeps the org line and the tagline', () => {
+  it('the footer keeps the org line and carries no tagline, in any email', () => {
     const { html } = renderEmailTemplate('approval.pending', params);
     expect(html).toContain('Sent for Acme');
-    expect(html).toContain('almyty: the full-stack platform for AI agents');
+    expect(html).toContain('border-top: 1px solid #E6EBF2');
+    for (const id of Object.keys(EMAIL_COPY)) {
+      const rendered = renderEmailTemplate(id, params);
+      expect(rendered.html).not.toMatch(/full-stack platform/i);
+      expect(rendered.text).not.toMatch(/full-stack platform/i);
+    }
+  });
+
+  it('the account welcome keeps its signature', () => {
+    const { html, text } = renderEmailTemplate('account.welcome', params);
+    expect(html).toContain('The almyty team');
+    expect(text).toContain('The almyty team');
+  });
+
+  it('an email with nothing to put under the rule ends with its body: no rule, no empty footer', () => {
+    expect(renderEmailTemplate('lifecycle.nudge-api', params).html).not.toContain('border-top: 1px solid');
+    const reset = renderEmailTemplate('account.password_reset', { resetUrl: 'https://app.almyty.com/reset?t=1' });
+    expect(reset.html).not.toContain('border-top: 1px solid');
   });
 
   it('a link that is not http(s) or mailto never reaches an href', () => {
@@ -318,19 +338,21 @@ describe('email layout: design system v1', () => {
   });
 
   it('a name in a heading is escaped once, not twice', () => {
-    const { html } = renderEmailTemplate('lifecycle.welcome', { ...params, firstName: "O'Brien <b>" });
-    expect(html).toContain('Welcome to almyty, O&#x27;Brien &lt;b&gt;');
+    const { html } = renderEmailTemplate('invite.received', { ...params, organizationName: "O'Brien <b>" });
+    expect(html).toContain('Join O&#x27;Brien &lt;b&gt; on almyty');
     expect(html).not.toContain('&amp;#x27;');
   });
 
-  it('the verification reminder is the verify email marked as a reminder, with a fresh link and an unsubscribe', () => {
-    const reminder = renderEmailTemplate('account.verify_email_reminder', params);
+  it('the verification reminders carry the fresh link and an unsubscribe; the verify email does not', () => {
     const verify = renderEmailTemplate('account.verify_email', params);
-    expect(reminder.subject).toBe(`Reminder: ${verify.subject}`);
-    expect(reminder.html).toContain('Reminder: Verify your email address');
-    expect(reminder.html).toContain(`href="${params.verifyUrl}"`);
-    expect(reminder.html).toContain(`href="${params.unsubscribeUrl}"`);
-    expect(reminder.text).toContain(params.verifyUrl);
+    for (const final of [false, true]) {
+      const reminder = renderEmailTemplate('account.verify_email_reminder', { ...params, final });
+      expect(reminder.subject).not.toBe(verify.subject);
+      expect(reminder.html).toContain(`href="${params.verifyUrl}"`);
+      expect(reminder.html).toContain(`href="${params.unsubscribeUrl}"`);
+      expect(reminder.text).toContain(params.verifyUrl);
+    }
+    expect(verify.html).not.toContain('Unsubscribe');
   });
 
   it('copy and layout are separate: copy entries carry no colours', () => {
@@ -377,8 +399,187 @@ describe('MailService verification reminder', () => {
       unsubscribeUrl: 'https://app.example.com/lifecycle/unsubscribe?token=x',
     });
     const args = spy.mock.calls[0][0];
-    expect(args.subject).toBe('Reminder: Verify your email for almyty');
+    expect(args.subject).toBe('Your almyty confirmation link');
     expect(args.text).toContain('https://app.example.com/auth/verify-email?token=tok');
     expect(args.html).toContain('href="https://app.example.com/lifecycle/unsubscribe?token=x"');
+  });
+
+  it('final: the second reminder goes out in the last-reminder wording', async () => {
+    const service = new MailService();
+    const spy = jest.spyOn(service, 'send');
+    await service.sendEmailVerification('u@example.com', 'tok', 'Ada', {
+      reminder: true,
+      final: true,
+      unsubscribeUrl: 'https://app.example.com/lifecycle/unsubscribe?token=x',
+    });
+    expect(spy.mock.calls[0][0].subject).toBe('One last reminder to confirm your almyty email');
+  });
+});
+
+/**
+ * The signup and setup-series copy, line for line as the copywriter
+ * delivered it, and the page each button opens.
+ */
+describe('signup and setup-series copy', () => {
+  const p = {
+    appUrl: 'https://app.example.com',
+    unsubscribeUrl: 'https://app.example.com/lifecycle/unsubscribe?token=u1.sig',
+    verifyUrl: 'https://app.example.com/auth/verify-email?token=t',
+    dashboardUrl: 'https://app.example.com/dashboard',
+    organizationName: 'Acme',
+    firstName: 'Ada',
+  };
+  const SETUP_FOOTER = 'You’re receiving setup tips for your almyty account.';
+  const EXPIRY = 'This link expires in seven days.';
+
+  const cases: Array<{
+    id: string;
+    params?: Record<string, any>;
+    subject: string;
+    heading: string;
+    body: string;
+    button: [string, string];
+    footer: string;
+    unsubscribe: boolean;
+  }> = [
+    {
+      id: 'account.verify_email',
+      subject: 'Confirm your email for almyty',
+      heading: 'Is this the right address?',
+      body: 'Confirm this address to finish setting up your almyty account.',
+      button: ['Confirm my email', p.verifyUrl],
+      footer: `${EXPIRY} If you didn’t sign up, you can ignore this email.`,
+      unsubscribe: false,
+    },
+    {
+      id: 'account.verify_email_reminder',
+      subject: 'Your almyty confirmation link',
+      heading: 'Finish confirming your email',
+      body: 'Here’s a fresh link for the almyty account you started yesterday.',
+      button: ['Confirm my email', p.verifyUrl],
+      footer: EXPIRY,
+      unsubscribe: true,
+    },
+    {
+      id: 'account.verify_email_reminder',
+      params: { final: true },
+      subject: 'One last reminder to confirm your almyty email',
+      heading: 'Still want to try almyty?',
+      body: 'You can confirm your address below. This is the last confirmation reminder.',
+      button: ['Confirm my email', p.verifyUrl],
+      footer: EXPIRY,
+      unsubscribe: true,
+    },
+    {
+      id: 'account.welcome',
+      subject: 'Your almyty workspace is ready',
+      heading: 'Welcome to almyty',
+      body: 'Your workspace is where you build agents and decide which tools they can use. Open it whenever you’re ready to make your first one.',
+      button: ['Open my workspace', 'https://app.example.com/dashboard'],
+      footer: 'The almyty team',
+      unsubscribe: false,
+    },
+    {
+      id: 'lifecycle.welcome',
+      subject: 'Give your first agent a small job',
+      heading: 'What do you find yourself doing twice?',
+      body: 'Start with something you already know how to check. If you review meeting notes, for example, give your agent one instruction: “Pull out every promise and who made it.” Save it, open Try it and paste a few lines of notes. You’ll know right away whether it missed one.',
+      button: ['Build my first agent', 'https://app.example.com/agents/new'],
+      footer: SETUP_FOOTER,
+      unsubscribe: true,
+    },
+    {
+      id: 'lifecycle.nudge-first-call',
+      subject: 'Try your agent on one real example',
+      heading: 'See what it does',
+      body: 'Open your agent, choose Try it and give it a small task. If the answer misses something, change one instruction and try the same example again.',
+      button: ['Open my agents', 'https://app.example.com/agents'],
+      footer: SETUP_FOOTER,
+      unsubscribe: true,
+    },
+    {
+      id: 'lifecycle.nudge-api',
+      subject: 'Give your agent a way to look things up',
+      heading: 'Connect one tool',
+      body: 'Pick a question your agent can’t answer from the conversation alone. Connect the system that has the answer and give your agent one lookup it may use. Ask the question again and open the run to see what came back.',
+      button: ['Connect a tool', 'https://app.example.com/apis/new'],
+      footer: SETUP_FOOTER,
+      unsubscribe: true,
+    },
+    {
+      id: 'lifecycle.nudge-gateway',
+      subject: 'Let a teammate try your agent',
+      heading: 'Give it a chat link',
+      body: 'Open the agent’s Channels tab and add a web chat. Choose who can use it, set its limits and share the link. Your teammate can ask a question without opening the builder.',
+      button: ['Open my agents', 'https://app.example.com/agents'],
+      footer: SETUP_FOOTER,
+      unsubscribe: true,
+    },
+    {
+      id: 'lifecycle.nudge-provider',
+      subject: 'Choose the model for your agent’s next runs',
+      heading: 'Bring your own model',
+      body: 'If you plan to keep using your agent beyond the starter allowance, connect your model provider. Select its model on the agent and rerun a familiar task to check the result.',
+      button: ['Connect a model', 'https://app.example.com/models/providers/new'],
+      footer: SETUP_FOOTER,
+      unsubscribe: true,
+    },
+    {
+      id: 'lifecycle.example-showcase',
+      subject: 'The customer says the files will arrive Monday',
+      heading: 'The reminder can wait',
+      body: 'In this onboarding example, the agent picks up the customer’s reply and waits. When the files arrive in Drive, it shows the proposed kickoff invite to the person who can approve it. The walkthrough shows how to give an agent that responsibility.',
+      button: ['See the onboarding example', 'https://docs.almyty.com/tutorials/customer-onboarding'],
+      footer: SETUP_FOOTER,
+      unsubscribe: true,
+    },
+    {
+      id: 'lifecycle.last-touch',
+      subject: 'Keep this guide for your next idea',
+      heading: 'When you’re ready to build',
+      body: 'Here’s the getting-started guide for the next time you have a job in mind. It walks you from choosing a model to trying your agent. This is the last email in this setup series.',
+      button: ['Open the guide', 'https://docs.almyty.com/'],
+      footer: SETUP_FOOTER,
+      unsubscribe: true,
+    },
+    {
+      id: 'lifecycle.activated-congrats',
+      subject: 'Your first almyty call went through',
+      heading: 'Try it with a different input',
+      body: 'Your first call succeeded. Try a case where you already know the answer. Open the result and check what came back before you give someone else access.',
+      button: ['Open my workspace', 'https://app.example.com/dashboard'],
+      footer: SETUP_FOOTER,
+      unsubscribe: true,
+    },
+  ];
+
+  it('covers every variant: three confirm emails, the account welcome and eight setup emails', () => {
+    expect(cases).toHaveLength(12);
+  });
+
+  it.each(cases.map((c) => [`${c.id}${c.params?.final ? ' (final)' : ''}`, c] as const))('%s', (_name, c) => {
+    const copy = EMAIL_COPY[c.id]({ ...p, ...(c.params ?? {}) });
+    expect(copy.subject).toBe(c.subject);
+    expect(copy.heading).toBe(c.heading);
+    expect(copy.body).toEqual([c.body]);
+    expect(copy.button).toEqual({ label: c.button[0], url: c.button[1] });
+    expect(copy.footerNote).toBe(c.footer);
+    expect(copy.unsubscribeUrl).toBe(c.unsubscribe ? p.unsubscribeUrl : undefined);
+
+    // Plain text: the same words, then "<button>: <url>", then the footer and its link.
+    const rendered = renderEmailTemplate(c.id, { ...p, ...(c.params ?? {}) });
+    const expected = [c.body, `${c.button[0]}: ${c.button[1]}`, c.footer, c.unsubscribe ? `Unsubscribe: ${p.unsubscribeUrl}` : '']
+      .filter(Boolean)
+      .join(' ');
+    expect(rendered.text).toBe(expected);
+    expect(rendered.subject).toBe(c.subject);
+    expect(rendered.html).toContain(`href="${c.button[1]}"`);
+  });
+
+  it('every app button opens a page the frontend routes', () => {
+    const app = readFileSync(join(__dirname, '../../../../../frontend/src/App.tsx'), 'utf8');
+    for (const path of Object.values(APP_PATHS)) {
+      expect(app).toContain(`<Route path="${path}"`);
+    }
   });
 });
