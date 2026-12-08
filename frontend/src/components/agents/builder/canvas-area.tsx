@@ -11,8 +11,8 @@ import {
   Panel,
   type Node,
   type Edge,
-  type NodeChange,
-  type EdgeChange,
+  type OnNodesChange,
+  type OnEdgesChange,
   type Connection,
   type ReactFlowInstance,
 } from '@xyflow/react'
@@ -30,8 +30,8 @@ import { cn } from '@/lib/utils'
 export interface CanvasAreaProps {
   nodes: Node[]
   edges: Edge[]
-  onNodesChange: (changes: NodeChange<Node>[]) => void
-  onEdgesChange: (changes: EdgeChange<Edge>[]) => void
+  onNodesChange: OnNodesChange<Node>
+  onEdgesChange: OnEdgesChange<Edge>
   onConnect: (connection: Connection) => void
   onNodeClick: (event: React.MouseEvent, node: Node) => void
   onPaneClick: () => void
