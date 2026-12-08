@@ -1,0 +1,76 @@
+# Run an agent from n8n
+
+The almyty node for n8n runs one of your agents as a step in an n8n workflow. You pass it input from an earlier step, pick the agent, and use its answer, or its run status, in the next step.
+
+## Install
+
+In n8n, open **Settings → Community nodes**, choose **Install**, and enter `@almyty/n8n-nodes-almyty`.
+
+A self-hosted n8n without that page can install it from the n8n user folder instead:
+
+```bash
+cd ~/.n8n/nodes
+npm install @almyty/n8n-nodes-almyty
+```
+
+Restart n8n afterwards. The node shows up as **almyty** in the node panel.
+
+## Connect it to almyty
+
+Create an **almyty API** credential in n8n:
+
+| Field | What to put in it |
+|-------|-------------------|
+| **Base URL** | `https://api.almyty.com`. Change it only if you run almyty yourself; then use your own API address. |
+| **API Key** | A key from almyty: **Settings → API keys → Create**. A key works in the organization it was created in, so create it in the organization whose agents you want to run. |
+| **App URL** | Optional. Where people open almyty in the browser, used for links to runs. Left empty, it is worked out from the base URL (`api.almyty.com` becomes `app.almyty.com`). |
+
+n8n checks the key when you save the credential by listing your agents.
+
+## Run an agent
+
+The node has one action, **Run Agent**.
+
+| Field | What it does |
+|-------|--------------|
+| **Agent Name or ID** | The agent to run, picked from your organization's agents. |
+| **Input Type** | **Text** (the default): one text, what you ask the agent to do. **Fields** or **JSON**: named values the agent's steps can read one by one. |
+| **Input** | Shown for Text. What you ask the agent to do. Use an expression to pass data from earlier steps. |
+| **Fields** / **JSON** | Shown for Fields or JSON. A list of names and values, or one JSON object whose keys are the names. |
+| **Wait for Result** | On (the default): wait for the agent's answer. Off: start the agent and carry on straight away. Workflow agents always answer in one call, so this applies to autonomous agents. |
+| **If the Run Needs a Person** | Shown while Wait for Result is on. What the step does when an autonomous agent stops for an approval or for more input: **Return the Status Now** (the default), **Keep Waiting**, or **Resume a Wait Node**. |
+| **Max Wait (Seconds)** | How long the step waits for the answer: default 300, at most 86400 (24 hours). It only stops the waiting; the run may carry on in almyty. |
+
+With Input Type set to Text, an autonomous agent gets your input as its task, and a workflow agent gets it as `input.message`, which its steps read as `{{input.message}}`. With Fields, a workflow agent's steps read each field by name, like `{{input.amount}}`.
+
+## What comes out
+
+**Finished:** the run ID, the status `completed`, the agent's `output`, its `cost` in US dollars and `durationMs`.
+
+```json
+{
+  "runId": "38561140-581b-4024-936b-8feec08ba9c7",
+  "status": "completed",
+  "output": "The capital of Croatia is Zagreb.",
+  "cost": 0.001438,
+  "durationMs": 764
+}
+```
+
+**Waiting for a person:** when the agent stops for an approval or for more input, the step does not fail. With **Return the Status Now** you get the status `waiting_approval` or `waiting_input`, the run ID and `runUrl`, a link to the run in almyty where someone can approve or answer. With **Keep Waiting**, the step checks the run every 10 seconds until it ends or Max Wait runs out.
+
+**Still running:** when Max Wait runs out, or Wait for Result is off, you get the run ID, the status `running` and `runUrl`. The agent keeps working in almyty. Running the node again starts a new run; it does not pick up the old one.
+
+**Failed:** the step fails with the run's own error message, for runs that failed, were cancelled or timed out. With n8n's **On Error → Continue** setting, the item goes on instead, carrying `status`, `error`, `runId` and `runUrl`.
+
+## Pause the workflow until a person answers
+
+When someone may take hours or days to approve, set **If the Run Needs a Person** to **Resume a Wait Node** and add n8n's **Wait** node right after the almyty step, with **Resume** set to On Webhook Call and **HTTP Method** set to POST. The almyty step ends at once, the workflow pauses in the Wait node, and almyty sends the result to it when the run ends. The Wait node outputs the result under `body`; check `body.status` with an **If** node when the next steps need a completed run.
+
+almyty sends results only to public addresses, so a self-hosted n8n needs a public `WEBHOOK_URL`. The [node's README](https://github.com/almyty-inc/almyty/tree/master/packages/n8n-nodes-almyty#pause-the-workflow-with-a-wait-node) has the full Wait node settings, retries and an example workflow to paste into n8n.
+
+## Related
+
+- [Autonomous agents](/agents/autonomous): agents that work on a task until it is done
+- [Approvals](/approvals): what a person sees when an agent waits for them
+- [Webhooks](/agents/webhooks): tell another system when a run ends
