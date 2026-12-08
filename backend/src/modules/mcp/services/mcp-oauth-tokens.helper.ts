@@ -15,7 +15,7 @@ import { OAuthAccessToken } from '../../../entities/oauth-access-token.entity';
 import { OAuthClient } from '../../../entities/oauth-client.entity';
 import { User } from '../../../entities/user.entity';
 import { hasEffectiveMembership } from '../../../common/authorization/membership';
-import { findGatewayClient, hashValue, verifyClientAuth } from './mcp-oauth-helpers.helper';
+import { findConnectorClient, findGatewayClient, hashValue, verifyClientAuth } from './mcp-oauth-helpers.helper';
 
 const ACCESS_TOKEN_LIFETIME_SECONDS = 3600;
 const REFRESH_TOKEN_LIFETIME_SECONDS = 30 * 24 * 3600;
@@ -35,6 +35,8 @@ export interface TokenValidationResult {
   gatewayId?: string;
   organizationId?: string;
   scope?: string;
+  /** RFC 8707 audience the token was issued for. */
+  resource?: string | null;
 }
 
 /**
@@ -82,6 +84,13 @@ export class McpOAuthTokensHelper {
     return !!user && user.isActive && hasEffectiveMembership(user.organizationMemberships, organizationId);
   }
 
+  /**
+   * `connectorResource` is set by the connector authorization server
+   * (mcp-connector-oauth.controller.ts), which has no gateway in its URL:
+   * the client is then a connector client and the code is the one bound to
+   * that resource (`{base}/mcp`), whatever organization's gateway it names.
+   * Left out, everything is looked up on `gatewayId` exactly as before.
+   */
   async exchangeCode(
     codeValue: string,
     clientId: string,
@@ -90,8 +99,11 @@ export class McpOAuthTokensHelper {
     gatewayId: string,
     clientSecret?: string,
     resource?: string,
+    connectorResource?: string,
   ): Promise<TokenResponse> {
-    const client = await findGatewayClient(this.oauthClientRepository, clientId, gatewayId);
+    const client = connectorResource
+      ? await findConnectorClient(this.oauthClientRepository, clientId)
+      : await findGatewayClient(this.oauthClientRepository, clientId, gatewayId);
     if (!client) {
       throw new UnauthorizedException('Invalid client');
     }
@@ -100,7 +112,9 @@ export class McpOAuthTokensHelper {
     const codeHash = hashValue(codeValue);
 
     const authCode = await this.oauthCodeRepository.findOne({
-      where: { codeHash, clientId, gatewayId },
+      where: connectorResource
+        ? { codeHash, clientId, resource: connectorResource }
+        : { codeHash, clientId, gatewayId },
     });
 
     if (!authCode) {
@@ -218,8 +232,11 @@ export class McpOAuthTokensHelper {
     clientId: string,
     gatewayId: string,
     clientSecret?: string,
+    connectorResource?: string,
   ): Promise<TokenResponse> {
-    const client = await findGatewayClient(this.oauthClientRepository, clientId, gatewayId);
+    const client = connectorResource
+      ? await findConnectorClient(this.oauthClientRepository, clientId)
+      : await findGatewayClient(this.oauthClientRepository, clientId, gatewayId);
     if (!client) {
       throw new UnauthorizedException('Invalid client');
     }
@@ -228,7 +245,9 @@ export class McpOAuthTokensHelper {
     const tokenHash = hashValue(refreshTokenValue);
 
     const existingToken = await this.oauthTokenRepository.findOne({
-      where: { tokenHash, clientId, gatewayId, tokenType: 'refresh' },
+      where: connectorResource
+        ? { tokenHash, clientId, resource: connectorResource, tokenType: 'refresh' }
+        : { tokenHash, clientId, gatewayId, tokenType: 'refresh' },
     });
 
     if (!existingToken) {
@@ -309,6 +328,7 @@ export class McpOAuthTokensHelper {
       gatewayId: token.gatewayId,
       organizationId: token.organizationId,
       scope: token.scope,
+      resource: token.resource ?? null,
     };
   }
 
@@ -317,8 +337,11 @@ export class McpOAuthTokensHelper {
     clientId: string,
     gatewayId: string,
     clientSecret?: string,
+    connectorResource?: string,
   ): Promise<void> {
-    const client = await findGatewayClient(this.oauthClientRepository, clientId, gatewayId);
+    const client = connectorResource
+      ? await findConnectorClient(this.oauthClientRepository, clientId)
+      : await findGatewayClient(this.oauthClientRepository, clientId, gatewayId);
     if (!client) {
       return;
     }
@@ -327,7 +350,9 @@ export class McpOAuthTokensHelper {
     const tokenHash = hashValue(tokenValue);
 
     const token = await this.oauthTokenRepository.findOne({
-      where: { tokenHash, clientId, gatewayId },
+      where: connectorResource
+        ? { tokenHash, clientId, resource: connectorResource }
+        : { tokenHash, clientId, gatewayId },
     });
 
     if (!token) {

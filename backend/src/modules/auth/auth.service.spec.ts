@@ -635,6 +635,69 @@ describe('AuthService', () => {
           .rejects.toThrow(ForbiddenException);
       });
     });
+
+    // A self-hosted install with no mail provider cannot deliver the
+    // verification link, so its first account would never sign in. Only
+    // that first account, on an empty users table, is confirmed at creation;
+    // an install that can send mail (almyty's own) never takes this path.
+    describe('install without outbound email', () => {
+      let txQuery: jest.Mock;
+      let txCount: jest.Mock;
+
+      function withUserCount(count: number) {
+        txQuery = jest.fn().mockResolvedValue([]);
+        txCount = jest.fn().mockResolvedValue(count);
+        const original = (userRepository as any).manager.transaction;
+        (userRepository as any).manager.transaction = jest.fn(async (cb: any) =>
+          original(async (m: any) => cb({ ...m, query: txQuery, count: txCount })),
+        );
+      }
+
+      function capturedUser(): any {
+        const calls = userRepository.create.mock.calls as any[];
+        return calls[calls.length - 1][0];
+      }
+
+      it('confirms the first account on an empty install and mails nothing', async () => {
+        mailService.isConfigured = jest.fn().mockReturnValue(false);
+        withUserCount(0);
+        mockSuccessfulRegistration();
+        const verifySpy = jest.spyOn(service, 'requestEmailVerification');
+
+        const result = await service.register(createUserDto);
+
+        expect(result.verificationRequired).toBe(false);
+        expect(capturedUser().isVerified).toBe(true);
+        expect(capturedUser().verifiedAt).toBeInstanceOf(Date);
+        expect(verifySpy).not.toHaveBeenCalled();
+        expect(txQuery).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock($1)', [expect.any(Number)]);
+      });
+
+      it('still requires confirmation for every later account', async () => {
+        mailService.isConfigured = jest.fn().mockReturnValue(false);
+        withUserCount(1);
+        mockSuccessfulRegistration();
+
+        const result = await service.register(createUserDto);
+
+        expect(result.verificationRequired).toBe(true);
+        expect(capturedUser().isVerified).toBe(false);
+      });
+
+      it('never applies when email is configured, even on an empty install', async () => {
+        mailService.isConfigured = jest.fn().mockReturnValue(true);
+        withUserCount(0);
+        mockSuccessfulRegistration();
+        const verifySpy = jest.spyOn(service, 'requestEmailVerification');
+
+        const result = await service.register(createUserDto);
+
+        expect(result.verificationRequired).toBe(true);
+        expect(capturedUser().isVerified).toBe(false);
+        expect(verifySpy).toHaveBeenCalledWith('user-123');
+        expect(txCount).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe('login', () => {
@@ -1644,6 +1707,44 @@ describe('AuthService email verification', () => {
 
       expect(result.alreadyVerified).toBe(true);
       expect(mail.sendEmailVerification).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('sendEmailVerificationReminder (lifecycle sweep)', () => {
+    it('mints a fresh verify-flow token and sends it in the reminder wording', async () => {
+      const { svc, userRepo, jwt, mail } = makeDirect();
+      userRepo.findOne.mockResolvedValue({ id: 'u1', email: 'a@example.com', firstName: 'Ada', isVerified: false, verifiedAt: null });
+
+      const sent = await svc.sendEmailVerificationReminder('u1', 'https://app.example.com/lifecycle/unsubscribe?token=x');
+
+      expect(sent).toBe(true);
+      expect(jwt.sign).toHaveBeenCalledWith(
+        { sub: 'u1', email: 'a@example.com', purpose: 'email_verify' },
+        { expiresIn: '7d', audience: 'almyty-email-verify' },
+      );
+      expect(mail.sendEmailVerification).toHaveBeenCalledWith('a@example.com', 'signed-token', 'Ada', {
+        reminder: true,
+        unsubscribeUrl: 'https://app.example.com/lifecycle/unsubscribe?token=x',
+        final: false,
+      });
+    });
+
+    it('sends nothing, and says so, once the account is verified or gone', async () => {
+      const { svc, userRepo, mail } = makeDirect();
+      userRepo.findOne.mockResolvedValueOnce({ id: 'u1', email: 'a@example.com', verifiedAt: new Date() });
+      expect(await svc.sendEmailVerificationReminder('u1')).toBe(false);
+      userRepo.findOne.mockResolvedValueOnce({ id: 'u1', email: 'a@example.com', isVerified: true, verifiedAt: null });
+      expect(await svc.sendEmailVerificationReminder('u1')).toBe(false);
+      userRepo.findOne.mockResolvedValueOnce(null);
+      expect(await svc.sendEmailVerificationReminder('u1')).toBe(false);
+      expect(mail.sendEmailVerification).not.toHaveBeenCalled();
+    });
+
+    it('reports a failed send so the sweep does not record it', async () => {
+      const { svc, userRepo, mail } = makeDirect();
+      userRepo.findOne.mockResolvedValue({ id: 'u1', email: 'a@example.com', isVerified: false, verifiedAt: null });
+      mail.sendEmailVerification.mockResolvedValue(false);
+      expect(await svc.sendEmailVerificationReminder('u1')).toBe(false);
     });
   });
 

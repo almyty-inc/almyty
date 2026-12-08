@@ -16,6 +16,7 @@ import { Response } from 'express';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Public } from '../../common/decorators/public.decorator';
+import { secureCookies } from '../../common/security/insecure-http';
 import { ReferralsService } from './referrals.service';
 import { REFERRAL_COOKIE, REFERRAL_COOKIE_MAX_AGE_MS, clientIpOf } from './referrals.constants';
 
@@ -99,7 +100,7 @@ export class ReferralsController {
     if (code) {
       res.cookie(REFERRAL_COOKIE, code.code, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
+        secure: secureCookies(),
         sameSite: 'lax',
         path: '/',
         maxAge: REFERRAL_COOKIE_MAX_AGE_MS,

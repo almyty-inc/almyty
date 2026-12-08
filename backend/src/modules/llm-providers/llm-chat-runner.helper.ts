@@ -48,6 +48,8 @@ import { assertModelAllowed } from './allowed-models';
 import { connectFieldErrors, preferredBinding, providerProfile } from './provider-profile';
 import { MessageAttachmentResolver } from './message-attachments.resolver';
 import { OutputLimitResolver } from './output-limit';
+import { StarterModelService } from './starter-model.service';
+import { allowanceUsedMessage } from './starter-model.config';
 import { type ActingAs, type ExecutionPrincipal, asPrincipal, userPrincipal } from '../../common/authorization/execution-access.service';
 
 /**
@@ -75,6 +77,9 @@ export class LlmChatRunnerHelper {
     // The model card's output limit for a call that names none. Optional
     // for hand-built specs; the module wires it.
     @Optional() private readonly outputLimits?: OutputLimitResolver,
+    // The starter connection's gate and spend (starter-model.service.ts).
+    // Optional for hand-built specs; the module wires it.
+    @Optional() private readonly starter?: StarterModelService,
   ) {}
 
   /**
@@ -203,6 +208,31 @@ export class LlmChatRunnerHelper {
   }
 
   /**
+   * Refuse a call on the starter connection the organization may not make
+   * (starter-model.service.ts). Shared with the streaming path.
+   * `countRate: false` for a check ahead of the call that counts.
+   */
+  async assertStarterUsable(provider: LlmProvider, opts: { countRate?: boolean } = {}): Promise<void> {
+    if (!provider?.starter || !this.starter) return;
+    await this.starter.assertUsable(provider, opts);
+  }
+
+  /**
+   * Count a call on the starter connection against the organization's
+   * allowance. The call that spends the last of it takes the starter's
+   * models out of the lists, with the reason in plain words, as an account
+   * out of credits does (the readiness rule). Shared with the streaming path.
+   */
+  async recordStarterSpend(provider: LlmProvider, usd: number | undefined): Promise<void> {
+    if (!provider?.starter || !this.starter) return;
+    const usedUp = await this.starter.recordSpend(provider, usd);
+    if (usedUp && this.router && provider.organizationId) {
+      const cfg = this.starter.config();
+      void this.router.markProviderOutOfCredits(provider.organizationId, provider.id, allowanceUsedMessage(cfg?.allowanceUsd ?? 0));
+    }
+  }
+
+  /**
    * The request with the files its messages refer to resolved for this
    * provider and model (message-attachments.resolver.ts). Shared with the
    * streaming path, which dispatches without callWithRetries.
@@ -233,6 +263,8 @@ export class LlmChatRunnerHelper {
     // health check path.
     await this.envelopeCrypto.warmOrg(provider.organizationId);
     await this.resolveProviderSecrets(provider, principal ?? (session?.userId ? { id: session.userId } : undefined));
+    // The starter connection (almyty's key): on, verified owner, allowance left, under its rate.
+    await this.assertStarterUsable(provider);
 
     // Settle the model once, up front. Provider implementations never
     // guess: when neither the request nor the provider names one, the
@@ -264,6 +296,7 @@ export class LlmChatRunnerHelper {
         );
 
         const response = await this.withCallTimeout(callPromise, callTimeout);
+        await this.recordStarterSpend(provider, response?.cost);
         return response;
 
       } catch (error) {

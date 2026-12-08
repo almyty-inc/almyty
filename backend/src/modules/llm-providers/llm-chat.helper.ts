@@ -108,6 +108,9 @@ export class LlmChatHelper {
         ? await this.providers.getProvider(providerId, organizationId, true, principal)
         : await this.runner.headProviderForRoute(organizationId, request, principal);
 
+      // The starter connection says why it refuses (allowance used up, email
+      // not verified) before the health gate would only say "not healthy".
+      if (!request.routing) await this.runner.assertStarterUsable?.(provider, { countRate: false });
       if (!provider.isHealthy && !request.routing) {
         throw new BadRequestException(LLM_HEALTH_GATE_MESSAGE);
       }
@@ -356,12 +359,14 @@ export class LlmChatHelper {
       // private provider -- or any private one, when no user is known --
       // is not found, and so is a team provider outside the principal's team.
       const provider = routed ? routed.provider : await this.providers.getProvider(providerId as string, organizationId, true, principal);
+      // The starter connection says why it refuses (allowance used up, email
+      // not verified) before the health gate would only say "not healthy".
+      await this.runner.assertStarterUsable?.(provider, { countRate: false });
       if (routed) {
         request = { ...request, model: routed.candidate.vendorModelId, routing: undefined };
       } else if (!provider.isHealthy) {
         throw new BadRequestException(LLM_HEALTH_GATE_MESSAGE);
       }
-
       // Determine if the provider supports streaming
       // Every type whose dispatch has a streaming implementation. A type
       // absent here falls back to a non-streaming call rather than
@@ -487,6 +492,8 @@ export class LlmChatHelper {
       // non-streaming call: a team or private connection behind the
       // provider is used only for whom it is scoped to.
       await this.runner.resolveProviderSecrets(provider, principal);
+      // This call counts toward the starter connection's per-minute limit.
+      await this.runner.assertStarterUsable?.(provider);
 
       if (profile && preferredBinding(profile).protocol === 'chat_completions') {
         response = await callOpenAIStream(provider, request, session, tools, startTime, costFn, onChunk);
@@ -517,6 +524,8 @@ export class LlmChatHelper {
       // shape every total adds up (common/money.ts).
       if (streamCharge) response.charge = streamCharge;
       response.costs = chargeCosts(streamCharge ?? { amount: response.cost || 0, currency: 'USD' });
+      // A call on the starter connection counts against the organization's allowance.
+      await this.runner.recordStarterSpend?.(provider, response.cost);
       // Save final message to database
       const message = this.messageRepository.create({
         conversationId: session.id,

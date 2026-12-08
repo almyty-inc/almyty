@@ -4,11 +4,9 @@ import { Job, Queue } from 'bull';
 
 import { LifecycleEmailService } from './lifecycle-email.service';
 
-export const LIFECYCLE_EMAIL_QUEUE = 'lifecycle-email';
+import { LIFECYCLE_EMAIL_QUEUE, LIFECYCLE_NUDGE_SWEEP_JOB, LIFECYCLE_WELCOME_JOB } from './lifecycle-queue';
 
-/** Job names on the lifecycle queue. */
-export const LIFECYCLE_WELCOME_JOB = 'welcome';
-export const LIFECYCLE_NUDGE_SWEEP_JOB = 'nudge-sweep';
+export { LIFECYCLE_EMAIL_QUEUE, LIFECYCLE_NUDGE_SWEEP_JOB, LIFECYCLE_WELCOME_JOB } from './lifecycle-queue';
 
 /**
  * Stable jobId for the repeatable sweep registration so restarts don't

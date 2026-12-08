@@ -34,17 +34,25 @@ describe('the "Control almyty via MCP" page matches the management MCP', () => {
     expect([...new Set(listed)].sort()).toEqual([...names].sort());
   });
 
-  it('gives the management address, /<org>/almyty, wherever it says how to connect', () => {
-    // The system gateway is created at endpoint /almyty and served by the
-    // unified endpoint at /:orgSlug/:resourceSlug.
-    expect(fs.readFileSync(path.join(BACKEND, 'gateways', 'gateway-init.helper.ts'), 'utf8')).toContain("endpoint: '/almyty'");
+  it('gives the connector address, /mcp, wherever it says how to connect', () => {
+    // A connector OAuth token on POST /mcp is served the management tools
+    // (McpController -> AlmytyMcpService), and the root discovery points there.
+    const controller = fs.readFileSync(path.join(BACKEND, 'mcp', 'mcp.controller.ts'), 'utf8');
+    expect(controller).toContain('this.almytyMcpService.handleJsonRpc');
     const connect = PAGE.slice(PAGE.indexOf('## Connect your assistant'), PAGE.indexOf('## What your assistant can do'));
-    expect(connect).toContain('https://api.almyty.com/<org>/almyty');
+    expect(connect).toContain('https://api.almyty.com/mcp');
     const configured = [
       ...PAGE.matchAll(/claude mcp add almyty[^\n]*?(https:\/\/\S+)/g),
       ...PAGE.matchAll(/"url":\s*"(https:\/\/[^"]+)"/g),
     ].map((m) => m[1]);
     expect(configured.length).toBeGreaterThan(0);
-    expect(configured.filter((url) => url !== 'https://api.almyty.com/<org>/almyty')).toEqual([]);
+    expect(configured.filter((url) => url !== 'https://api.almyty.com/mcp')).toEqual([]);
+  });
+
+  it('still names the per-organization address, /<org>/almyty, which serves the same tools', () => {
+    // The system gateway is created at endpoint /almyty and served by the
+    // unified endpoint at /:orgSlug/:resourceSlug.
+    expect(fs.readFileSync(path.join(BACKEND, 'gateways', 'gateway-init.helper.ts'), 'utf8')).toContain("endpoint: '/almyty'");
+    expect(PAGE).toContain('https://api.almyty.com/<org>/almyty');
   });
 });

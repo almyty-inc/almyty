@@ -21,6 +21,8 @@ import { workflowIssues, type BuilderIssue, type GraphNode, type GraphEdge } fro
 import { VisibilityField, type VisibilityValue } from '@/components/ui/visibility-field'
 import { Button } from '@/components/ui/button'
 import { isPrivateReferenceRefusal, privateToolsAmong, referencedToolIds } from '@/components/agents/builder/private-tools'
+import { asProviderList, useModelCards, useProviderList } from '@/components/model-picker'
+import { starterDefault } from '@/lib/starter-model'
 
 import { agentsApi, toolsApi } from '@/lib/api'
 import { captureEvent } from '@/lib/analytics'
@@ -90,6 +92,24 @@ export function AgentBuilderPage() {
   const [nameError, setNameError] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const orgRunLimits = useOrgRunLimits()
+
+  // A new agent in an organization with no connection of its own starts on
+  // the starter model (almyty's, with a free allowance), so it can be saved
+  // and run at once. Once: a model the person picks or clears stays.
+  const providersQuery = useProviderList()
+  const cardsQuery = useModelCards()
+  const [starterApplied, setStarterApplied] = useState(false)
+  useEffect(() => {
+    if (isEditing || starterApplied || !providersQuery.data || !cardsQuery.data) return
+    const start = starterDefault(asProviderList(providersQuery.data), cardsQuery.data)
+    if (!start) return
+    setStarterApplied(true)
+    setAgentModels((current) => {
+      const main = current.roles.find((r) => r.purpose === 'main')
+      if (!main || main.providerId || main.model || main.routing) return current
+      return { ...current, roles: current.roles.map((r) => (r === main ? { ...r, providerId: start.providerId, model: start.model } : r)) }
+    })
+  }, [isEditing, starterApplied, providersQuery.data, cardsQuery.data])
 
   // ── Pipeline state (nodes, edges, undo/redo, CRUD) ─────────────────────
   const pipeline = useAgentPipeline()

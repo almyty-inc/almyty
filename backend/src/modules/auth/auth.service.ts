@@ -24,7 +24,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import {
   LIFECYCLE_EMAIL_QUEUE,
   LIFECYCLE_WELCOME_JOB,
-} from '../lifecycle/lifecycle-email.processor';
+} from '../lifecycle/lifecycle-queue';
 import { AuditAction, AuditResource } from '../../entities/audit-log.entity';
 import { CaptchaService } from './captcha.service';
 import { normalizeEmail, isDisposableEmail } from './email-normalization';
@@ -85,8 +85,15 @@ export interface AuthTokens {
 }
 
 /**
+ * Advisory lock key held while a sign-up on a mail-less install checks for
+ * an empty users table, so two simultaneous first sign-ups cannot both be
+ * confirmed. Arbitrary, fixed, used nowhere else.
+ */
+export const FIRST_ACCOUNT_LOCK_KEY = 726_410_001;
+/**
  * What sign-up answers: never a session, and whether the address still
- * needs confirming (false only for an AUTO_VERIFY_EMAIL_DOMAIN address).
+ * needs confirming (false for an AUTO_VERIFY_EMAIL_DOMAIN address, and for
+ * the first account on an install that cannot send mail).
  */
 export interface Registration {
   email: string;
@@ -138,6 +145,12 @@ export class AuthService implements OnModuleInit {
       this.logger.warn(
         `${AUTO_VERIFY_EMAIL_DOMAIN_ENV}=${domain}: new accounts on exactly this domain skip email verification. ` +
           'For test environments only; never set it in production.',
+      );
+    }
+    if (this.mailService?.isConfigured?.() === false) {
+      this.logger.warn(
+        'Outbound email is not configured (no RESEND_API_KEY): the first account registered on an empty install ' +
+          'is confirmed without a verification email; later sign-ups cannot confirm until mail is set up.',
       );
     }
   }
@@ -215,9 +228,24 @@ export class AuthService implements OnModuleInit {
     // commit, or the DB rolls them all back.
     let savedUser: User;
     let savedOrganizationId: string;
-    const autoVerified = isOnAutoVerifyDomain(createUserDto.email, autoVerifyEmailDomain());
+    let autoVerified = isOnAutoVerifyDomain(createUserDto.email, autoVerifyEmailDomain());
+    // An install with no mail provider (a self-host without RESEND_API_KEY)
+    // can never deliver a verification link, so its very first account
+    // would be locked out for good. That one account, on an empty users
+    // table, is confirmed at creation. Every later sign-up still needs the
+    // link (an admin sets up mail or invites them), and an install that can
+    // send mail, almyty's own included, never takes this path. An unknown
+    // answer counts as configured, so nothing is ever skipped by accident.
+    const mailConfigured = this.mailService?.isConfigured?.() ?? true;
+    let firstAccountOnMaillessInstall = false;
     try {
       ({ savedUser, savedOrganizationId } = await this.userRepository.manager.transaction(async (tx) => {
+      if (!autoVerified && !mailConfigured) {
+        // Serialize concurrent first sign-ups so only one sees an empty table.
+        await tx.query('SELECT pg_advisory_xact_lock($1)', [FIRST_ACCOUNT_LOCK_KEY]);
+        firstAccountOnMaillessInstall = (await tx.count(User)) === 0;
+        autoVerified = firstAccountOnMaillessInstall;
+      }
       // Create user inside the transaction
       const user = tx.create(User, {
         email: createUserDto.email,
@@ -284,6 +312,12 @@ export class AuthService implements OnModuleInit {
         throw new BadRequestException('User with this email already exists');
       }
       throw err;
+    }
+    if (firstAccountOnMaillessInstall) {
+      this.logger.warn(
+        `Outbound email is not configured (no RESEND_API_KEY) and this is the first account on the install: ` +
+          `${savedUser.email} was confirmed without a verification email. Later sign-ups still need one.`,
+      );
     }
 
     // Referral attribution (outside the transaction, additive): a failure
@@ -991,6 +1025,24 @@ export class AuthService implements OnModuleInit {
     // unverified account as for one that gets a mail, or the delivery time
     // is the oracle the neutral message was meant to remove.
     this.mailService.sendEmailVerification(user.email, token, user.firstName).catch(() => {});
+  }
+
+  /**
+   * A reminder to confirm the address, for the lifecycle sweep: a fresh
+   * link through the same verify flow, in the reminder wording (`final`
+   * for the second and last one). Returns true only when a mail went out;
+   * an account already verified (or gone) gets nothing, so the sweep never
+   * records a reminder it did not send.
+   */
+  async sendEmailVerificationReminder(userId: string, unsubscribeUrl?: string, final = false): Promise<boolean> {
+    const user = await this.userRepository.findOne({ where: { id: userId } });
+    if (!user || user.verifiedAt || user.isVerified) return false;
+    const token = this.mintEmailVerificationToken(user);
+    return this.mailService.sendEmailVerification(user.email, token, user.firstName, {
+      reminder: true,
+      unsubscribeUrl,
+      final,
+    });
   }
 
   /**

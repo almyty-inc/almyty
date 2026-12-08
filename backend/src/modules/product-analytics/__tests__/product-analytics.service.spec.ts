@@ -185,6 +185,27 @@ describe('ProductAnalyticsService', () => {
       });
     });
 
+    it('fires for a run on the starter model, and says so (docs/models.md, "Starter model")', async () => {
+      const { service, agents } = setup({
+        agent: { models: { strategy: 'single', roles: [{ key: 'main', purpose: 'main', kind: 'model', providerId: 'starter-1', model: 'claude-haiku-5-5' }] } },
+      });
+      (agents as any).manager = { query: jest.fn(async () => [{ id: 'starter-1', starter: true }]) };
+      await service.runSucceeded({ agentId: 'agent-1', userId: USER_ID });
+
+      const events = sentEvents(fetchMock);
+      expect(events).toHaveLength(1);
+      expect(events[0].body).toMatchObject({ event: FIRST_RUN_SUCCEEDED_EVENT, distinct_id: USER_ID, properties: { starter_model: true } });
+    });
+
+    it('a run on a connection of the organization\'s own is not counted as the starter model', async () => {
+      const { service, agents } = setup({
+        agent: { models: { strategy: 'single', roles: [{ key: 'main', purpose: 'main', kind: 'model', providerId: 'own-1', model: 'gpt-5' }] } },
+      });
+      (agents as any).manager = { query: jest.fn(async () => [{ id: 'starter-1', starter: true }, { id: 'own-1', starter: false }]) };
+      await service.runSucceeded({ agentId: 'agent-1', userId: USER_ID });
+      expect(sentEvents(fetchMock)[0].body.properties.starter_model).toBe(false);
+    });
+
     it('sends it once across concurrent and later runs', async () => {
       const { service } = setup();
       await Promise.all([

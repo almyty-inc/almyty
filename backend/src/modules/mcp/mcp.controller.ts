@@ -8,13 +8,16 @@ import {
   HttpException,
   HttpStatus,
   Get,
+  Delete,
 } from '@nestjs/common';
 import { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { McpService } from './mcp.service';
+import { AlmytyMcpService } from './almyty-mcp.service';
+import { McpRootAuthGuard } from './mcp-root-auth.guard';
+import type { ConnectorIdentity } from './services/mcp-connector-auth.service';
+import { assertOAuthScope } from './services/mcp-oauth-scope';
 import { serveSubscriptionListen } from './core/mcp-listen';
 import {
   enterMcpRequest,
@@ -27,15 +30,27 @@ import {
 import { mcpProtocolSettings } from './core/mcp-settings';
 import { setProtocolContext } from '../../common/interceptors/protocol-context';
 
-// Every authenticated route here carries RolesGuard AND an explicit @Roles.
-// The guard alone is inert: RolesGuard returns true when neither @Roles nor
-// @Permissions is present, so the decorator is the gate. This surface used to
-// be JwtAuthGuard-only, which meant a `viewer` -- whose whole permission set
-// is ['read', 'connections:read'] -- could POST /mcp with method
-// 'tools/call' and execute any tool in the org: reaching the third-party
-// APIs those tools front, with the org's stored credentials, on the org's
-// bill. The roles chosen mirror the dashboard equivalent,
-// tools.controller.ts, which gates list, read and execute alike at member+.
+/** 405 for GET and DELETE: only POST carries MCP here, as on a gateway. */
+function methodNotAllowed(req: any, res: Response): Response {
+  res.setHeader('Allow', 'POST');
+  return res.status(405).json({
+    jsonrpc: '2.0',
+    id: null,
+    error: { code: -32600, message: `${req.method} is not supported on this MCP endpoint; use POST` },
+  });
+}
+
+// Every authenticated route here carries RolesGuard (inside McpRootAuthGuard,
+// for sessions and API keys) AND an explicit @Roles. RolesGuard alone is
+// inert: it returns true when neither @Roles nor @Permissions is present, so
+// the decorator is the gate. This surface used to be JwtAuthGuard-only, which
+// meant a `viewer` -- whose whole permission set is ['read',
+// 'connections:read'] -- could POST /mcp with method 'tools/call' and execute
+// any tool in the org: reaching the third-party APIs those tools front, with
+// the org's stored credentials, on the org's bill. The roles chosen mirror
+// the dashboard equivalent, tools.controller.ts, which gates list, read and
+// execute alike at member+. A connector OAuth token is not a session: it
+// reaches the management tools, which check the user's permission per tool.
 // /health and /.well-known/mcp stay unauthenticated on purpose.
 //
 // The per-method REST routes that used to sit here (/mcp/tools/list,
@@ -46,22 +61,30 @@ import { setProtocolContext } from '../../common/interceptors/protocol-context';
 export class McpController {
   constructor(
     private readonly mcpService: McpService,
+    private readonly almytyMcpService: AlmytyMcpService,
   ) {}
 
   /**
    * The gateway-less org MCP endpoint (the stdio proxy's upstream when no
    * gateway is configured). Same core, same HTTP rules as a tenant gateway.
+   *
+   * It is also the connector: the one URL a user adds to a chat app. An
+   * MCP OAuth token for `/mcp` (mcp-connector-oauth.controller.ts) reaches
+   * the organization chosen at consent, and that organization's management
+   * tools, the ones `/{org}/almyty` serves. Sessions and API keys reach the
+   * org's tools as before. McpRootAuthGuard decides which.
    */
   @Post()
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(McpRootAuthGuard)
   @Roles('member', 'admin', 'owner')
   async handleMcp(
     @Request() req,
     @Body() body: any,
     @Res() res: Response,
   ): Promise<Response> {
-    const organizationId = req.user?.currentOrganizationId;
-    const userId = req.user?.id;
+    const connector: ConnectorIdentity | undefined = req.mcpConnector;
+    const organizationId = connector ? connector.organizationId : req.user?.currentOrganizationId;
+    const userId = connector ? connector.userId : req.user?.id;
 
     if (!organizationId) {
       throw new HttpException('Organization context required', HttpStatus.BAD_REQUEST);
@@ -80,6 +103,10 @@ export class McpController {
     }
     enterMcpRequest(resolution.ctx);
 
+    // A connector token holds the scopes the user consented to, checked
+    // the way the system gateway checks them.
+    if (connector) assertOAuthScope(connector.gateway.type, connector.auth, body);
+
     // The org-wide surface has no tool-set channel, so a listen stream here
     // acknowledges nothing and only keeps alive.
     if (resolution.ctx.era === 'modern' && body?.method === 'subscriptions/listen' && body.id !== undefined) {
@@ -94,12 +121,32 @@ export class McpController {
       return res;
     }
 
-    const result = await this.mcpService.handleJsonRpcMessage(body, organizationId, userId, undefined, resolution.ctx);
+    const result = connector
+      ? await this.almytyMcpService.handleJsonRpc(body, organizationId, userId, resolution.ctx)
+      : await this.mcpService.handleJsonRpcMessage(body, organizationId, userId, undefined, resolution.ctx);
     recordMcpRequest(req, resolution.ctx, body, mcpOutcomeOf(result));
     if (result === null) return res.status(202).end();
     return res.status(mcpHttpStatusOf(resolution.ctx, result)).json(result);
   }
 
+  /**
+   * There is no server-to-client stream (GET) and no session to end
+   * (DELETE): 405, as on a gateway. Behind the same gate, so a client that
+   * opens with a GET and no credential still gets the sign-in challenge.
+   */
+  @Get()
+  @UseGuards(McpRootAuthGuard)
+  @Roles('member', 'admin', 'owner')
+  streamNotSupported(@Request() req, @Res() res: Response): Response {
+    return methodNotAllowed(req, res);
+  }
+
+  @Delete()
+  @UseGuards(McpRootAuthGuard)
+  @Roles('member', 'admin', 'owner')
+  sessionNotSupported(@Request() req, @Res() res: Response): Response {
+    return methodNotAllowed(req, res);
+  }
   // Health check for MCP service
   @Get('/health')
   async health(): Promise<any> {
@@ -129,7 +176,7 @@ export class McpController {
       server: {
         name: 'almyty',
         version: '1.0.0',
-        description: 'Universal API-to-AI Tool Translation Platform',
+        description: "Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.",
       },
       capabilities: {
         tools: { listChanged: false },

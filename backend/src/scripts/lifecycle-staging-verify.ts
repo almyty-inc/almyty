@@ -58,7 +58,7 @@ process.env.LIFECYCLE_SHOWCASE_DAY = process.env.LIFECYCLE_SHOWCASE_DAY ?? '5';
 process.env.LIFECYCLE_LAST_TOUCH_DAY = process.env.LIFECYCLE_LAST_TOUCH_DAY ?? '10';
 process.env.LIFECYCLE_SWEEP_LOOKBACK_DAYS = process.env.LIFECYCLE_SWEEP_LOOKBACK_DAYS ?? '11';
 
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 
 import { NestFactory } from '@nestjs/core';
 import { DataSource, Repository } from 'typeorm';
@@ -77,15 +77,11 @@ import {
   LlmProviderType,
   LlmProviderStatus,
 } from '../entities/llm-provider.entity';
-import { Api, ApiType, ApiStatus } from '../entities/api.entity';
-import {
-  Gateway,
-  GatewayKind,
-  GatewayType,
-  GatewayStatus,
-} from '../entities/gateway.entity';
+import { Api } from '../entities/api.entity';
+import { Gateway } from '../entities/gateway.entity';
 import { GatewayTool } from '../entities/gateway-tool.entity';
-import { Tool, ToolType, ToolStatus } from '../entities/tool.entity';
+import { Tool } from '../entities/tool.entity';
+import { Agent } from '../entities/agent.entity';
 import { RequestLog } from '../entities/request-log.entity';
 import { LifecycleEmailService } from '../modules/lifecycle/lifecycle-email.service';
 import { OnboardingService } from '../modules/onboarding/onboarding.service';
@@ -155,36 +151,36 @@ const TEMPLATE_EXPECT: Record<
   { subject: string; markers: string[] }
 > = {
   'lifecycle.welcome': {
-    subject: 'Your first agent is minutes away on almyty',
-    markers: ['Welcome to almyty', 'Open your dashboard'],
+    subject: 'Give your first agent a small job',
+    markers: ['What do you find yourself doing twice?', 'Build my first agent', '/agents/new'],
   },
   'lifecycle.nudge-provider': {
-    subject: 'Connect a model and almyty comes alive',
-    markers: ['Add a model provider', 'Ollama'],
+    subject: 'model for your agent',
+    markers: ['Bring your own model', 'Connect a model', '/models/providers/new'],
   },
   'lifecycle.nudge-api': {
-    subject: 'Turn any API into agent tools on almyty',
-    markers: ['Import an API', 'OpenAPI'],
+    subject: 'Give your agent a way to look things up',
+    markers: ['Connect one tool', 'Connect a tool', '/apis/new'],
   },
   'lifecycle.nudge-gateway': {
-    subject: 'Publish a gateway and your tools go live',
-    markers: ['Publish a gateway', 'callable tools'],
+    subject: 'Let a teammate try your agent',
+    markers: ['Give it a chat link', 'Open my agents', '/agents"'],
   },
   'lifecycle.nudge-first-call': {
-    subject: 'Give Claude your API in one command',
-    markers: ['Make your first call', 'claude mcp add'],
+    subject: 'Try your agent on one real example',
+    markers: ['See what it does', 'Open my agents', '/agents"'],
   },
   'lifecycle.example-showcase': {
-    subject: 'Give Claude your API in about five minutes',
-    markers: ['Try the five-minute path', 'five-minute'],
+    subject: 'The customer says the files will arrive Monday',
+    markers: ['The reminder can wait', 'See the onboarding example', 'https://docs.almyty.com/tutorials/customer-onboarding'],
   },
   'lifecycle.last-touch': {
-    subject: 'What people build on almyty (last note)',
-    markers: ['See what you can build', 'final almyty setup email'],
+    subject: 'Keep this guide for your next idea',
+    markers: ['Open the guide', 'last email in this setup series', 'https://docs.almyty.com/'],
   },
   'lifecycle.activated-congrats': {
-    subject: 'Your first agent call landed on almyty',
-    markers: ['you are live', 'Explore what is next'],
+    subject: 'Your first almyty call went through',
+    markers: ['Try it with a different input', 'Open my workspace', '/dashboard'],
   },
 };
 
@@ -403,6 +399,7 @@ interface Repos {
   gatewayTools: Repository<GatewayTool>;
   tools: Repository<Tool>;
   logs: Repository<RequestLog>;
+  agents: Repository<Agent>;
 }
 
 function rand(): string {
@@ -461,66 +458,32 @@ async function seedUser(
   return { user, org };
 }
 
-/** provider step: an LlmProvider for the org with status != ERROR. */
+/** A usable model: a provider of the org's own whose key check passed. */
 async function seedProvider(r: Repos, orgId: string): Promise<void> {
   await r.providers.save(
     r.providers.create({
       name: `lc-test-provider-${rand()}`,
       type: LlmProviderType.OPENAI,
-      status: LlmProviderStatus.ACTIVE, // any non-ERROR status counts
+      status: LlmProviderStatus.ACTIVE,
+      isHealthy: true,
+      lastHealthCheckAt: new Date(),
       organizationId: orgId,
       configuration: { model: 'gpt-4o-mini' },
     }),
   );
 }
 
-/** api step: any Api for the org. */
-async function seedApi(r: Repos, orgId: string): Promise<void> {
-  await r.apis.save(
-    r.apis.create({
-      name: `lc-test-api-${rand()}`,
-      type: ApiType.HTTP,
-      status: ApiStatus.ACTIVE,
+/** An agent with one successful run, with or without a tool. */
+async function seedWorkingAgent(r: Repos, orgId: string, userId: string, withTool: boolean): Promise<void> {
+  await r.agents.save(
+    r.agents.create({
+      name: `lc-test-agent-${rand()}`,
       organizationId: orgId,
-      baseUrl: 'https://example.com',
-    } as any),
-  );
-}
-
-/**
- * gateway step: a non-system Gateway for the org with >= 1 tool linked
- * via a gateway_tools join row. Onboarding's hasGatewayWithTool inner-
- * joins gw.tools and filters gw.isSystem = false.
- */
-async function seedGatewayWithTool(r: Repos, orgId: string): Promise<void> {
-  const tool = await r.tools.save(
-    r.tools.create({
-      name: `lc-test-tool-${rand()}`,
-      type: ToolType.FUNCTION,
-      status: ToolStatus.ACTIVE,
-      organizationId: orgId,
-    }) as Tool,
-  );
-
-  const suffix = rand();
-  const gateway = await r.gateways.save(
-    r.gateways.create({
-      name: `lc-test-gw-${suffix}`,
-      kind: GatewayKind.TOOL,
-      type: GatewayType.MCP,
-      status: GatewayStatus.ACTIVE,
-      organizationId: orgId,
-      endpoint: `/gateways/lc-test-gw-${suffix}`,
-      configuration: {},
-      isSystem: false,
-    }) as Gateway,
-  );
-
-  await r.gatewayTools.save(
-    r.gatewayTools.create({
-      gatewayId: gateway.id,
-      toolId: tool.id,
-      isActive: true,
+      createdBy: userId,
+      pipeline: { nodes: [], edges: [] },
+      toolIds: withTool ? [randomUUID()] : [],
+      totalExecutions: 1,
+      successfulExecutions: 1,
     }),
   );
 }
@@ -586,6 +549,7 @@ async function main(): Promise<void> {
     gatewayTools: ds.getRepository(GatewayTool),
     tools: ds.getRepository(Tool),
     logs: ds.getRepository(RequestLog),
+    agents: ds.getRepository(Agent),
   };
   const lifecycle = app.get(LifecycleEmailService);
   const onboarding = app.get(OnboardingService);
@@ -689,127 +653,66 @@ async function main(): Promise<void> {
       });
     }
 
-    // 2) nudge-provider (3d old, no provider) → stateNudge ────────────────────
-    {
-      const email = aliasFor(base, 'nudge-provider');
-      const { user, org } = await seedUser(r, 'nudge-provider', email, 3);
-      const steps = (await onboarding.getState(org.id, user.id)).steps;
-      await lifecycle.runNudgeSweep();
-      const st = await lifecycleState(r, user.id);
-      const { localRender, resend } = await verifySend(
-        user.id,
-        email,
-        'lifecycle.nudge-provider',
-      );
-      record({
-        scenario: 'nudge-provider',
-        email,
-        logic: {
-          status: !!st.stateNudge && steps.provider === false ? 'pass' : 'fail',
-          detail:
-            `stateNudge=${st.stateNudge ?? 'unset'}, provider-step=${steps.provider} ` +
-            `(expected lifecycle.nudge-provider)`,
-        },
-        localRender,
-        resend,
-      });
-    }
-
-    // 3) nudge-api (3d, has provider, no api) → stateNudge ────────────────────
-    {
-      const email = aliasFor(base, 'nudge-api');
-      const { user, org } = await seedUser(r, 'nudge-api', email, 3);
-      await seedProvider(r, org.id);
-      const steps = (await onboarding.getState(org.id, user.id)).steps;
-      await lifecycle.runNudgeSweep();
-      const st = await lifecycleState(r, user.id);
-      const { localRender, resend } = await verifySend(
-        user.id,
-        email,
-        'lifecycle.nudge-api',
-      );
-      record({
-        scenario: 'nudge-api',
-        email,
-        logic: {
-          status:
-            !!st.stateNudge && steps.provider === true && steps.api === false
-              ? 'pass'
-              : 'fail',
-          detail:
-            `stateNudge=${st.stateNudge ?? 'unset'}, provider=${steps.provider} ` +
-            `api=${steps.api} (expected lifecycle.nudge-api)`,
-        },
-        localRender,
-        resend,
-      });
-    }
-
-    // 4) nudge-gateway (3d, has api, no gateway) → stateNudge ─────────────────
-    {
-      const email = aliasFor(base, 'nudge-gateway');
-      const { user, org } = await seedUser(r, 'nudge-gateway', email, 3);
-      await seedProvider(r, org.id);
-      await seedApi(r, org.id);
-      const steps = (await onboarding.getState(org.id, user.id)).steps;
-      await lifecycle.runNudgeSweep();
-      const st = await lifecycleState(r, user.id);
-      const { localRender, resend } = await verifySend(
-        user.id,
-        email,
-        'lifecycle.nudge-gateway',
-      );
-      record({
-        scenario: 'nudge-gateway',
-        email,
-        logic: {
-          status:
-            !!st.stateNudge && steps.api === true && steps.gateway === false
-              ? 'pass'
-              : 'fail',
-          detail:
-            `stateNudge=${st.stateNudge ?? 'unset'}, api=${steps.api} ` +
-            `gateway=${steps.gateway} (expected lifecycle.nudge-gateway)`,
-        },
-        localRender,
-        resend,
-      });
-    }
-
-    // 5) nudge-first-call (3d, gateway+tool, no RequestLog) → stateNudge ──────
-    {
-      const email = aliasFor(base, 'nudge-first-call');
-      const { user, org } = await seedUser(r, 'nudge-first-call', email, 3);
-      await seedProvider(r, org.id);
-      await seedApi(r, org.id);
-      await seedGatewayWithTool(r, org.id);
-      const steps = (await onboarding.getState(org.id, user.id)).steps;
-      await lifecycle.runNudgeSweep();
-      const st = await lifecycleState(r, user.id);
-      const { localRender, resend } = await verifySend(
-        user.id,
-        email,
-        'lifecycle.nudge-first-call',
-      );
-      record({
+    // 2-4) the state nudge (pickStateNudge). The provider nudge needs the
+    // starter feature switched on and a shipped channel; the unit specs
+    // cover it, this harness does not seed it.
+    // Scenarios after a run start with the congrats already sent (an
+    // activated workspace hears that first).
+    const congratsDone = { activatedCongrats: new Date().toISOString(), activated: new Date().toISOString() };
+    const stateNudges: Array<{
+      scenario: Scenario;
+      template: string;
+      prefs?: Record<string, any>;
+      seed: (orgId: string, userId: string) => Promise<void>;
+    }> = [
+      {
+        // A usable model, no successful run.
         scenario: 'nudge-first-call',
+        template: 'lifecycle.nudge-first-call',
+        seed: (orgId) => seedProvider(r, orgId),
+      },
+      {
+        // A run, and the agent has no tool.
+        scenario: 'nudge-api',
+        template: 'lifecycle.nudge-api',
+        prefs: congratsDone,
+        seed: async (orgId, userId) => {
+          await seedProvider(r, orgId);
+          await seedWorkingAgent(r, orgId, userId, false);
+        },
+      },
+      {
+        // A run, a tool, no shared channel.
+        scenario: 'nudge-gateway',
+        template: 'lifecycle.nudge-gateway',
+        prefs: congratsDone,
+        seed: async (orgId, userId) => {
+          await seedProvider(r, orgId);
+          await seedWorkingAgent(r, orgId, userId, true);
+        },
+      },
+    ];
+    for (const s of stateNudges) {
+      const email = aliasFor(base, s.scenario);
+      const { user, org } = await seedUser(r, s.scenario, email, 3, s.prefs);
+      await s.seed(org.id, user.id);
+      await lifecycle.runNudgeSweep();
+      const st = await lifecycleState(r, user.id);
+      // Which email went out: its subject, read before verifySend drains the buffer.
+      const sentSubject = mail.getRecentSends().filter((m) => m.to === email).pop()?.subject;
+      const wantSubject = renderEmailTemplate(s.template, {}).subject;
+      const { localRender, resend } = await verifySend(user.id, email, s.template);
+      record({
+        scenario: s.scenario,
         email,
         logic: {
-          status:
-            !!st.stateNudge &&
-            steps.gateway === true &&
-            steps.first_call === false
-              ? 'pass'
-              : 'fail',
-          detail:
-            `stateNudge=${st.stateNudge ?? 'unset'}, gateway=${steps.gateway} ` +
-            `first_call=${steps.first_call} (expected lifecycle.nudge-first-call)`,
+          status: st.stateNudge && sentSubject === wantSubject ? 'pass' : 'fail',
+          detail: `stateNudge=${st.stateNudge ?? 'unset'}, sent "${sentSubject ?? 'nothing'}" (expected ${s.template})`,
         },
         localRender,
         resend,
       });
     }
-
     // 6) showcase (6d old, not activated) → showcase ─────────────────────────
     {
       const email = aliasFor(base, 'showcase');
@@ -1066,6 +969,8 @@ async function teardown(r: Repos, quiet: boolean): Promise<CleanupCounts> {
          RETURNING id`,
       [orgIds],
     );
+    // agents (seeded for the state-nudge scenarios).
+    await del(`DELETE FROM agents WHERE "organizationId" = ANY($1::uuid[]) RETURNING id`, [orgIds]);
     // gateway_tools join rows for these orgs' gateways.
     await del(
       `DELETE FROM gateway_tools

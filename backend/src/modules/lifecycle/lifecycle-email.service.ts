@@ -1,33 +1,89 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Not, IsNull, Repository } from 'typeorm';
 
 import { User } from '../../entities/user.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
+import { Agent } from '../../entities/agent.entity';
+import { LlmProvider, keyCheckPassed } from '../../entities/llm-provider.entity';
+import { AuditLog, AuditAction, AuditResource } from '../../entities/audit-log.entity';
+import { AuthService } from '../auth/auth.service';
 import { MailService } from '../mail/mail.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
+import { isOwnAgent } from '../onboarding/real-activation';
+import { StarterModelService, type StarterAllowance } from '../llm-providers/starter-model.service';
 
 /**
  * New-signup activation lifecycle emails.
  *
  * Catches the "signed up, never came back" segment: a welcome email on
- * email verification, then a state-aware activation cadence tied to real
- * onboarding progress, plus a post-activation congrats. Everything here
- * is an operator/growth tool (the instance operator emailing their own
- * signups), so it lives in the Apache core and is strictly guardrailed:
+ * email verification, then a state-aware cadence tied to what the
+ * workspace actually has, plus a congrats once something worked.
+ * Everything here is an operator/growth tool (the instance operator
+ * emailing their own signups), so it lives in the Apache core and is
+ * strictly guardrailed:
  *
- *   - verified-only (unverified signups are likely bots),
+ *   - activation emails are verified-only (unverified signups are likely
+ *     bots); the one thing an unverified account gets is a reminder to
+ *     confirm its address, at +1 and +3 days, never more than those two,
+ *     and none once it is verified,
  *   - per-user opt-out honored on every send,
  *   - every email type deduped via preferences.lifecycle,
  *   - at most one email per user per sweep,
- *   - nudges stop the instant a user activates (first_call true); the
- *     one exception is the good-moment congrats, which fires ON activation,
+ *   - one state nudge per user, ever (pickStateNudge says which),
+ *   - the showcase and last touch stop the instant the workspace activates
+ *     (a successful call or agent run); the congrats fires ON activation,
  *   - the feature is opt-in (see LIFECYCLE_EMAILS_ENABLED below).
  *
  * Dedupe / opt-out state lives in the existing `user.preferences` JSON
  * column under `preferences.lifecycle` — no new table, no migration.
  */
+
+/** What the state nudge is chosen from (LifecycleEmailService.nudgeFacts). */
+export interface NudgeFacts {
+  /** An own provider whose key check passed, or the starter connection with allowance left. */
+  usableModel: boolean;
+  /** Some agent the workspace built has a successful run. */
+  agentRun: boolean;
+  /** One of those working agents may use a tool. */
+  workingAgentHasTool: boolean;
+  /** A channel is live or built (shared with people). */
+  sharedChannel: boolean;
+  /**
+   * No working provider of its own, and either it tried to add one (a
+   * provider that failed its key check, or a recorded attempt) or it used
+   * up the starter allowance. Having spent some of the allowance is not
+   * enough.
+   */
+  needsOwnProvider: boolean;
+}
+
+/**
+ * The state nudge for a workspace, first eligible in order: try the agent
+ * (first-call), give it a tool (api), share it on a channel (gateway),
+ * bring your own model (provider). Null: none fits, nothing is sent.
+ */
+export function pickStateNudge(f: NudgeFacts): string | null {
+  if (!f.agentRun) return f.usableModel ? 'lifecycle.nudge-first-call' : null;
+  if (!f.workingAgentHasTool) return 'lifecycle.nudge-api';
+  if (!f.sharedChannel) return 'lifecycle.nudge-gateway';
+  if (f.needsOwnProvider) return 'lifecycle.nudge-provider';
+  return null;
+}
+
+/** Tool step types in a workflow pipeline. */
+const TOOL_NODE_TYPES = new Set(['tool_call', 'code']);
+
+/**
+ * An agent may use a tool: one picked on it, an API it may use, or (a
+ * workflow) a tool or code step.
+ */
+export function agentHasTool(agent: Pick<Agent, 'toolIds' | 'agentConfig' | 'pipeline'>): boolean {
+  if (agent.toolIds?.length) return true;
+  if (agent.agentConfig?.apiIds?.length) return true;
+  return !!agent.pipeline?.nodes?.some((n) => TOOL_NODE_TYPES.has(n.type));
+}
 
 /** Default app URL used in CTAs when APP_URL / FRONTEND_URL are unset. */
 export const DEFAULT_APP_URL = 'https://app.almyty.com';
@@ -53,11 +109,11 @@ function envDay(name: string, fallback: number): number {
   return Number.isInteger(n) && n >= 0 ? n : fallback;
 }
 
-/** State-aware nudge (provider/api/gateway/first_call): T+2d. */
+/** The state nudge (first-call / api / gateway / provider, pickStateNudge): T+2d. */
 export const STATE_NUDGE_DAY = envDay('LIFECYCLE_STATE_NUDGE_DAY', 2);
-/** "Give claude your api" concrete showcase: T+5d. */
+/** The onboarding example (lifecycle.example-showcase): T+5d. */
 export const SHOWCASE_DAY = envDay('LIFECYCLE_SHOWCASE_DAY', 5);
-/** Last touch ("here's what people build", then stop): T+10d. */
+/** Last touch (the getting-started guide, then stop): T+10d. */
 export const LAST_TOUCH_DAY = envDay('LIFECYCLE_LAST_TOUCH_DAY', 10);
 
 /**
@@ -69,10 +125,28 @@ export const LAST_TOUCH_DAY = envDay('LIFECYCLE_LAST_TOUCH_DAY', 10);
  */
 export const SWEEP_LOOKBACK_DAYS = envDay('LIFECYCLE_SWEEP_LOOKBACK_DAYS', 11);
 
+/**
+ * Confirm-your-email reminders for accounts still unverified: the first
+ * at +1 day, the second at +3 days after signup, then nothing. Env:
+ * LIFECYCLE_VERIFY_REMINDER_FIRST_DAY / LIFECYCLE_VERIFY_REMINDER_SECOND_DAY.
+ */
+export const VERIFY_REMINDER_FIRST_DAY = envDay('LIFECYCLE_VERIFY_REMINDER_FIRST_DAY', 1);
+export const VERIFY_REMINDER_SECOND_DAY = envDay('LIFECYCLE_VERIFY_REMINDER_SECOND_DAY', 3);
+
+/**
+ * Unverified signups older than this are not swept: a sweep that missed
+ * a day still catches the +3 reminder, and an account that ignored both
+ * stays out of the query for good.
+ */
+export const VERIFY_REMINDER_LOOKBACK_DAYS = VERIFY_REMINDER_SECOND_DAY + 2;
+
 /** Shape stored under user.preferences.lifecycle. All timestamps are ISO strings. */
 interface LifecycleState {
   optOut?: boolean;
   welcome?: string;
+  /** Confirm-your-email reminders (unverified accounts only). */
+  verifyReminder1?: string;
+  verifyReminder2?: string;
   /** The single state-aware T+2 nudge (whichever step they were stuck on). */
   stateNudge?: string;
   showcase?: string;
@@ -83,6 +157,8 @@ interface LifecycleState {
   activated?: string;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 @Injectable()
 export class LifecycleEmailService {
   private readonly logger = new Logger(LifecycleEmailService.name);
@@ -92,8 +168,16 @@ export class LifecycleEmailService {
     private readonly userRepo: Repository<User>,
     @InjectRepository(UserOrganization)
     private readonly userOrgRepo: Repository<UserOrganization>,
+    @InjectRepository(Agent)
+    private readonly agentRepo: Repository<Agent>,
+    @InjectRepository(LlmProvider)
+    private readonly providerRepo: Repository<LlmProvider>,
+    @InjectRepository(AuditLog)
+    private readonly auditRepo: Repository<AuditLog>,
     private readonly mailService: MailService,
     private readonly onboardingService: OnboardingService,
+    private readonly authService: AuthService,
+    @Optional() private readonly starterModels?: StarterModelService,
   ) {}
 
   /**
@@ -212,13 +296,14 @@ export class LifecycleEmailService {
   /**
    * Daily sweep: for each recently-verified, not-opted-out signup whose
    * org has NOT activated (no first_call), send at most ONE due nudge,
-   * gated by days-since-signup and which nudges were already sent.
+   * gated by days-since-signup and which nudges were already sent. Then
+   * the confirm-your-email reminders for recent unverified signups.
    */
   async runNudgeSweep(): Promise<{ scanned: number; sent: number }> {
     if (!this.isEnabled()) return { scanned: 0, sent: 0 };
 
     const now = Date.now();
-    const cutoff = new Date(now - SWEEP_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+    const cutoff = new Date(now - SWEEP_LOOKBACK_DAYS * DAY_MS);
 
     // Verified, created within the lookback window. Opt-out and dedupe are
     // filtered per-user below (they live inside the JSON column).
@@ -240,7 +325,64 @@ export class LifecycleEmailService {
     }
 
     this.logger.log(`Lifecycle nudge sweep: ${candidates.length} scanned, ${sent} sent`);
+
+    const reminders = await this.runVerifyReminders(now);
+    return { scanned: candidates.length + reminders.scanned, sent: sent + reminders.sent };
+  }
+
+  /**
+   * Confirm-your-email reminders: an account still unverified gets a fresh
+   * verification link at +1 day and at +3 days after signup. Never more
+   * than those two: once the second is recorded nothing else goes out, and
+   * a sweep that first sees the account on day 3 sends only the second.
+   * Verifying stops them (the query and AuthService both check).
+   */
+  async runVerifyReminders(now: number = Date.now()): Promise<{ scanned: number; sent: number }> {
+    if (!this.isEnabled()) return { scanned: 0, sent: 0 };
+
+    const cutoff = new Date(now - VERIFY_REMINDER_LOOKBACK_DAYS * DAY_MS);
+    const candidates = await this.userRepo.find({
+      where: {
+        verifiedAt: IsNull(),
+        isVerified: false,
+        isActive: true,
+        createdAt: MoreThan(cutoff),
+      },
+    });
+
+    let sent = 0;
+    for (const user of candidates) {
+      try {
+        if (await this.processVerifyReminder(user, now)) sent++;
+      } catch (err: any) {
+        this.logger.warn(`Verification reminder failed for user ${user.id}: ${err?.message}`);
+      }
+    }
+
+    this.logger.log(`Verification reminders: ${candidates.length} scanned, ${sent} sent`);
     return { scanned: candidates.length, sent };
+  }
+
+  private async processVerifyReminder(user: User, now: number): Promise<boolean> {
+    if (user.verifiedAt || user.isVerified) return false;
+    const state = this.readState(user);
+    if (state.optOut) return false;
+    if (state.verifyReminder2) return false; // both done (or the second covered both)
+
+    const days = Math.floor((now - new Date(user.createdAt).getTime()) / DAY_MS);
+    let key: 'verifyReminder1' | 'verifyReminder2';
+    if (days >= VERIFY_REMINDER_SECOND_DAY) key = 'verifyReminder2';
+    else if (days >= VERIFY_REMINDER_FIRST_DAY && !state.verifyReminder1) key = 'verifyReminder1';
+    else return false;
+
+    const ok = await this.authService.sendEmailVerificationReminder(
+      user.id,
+      this.unsubscribeUrl(user.id),
+      key === 'verifyReminder2',
+    );
+    if (!ok) return false;
+    await this.writeState(user.id, { [key]: new Date().toISOString() });
+    return true;
   }
 
   /** Returns true if an email was sent for this user this sweep. */
@@ -253,6 +395,7 @@ export class LifecycleEmailService {
 
     const onboarding = await this.onboardingService.getState(orgId, user.id);
     const steps = onboarding.steps;
+    const facts = await this.nudgeFacts(orgId, steps);
 
     const commonParams = {
       firstName: user.firstName,
@@ -260,49 +403,40 @@ export class LifecycleEmailService {
       unsubscribeUrl: this.unsubscribeUrl(user.id),
     };
 
-    // Activated: the ONLY post-activation email is the good-moment
-    // congrats, sent once. Everything else stops the instant they
-    // activate. We also record `activated` the first time we see it.
-    // TODO: event-driven on first successful call (currently sweep-
-    // detected, so up to ~24h delay after activation).
-    if (steps.first_call) {
-      if (!state.activatedCongrats) {
-        const sent = await this.sendNudge(
-          user,
-          'lifecycle.activated-congrats',
-          'activatedCongrats',
-          commonParams,
-        );
-        if (sent && !state.activated) {
-          await this.writeState(user.id, { activated: new Date().toISOString() });
-        }
-        return sent;
-      }
-      if (!state.activated) {
+    // Activated: a successful call or agent run. The good-moment congrats
+    // goes out once; the "not yet started" touches (showcase, last touch)
+    // stop. We also record `activated` the first time we see it.
+    const activated = !!steps.first_call || facts.agentRun;
+    if (activated && !state.activatedCongrats) {
+      const sent = await this.sendNudge(user, 'lifecycle.activated-congrats', 'activatedCongrats', commonParams);
+      if (sent && !state.activated) {
         await this.writeState(user.id, { activated: new Date().toISOString() });
       }
-      return false;
+      return sent;
+    }
+    if (activated && !state.activated) {
+      await this.writeState(user.id, { activated: new Date().toISOString() });
     }
 
-    const days = Math.floor((now - new Date(user.createdAt).getTime()) / (24 * 60 * 60 * 1000));
+    const days = Math.floor((now - new Date(user.createdAt).getTime()) / DAY_MS);
 
     // At most ONE email per sweep, evaluated latest-stage → earliest so a
     // user who has waited longer gets the more-advanced touch.
-
-    // T+10: last touch ("here's what people build", then stop).
-    if (days >= LAST_TOUCH_DAY && !state.lastTouch) {
-      return this.sendNudge(user, 'lifecycle.last-touch', 'lastTouch', commonParams);
+    if (!activated) {
+      // T+10: last touch (the guide, then stop).
+      if (days >= LAST_TOUCH_DAY && !state.lastTouch) {
+        return this.sendNudge(user, 'lifecycle.last-touch', 'lastTouch', commonParams);
+      }
+      // T+5: the onboarding example.
+      if (days >= SHOWCASE_DAY && !state.showcase) {
+        return this.sendNudge(user, 'lifecycle.example-showcase', 'showcase', commonParams);
+      }
     }
 
-    // T+5: concrete showcase ("give claude your api" ~5-min win).
-    if (days >= SHOWCASE_DAY && !state.showcase) {
-      return this.sendNudge(user, 'lifecycle.example-showcase', 'showcase', commonParams);
-    }
-
-    // T+2: the single state-aware nudge for the exact stuck step. Pick the
-    // first missing step in the golden-path order.
+    // T+2: the single state nudge, for whichever step the workspace is on.
     if (days >= STATE_NUDGE_DAY && !state.stateNudge) {
-      const template = this.stateNudgeTemplate(steps);
+      const template = pickStateNudge(facts);
+      if (!template) return false;
       return this.sendNudge(user, template, 'stateNudge', commonParams);
     }
 
@@ -310,21 +444,54 @@ export class LifecycleEmailService {
   }
 
   /**
-   * Maps the first missing onboarding step to its nudge template. Order
-   * mirrors the golden path: provider → api → gateway → first_call. The
-   * caller only reaches here when the user is NOT activated, so at least
-   * one of these is false; first_call is the final fallback.
+   * What the state nudge is chosen from. Org-wide: the workspace's agents
+   * and providers, not only the ones this member can see.
    */
-  private stateNudgeTemplate(steps: {
-    provider: boolean;
-    api: boolean;
-    gateway: boolean;
-    first_call: boolean;
-  }): string {
-    if (!steps.provider) return 'lifecycle.nudge-provider';
-    if (!steps.api) return 'lifecycle.nudge-api';
-    if (!steps.gateway) return 'lifecycle.nudge-gateway';
-    return 'lifecycle.nudge-first-call';
+  private async nudgeFacts(organizationId: string, steps: { channel?: boolean }): Promise<NudgeFacts> {
+    const [agents, providers] = await Promise.all([
+      this.agentRepo.find({
+        where: { organizationId, isTemporary: false, successfulExecutions: MoreThan(0) },
+        select: { id: true, isTemporary: true, metadata: true, toolIds: true, agentConfig: true, pipeline: true },
+      }),
+      this.providerRepo.find({
+        where: { organizationId },
+        select: { id: true, starter: true, status: true, isHealthy: true, lastHealthCheckAt: true },
+      }),
+    ]);
+    const working = agents.filter((a) => isOwnAgent(a));
+    const active = providers.filter((p) => keyCheckPassed(p));
+    const ownProvider = active.some((p) => !p.starter);
+    const starter = providers.some((p) => p.starter);
+
+    let allowance: StarterAllowance | null = null;
+    if (starter && !ownProvider && this.starterModels) {
+      allowance = await this.starterModels.allowanceFor(organizationId).catch(() => null);
+    }
+    const starterUsable = active.some((p) => p.starter) && !!allowance && !allowance.exhausted;
+    const starterUsedUp = !!allowance && allowance.exhausted;
+
+    return {
+      usableModel: ownProvider || starterUsable,
+      agentRun: working.length > 0,
+      workingAgentHasTool: working.some(agentHasTool),
+      sharedChannel: !!steps.channel,
+      needsOwnProvider:
+        !ownProvider && (starterUsedUp || (await this.triedOwnProvider(organizationId, providers))),
+    };
+  }
+
+  /**
+   * The workspace tried to add a provider of its own: one is saved that has
+   * not passed its key check, or the audit log has a provider being added
+   * (a connect whose check failed removes the row but leaves that entry).
+   * The starter connection is never audited, so it does not count.
+   */
+  private async triedOwnProvider(organizationId: string, providers: Array<Pick<LlmProvider, 'starter'>>): Promise<boolean> {
+    if (providers.some((p) => !p.starter)) return true;
+    const added = await this.auditRepo
+      .count({ where: { organizationId, resourceType: AuditResource.LLM_PROVIDER, action: AuditAction.CREATE } })
+      .catch(() => 0);
+    return added > 0;
   }
 
   private async sendNudge(

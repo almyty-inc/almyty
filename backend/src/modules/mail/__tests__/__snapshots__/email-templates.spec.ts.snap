@@ -1,0 +1,92 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`email layout: design system v1 layout snapshot 1`] = `
+"<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>Heading</title>
+<style>
+  :root { color-scheme: light dark; supported-color-schemes: light dark; }
+  body { margin: 0 !important; padding: 0 !important; width: 100% !important; }
+  a { color: #1469EC; }
+  @media (prefers-color-scheme: dark) {
+    .am-bg { background-color: #101827 !important; }
+    .am-text { color: #EDF3FC !important; }
+    .am-muted { color: #ACBAD0 !important; }
+    .am-rule { border-color: #354760 !important; }
+    .am-link { color: #7AB5FF !important; }
+    .am-btn { background-color: #7AB5FF !important; }
+    .am-btn-link { color: #0D2440 !important; }
+    .am-code { background-color: #1D2B42 !important; color: #EDF3FC !important; }
+  }
+  [data-ogsc] .am-text { color: #EDF3FC !important; }
+  [data-ogsc] .am-muted { color: #ACBAD0 !important; }
+  [data-ogsc] .am-link { color: #7AB5FF !important; }
+  [data-ogsb] .am-bg { background-color: #101827 !important; }
+  @media only screen and (max-width: 620px) {
+    .am-container { width: 100% !important; }
+    .am-pad { padding: 28px 20px !important; }
+  }
+</style>
+</head>
+<body class="am-bg" style="margin: 0; padding: 0; background-color: #FFFFFF;">
+  <table role="presentation" class="am-bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" style="background-color: #FFFFFF;">
+    <tr>
+      <td align="center" class="am-pad" style="padding: 40px 16px;">
+        <table role="presentation" class="am-container" width="560" cellpadding="0" cellspacing="0" border="0" style="width: 560px; max-width: 560px;">
+          <tr>
+            <td style="padding: 0 0 32px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="padding: 0 10px 0 0; vertical-align: middle;"><img src="https://almyty.com/favicon.svg" width="28" height="28" alt="" style="display: block; width: 28px; height: 28px; border: 0; border-radius: 6px;"></td>
+                  <td class="am-text" style="vertical-align: middle; font-family: Manrope, Arial, Helvetica, sans-serif; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -1px; color: #141E30;">almyty</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td class="am-text" style="padding: 0 0 16px; font-family: Manrope, Arial, Helvetica, sans-serif; font-size: 24px; line-height: 32px; font-weight: 700; letter-spacing: -0.5px; color: #141E30;">Heading</td>
+              </tr>
+              <tr>
+                <td class="am-text" style="font-family: Manrope, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; color: #141E30;"><p style="margin: 0 0 12px;">Body with <code class="am-code" style="font-family: 'JetBrains Mono', SFMono-Regular, Consolas, Menlo, monospace; font-size: 13px; background-color: #EFF3F8; color: #141E30; padding: 1px 5px; border-radius: 4px;">code</code></p></td>
+              </tr>
+              <tr>
+                <td style="padding: 12px 0 4px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                    <tr>
+                      <td class="am-btn" bgcolor="#1469EC" style="border-radius: 8px; background-color: #1469EC;">
+                        <a class="am-btn-link" href="https://app.example.com/x" target="_blank" style="display: inline-block; padding: 12px 24px; font-family: Manrope, Arial, Helvetica, sans-serif; font-size: 15px; line-height: 20px; font-weight: 600; color: #FFFFFF; text-decoration: none; border-radius: 8px;">Do it</a>
+                      </td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+              <tr>
+                <td class="am-muted" style="padding: 24px 0 0; font-family: Manrope, Arial, Helvetica, sans-serif; font-size: 13px; line-height: 20px; color: #5C6980;">Small print. <a class="am-link" href="https://app.example.com/u" target="_blank" style="color: #1469EC; text-decoration: underline;">Unsubscribe</a></td>
+              </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="height: 40px; line-height: 40px; font-size: 0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td class="am-rule am-muted" style="padding: 20px 0 0; border-top: 1px solid #E6EBF2; font-family: Manrope, Arial, Helvetica, sans-serif; font-size: 12px; line-height: 18px; color: #5C6980;">
+              <p class="am-muted" style="margin: 0; font-size: 12px; line-height: 18px; color: #5C6980;">Sent for Acme</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"
+`;
