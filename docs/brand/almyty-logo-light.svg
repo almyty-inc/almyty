@@ -4,11 +4,6 @@
       <stop offset="0%" stop-color="#6d28d9"/>
       <stop offset="100%" stop-color="#0e7490"/>
     </linearGradient>
-    <linearGradient id="text-l" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#7C3AED"/>
-      <stop offset="35%" stop-color="#7C3AED"/>
-      <stop offset="100%" stop-color="#18181B"/>
-    </linearGradient>
   </defs>
   <g transform="translate(4, 7) scale(1)">
     <polygon points="10,0 20,0 12,12 19,12 6,26 12,12 4,12" fill="none" stroke="url(#bolt-l)" stroke-width="1.5" stroke-linejoin="round"/>
@@ -17,5 +12,5 @@
     <circle cx="12" cy="12" r="1.5" fill="#5b21b6"/>
     <circle cx="6" cy="26" r="2" fill="#0e7490"/>
   </g>
-  <text x="42" y="28" font-family="Manrope, sans-serif" font-weight="500" font-size="24" letter-spacing="-1" fill="url(#text-l)">almyty</text>
+  <text x="42" y="28" font-family="Manrope, sans-serif" font-weight="500" font-size="24" letter-spacing="-1" fill="#141E30">almyty</text>
 </svg>
