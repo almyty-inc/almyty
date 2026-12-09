@@ -118,8 +118,12 @@ test.describe('J4/J5 autonomous agent with a real tool', () => {
     const toolIdent = `${apiName.replace(/-/g, '_')}_get_v1_forecast`
     // A tool step reads "Tool call  In: <tool> (latitude: … · longitude: …)", not its type code and JSON.
     expect(steps, 'the run should list the forecast tool call').toMatch(new RegExp(`#?\\d+ Tool call In: ${toolIdent} \\(`))
-    // What the tool returned is the number the answer gave.
-    expect(steps).toMatch(new RegExp(`"temperature_2m_max":\\[[^\\]]*${String(expected).replace('.', '\\.')}[,\\]]`))
+    // What the tool returned is the number the answer gave. Open-Meteo gives
+    // the same day 8.6 in a three-day query and 8.7 in the agent's one-day
+    // query, so the tool's value is held to the same half degree.
+    const returned = steps.match(/"temperature_2m_max":\[(-?\d+(?:\.\d+)?)/)
+    expect(returned, 'the run should show the forecast the tool returned').not.toBeNull()
+    expect(Math.abs(Number(returned![1]) - expected), `the tool returned ${returned![1]}, Open-Meteo says ${expected}`).toBeLessThanOrEqual(0.5)
     expect(steps, 'the run should list the answer check').toMatch(/#?\d+ Verify .*?Answer check/)
     await expect(runs.getByText('No contradictions found').first(), 'a correct answer should pass its check').toBeVisible()
   })
