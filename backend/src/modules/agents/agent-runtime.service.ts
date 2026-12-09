@@ -454,6 +454,21 @@ export class AgentRuntimeService implements OnModuleInit {
     const agentLimits = options?.agentLimits
       ? await this.misc.resolveLimits({ organizationId, agent, limits: {} } as unknown as AgentRun)
       : null;
+    // Every other run: what the caller asked for (or the defaults), held to
+    // the agent's, the organization's and the install's ceilings. Min-wins,
+    // so this never raises a request; it records the limit that will hold.
+    const effectiveLimits = agentLimits
+      ? null
+      : await this.misc.resolveLimits({
+          organizationId,
+          agent,
+          limits: {
+            maxSteps: options?.maxSteps || 50,
+            maxDurationMs: options?.maxDurationMs || 3600000, // 1 hour
+            maxCostCents: options?.maxCostCents || 100, // 1.00 in the organization's currency
+            maxToolCalls: 100,
+          },
+        } as unknown as AgentRun);
     // Spending limits in other currencies than the organization's, and the
     // currencies a child run may spend in at all (its parent's), kept with
     // the run so every step holds it to them (common/cost-caps.ts).
@@ -475,16 +490,18 @@ export class AgentRuntimeService implements OnModuleInit {
       input,
       steps: [],
       currentStep: 0,
-      // A run on its agent's own limits asks for nothing itself; the rest
-      // keep the defaults they always had.
-      maxSteps: agentLimits ? agentLimits.maxSteps : options?.maxSteps || 50,
+      // A run on its agent's own limits asks for nothing itself. The rest
+      // record what will actually hold them: the caller's request (or the
+      // defaults) after the agent's, the organization's and the install's
+      // ceilings, so the run page shows the agent's 10 steps, not 50.
+      maxSteps: agentLimits ? agentLimits.maxSteps : effectiveLimits!.maxSteps,
       limits: agentLimits
         ? { ...currencyLimits }
         : {
-            maxSteps: options?.maxSteps || 50,
-            maxDurationMs: options?.maxDurationMs || 3600000, // 1 hour
-            maxCostCents: options?.maxCostCents || 100,       // 1.00 in the organization's currency
-            maxToolCalls: 100,
+            maxSteps: effectiveLimits!.maxSteps,
+            maxDurationMs: effectiveLimits!.maxDurationMs,
+            maxCostCents: effectiveLimits!.maxCostCents,
+            maxToolCalls: effectiveLimits!.maxToolCalls,
             ...currencyLimits,
           },
       parentRunId: options?.parentRunId || null,
