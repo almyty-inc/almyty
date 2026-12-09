@@ -164,8 +164,8 @@ export const DEFAULT_HOSTED_RUNNER_SETTINGS: HostedRunnerSettings = {
   // ones, then one follow-up pins the new digests (docs/hosted-runners.md).
   // scripts/check-runner-env-images.js keeps these equal to images/runner-env/settings.json.
   images: {
-    standard: 'almyty/runner-env:standard-1.5.17@sha256:9b83c6d184c888a9d4f7b61f3c68e6348e74164fb9f3f0397185fc35f091de2d',
-    'standard-browser': 'almyty/runner-env:standard-browser-1.5.17@sha256:984a9b9684adc61d803cc32c60127a16849a7080cd9aeca36f930ba86ac6fe5a',
+    standard: 'almyty/runner-env:standard-1.5.18@sha256:3e7e31373f2f1bd21d1686dd2c724d9b3318f23cbea313285c19340e77d78fb2',
+    'standard-browser': 'almyty/runner-env:standard-browser-1.5.18@sha256:1e988ff95353117e3582aad690dbab042197e08f0b85d6b4c4e107048da5ced0',
   },
   capacity: { maxConcurrentRunners: 2, maxWorkspaces: 10, resourceClasses: null },
   cluster: {

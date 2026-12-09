@@ -545,116 +545,116 @@
     },
     {
       "id": "cli-agents-help",
-      "title": "Agents CLI 1.5.17 help",
+      "title": "Agents CLI 1.5.18 help",
       "path": "screenshots/cli/agents-help.png",
-      "capturedAt": "2026-11-25T10:27:57.503Z",
+      "capturedAt": "2026-12-09T22:57:28.710Z",
       "status": "current",
-      "sha256": "4089499e4811def16a28968d30c50e4110a01e1a091c22d59f03c26a1411d379",
+      "sha256": "cbaeec912e8c9a010a54a637e597d5f10ffeb9f992bbd02a732210b2f352dd4b",
       "source": {
         "kind": "published-cli",
-        "package": "@almyty/agents@1.5.17",
+        "package": "@almyty/agents@1.5.18",
         "command": "almyty-agents --help"
       },
       "sources": [
         "packages/agents-cli/src",
         "packages/agents-cli/package.json"
       ],
-      "sourceDigest": "bc3999da82ce346bc3ec2920feb47044b9536b6a09307e4e5658f75429ed3ba4",
+      "sourceDigest": "b576bd8fc532caeea2e4d8868e10f7575bf643d858e088084005862a66b305cf",
       "notes": "Rendered from the published binary using freeze. HOME set to a placeholder and normalized to ~ before rendering; no machine path published."
     },
     {
       "id": "cli-almyty-help",
-      "title": "almyty CLI 1.5.17 help",
+      "title": "almyty CLI 1.5.18 help",
       "path": "screenshots/cli/almyty-help.png",
-      "capturedAt": "2026-11-25T10:27:57.503Z",
+      "capturedAt": "2026-12-09T22:57:28.710Z",
       "status": "current",
-      "sha256": "77b85336c8108198472a804e43795edeb5e22f0f52c768f2594e7ff6933c8589",
+      "sha256": "5bae1c5f3e8aef57f67107d600ac51e95c6b07868055fd0b3cee0657c64bc05e",
       "source": {
         "kind": "published-cli",
-        "package": "@almyty/cli@1.5.17",
+        "package": "@almyty/cli@1.5.18",
         "command": "almyty --help"
       },
       "sources": [
         "packages/almyty-cli/src",
         "packages/almyty-cli/package.json"
       ],
-      "sourceDigest": "e695d227bddcdbea4fc62235edede1c1b1de615202fe0510a85da0fc98d8e378",
+      "sourceDigest": "b531a2fdb7a678ed9ee67bdeb3034eccc3da7e6df1704ca1c6f7b0df56f7d16d",
       "notes": "Rendered from the published binary using freeze. HOME set to a placeholder and normalized to ~ before rendering; no machine path published."
     },
     {
       "id": "cli-auth-help",
-      "title": "Auth CLI 1.5.17 help",
+      "title": "Auth CLI 1.5.18 help",
       "path": "screenshots/cli/auth-help.png",
-      "capturedAt": "2026-11-25T10:27:57.503Z",
+      "capturedAt": "2026-12-09T22:57:28.710Z",
       "status": "current",
-      "sha256": "eaf1a726bdae3ed006860f66e685ef2616b5967f0d82d203a2c8ed31e01b12a6",
+      "sha256": "47e4790534daa714cb27f4ef4e435c573ca7748e87f6148e8368f009a5b8a63a",
       "source": {
         "kind": "published-cli",
-        "package": "@almyty/auth@1.5.17",
+        "package": "@almyty/auth@1.5.18",
         "command": "almyty-auth --help"
       },
       "sources": [
         "packages/auth-cli/src",
         "packages/auth-cli/package.json"
       ],
-      "sourceDigest": "347e1ed741a58ffdb871d91e68636223d456998a9b9d7314105e5cc5808eb631",
+      "sourceDigest": "cf01a9dda16ff46e6c5500cbed6fbb6e7fc59830e8948956012eb2f32d8d709f",
       "notes": "Rendered from the published binary using freeze. HOME set to a placeholder and normalized to ~ before rendering; no machine path published."
     },
     {
       "id": "cli-chat-help",
-      "title": "Chat CLI 1.5.17 help",
+      "title": "Chat CLI 1.5.18 help",
       "path": "screenshots/cli/chat-help.png",
-      "capturedAt": "2026-11-25T10:27:57.503Z",
+      "capturedAt": "2026-12-09T22:57:28.710Z",
       "status": "current",
-      "sha256": "cd5600d11312ed52f4af4b3d6758204d1163045f9e04430e2b12ed8100bca867",
+      "sha256": "4c6df72bc629ad0e7fd806054c08eaa813d44b2e6af12243acaf78bb1a10772e",
       "source": {
         "kind": "published-cli",
-        "package": "@almyty/chat@1.5.17",
+        "package": "@almyty/chat@1.5.18",
         "command": "almyty-chat --help"
       },
       "sources": [
         "packages/chat-cli/src",
         "packages/chat-cli/package.json"
       ],
-      "sourceDigest": "9887b5b7e8605587a0081992f373318ae49f5dffdf498e87baf9e25a675ffafa",
+      "sourceDigest": "6e5abdf4b1a02f1f3345b2830f28aaebf68a94196ff0b5389d82533a262b76d4",
       "notes": "Rendered from the published binary using freeze. HOME set to a placeholder and normalized to ~ before rendering; no machine path published."
     },
     {
       "id": "cli-mcp-server-help",
-      "title": "MCP server CLI 1.5.17 help",
+      "title": "MCP server CLI 1.5.18 help",
       "path": "screenshots/cli/mcp-server-help.png",
-      "capturedAt": "2026-11-25T10:27:57.503Z",
+      "capturedAt": "2026-12-09T22:57:28.710Z",
       "status": "current",
-      "sha256": "b09354ad49b2efbb4d6c67c14e5148e4c0831080a612ef4074977e6385c22c2b",
+      "sha256": "e3a659970d69ef7c11fcfbdcc4995a5e447feced242d17895c126a1bec1c902a",
       "source": {
         "kind": "published-cli",
-        "package": "@almyty/mcp-server@1.5.17",
+        "package": "@almyty/mcp-server@1.5.18",
         "command": "almyty-mcp --help"
       },
       "sources": [
         "packages/mcp-server/src",
         "packages/mcp-server/package.json"
       ],
-      "sourceDigest": "46ffdfc8975fbea90f9fe6ea3f55f338b527875ac9fe6ca3ee8883043029a044",
+      "sourceDigest": "a93706c861b2b18e09f9c554fefa78c0469a183c8ea8efc013484e00386cb030",
       "notes": "Rendered from the published binary using freeze. HOME set to a placeholder and normalized to ~ before rendering; no machine path published."
     },
     {
       "id": "cli-skills-help",
-      "title": "Skills CLI 1.5.17 help",
+      "title": "Skills CLI 1.5.18 help",
       "path": "screenshots/cli/skills-help.png",
-      "capturedAt": "2026-11-25T10:27:57.503Z",
+      "capturedAt": "2026-12-09T22:57:28.710Z",
       "status": "current",
-      "sha256": "7c60b20fbcd0c01b7f5e3e3136a7a4d4ff0d759117b8240c7dc120575470c7ff",
+      "sha256": "57ee32bc95d4f3411d3f3f34eddbe928ae3298672398b7e36ee77316ebb0bc33",
       "source": {
         "kind": "published-cli",
-        "package": "@almyty/skills@1.5.17",
+        "package": "@almyty/skills@1.5.18",
         "command": "almyty-skills --help"
       },
       "sources": [
         "packages/skills-cli/src",
         "packages/skills-cli/package.json"
       ],
-      "sourceDigest": "ae801a3f7d87133d5c609a37be615fade6df5d654ec293374828f4e535e7440f",
+      "sourceDigest": "588ad99f4d0cc7e66d16fa2c02696947f0eb8ea50ed36571f587f361ffa2954e",
       "notes": "Rendered from the published binary using freeze. HOME set to a placeholder and normalized to ~ before rendering; no machine path published."
     },
     {
