@@ -337,6 +337,23 @@ describe('AgentRuntimeService (integration)', () => {
       expect(run.limits.maxDurationMs).toBe(60000);
     });
 
+    it("records the agent's own run limits on the run, not the 50-step default", async () => {
+      agentStore[0] = makeAgent({ agentConfig: { runLimits: { maxSteps: 10, maxCostCents: 25 } } } as any);
+
+      const run = await service.startRun('agent-1', 'org-1', 'user-1', 'Task');
+
+      expect(run.maxSteps).toBe(10);
+      expect(run.limits.maxSteps).toBe(10);
+      expect(run.limits.maxCostCents).toBe(25);
+    });
+
+    it('never raises a lower request above the agent limit', async () => {
+      agentStore[0] = makeAgent({ agentConfig: { runLimits: { maxSteps: 10 } } } as any);
+
+      const run = await service.startRun('agent-1', 'org-1', 'user-1', 'Task', { maxSteps: 5 });
+
+      expect(run.maxSteps).toBe(5);
+    });
     it('should enqueue the first step via BullMQ', async () => {
       await service.startRun('agent-1', 'org-1', 'user-1', 'Go');
 
