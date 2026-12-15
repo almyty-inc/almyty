@@ -1,0 +1,174 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Northwind Help Center",
+    "version": "2.0.0",
+    "description": "The public product documentation and help articles for Northwind coffee grinders: the Brew 2 and Brew 2 Pro, care, shipping, returns and warranty. Northwind is a fictional shop; this is a static demo help center."
+  },
+  "servers": [
+    {
+      "url": "https://docs.almyty.com/demo/northwind-help/api"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Articles",
+      "description": "Help center articles"
+    }
+  ],
+  "paths": {
+    "/articles": {
+      "get": {
+        "operationId": "searchArticles",
+        "summary": "List the help center articles",
+        "description": "Lists every help center article with its id, title and a short excerpt. The optional q parameter is a hint only: this help center is static and always returns the full list, so pick the matching articles from it and read them with getArticle.",
+        "tags": [
+          "Articles"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "What the customer is asking about (a hint; the full list is always returned)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All help center articles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ArticleSummary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/articles/{articleId}": {
+      "get": {
+        "operationId": "getArticle",
+        "summary": "Read one help article",
+        "description": "Returns the full text of one help center article.",
+        "tags": [
+          "Articles"
+        ],
+        "parameters": [
+          {
+            "name": "articleId",
+            "in": "path",
+            "required": true,
+            "description": "Article id from searchArticles, e.g. KB-118",
+            "schema": {
+              "type": "string",
+              "example": "KB-118"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The article",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Article"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No article with that id"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ArticleSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "excerpt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "KB-118"
+          },
+          "title": {
+            "type": "string",
+            "example": "Brew 2 grinder: power and voltage"
+          },
+          "category": {
+            "type": "string",
+            "example": "Brew 2"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "Article": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "body"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "KB-118"
+          },
+          "title": {
+            "type": "string",
+            "example": "Brew 2 grinder: power and voltage"
+          },
+          "category": {
+            "type": "string",
+            "example": "Brew 2"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "string",
+            "format": "date"
+          },
+          "body": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The article text, one paragraph per item"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of related articles"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      }
+    }
+  }
+}
