@@ -1,0 +1,19 @@
+{
+  "id": "KB-130",
+  "title": "Cleaning the burrs",
+  "category": "Care and maintenance",
+  "excerpt": "Brush the burrs every two weeks and deep-clean them once a month. No water, no tools beyond the brush that comes in the box.",
+  "body": [
+    "Coffee oils and fine grounds build up on the burrs and change the taste and the grind size over time. A quick clean every two weeks and a deep clean once a month keep the grinder consistent.",
+    "Quick clean: run the grinder empty for two seconds, unplug it, remove the hopper and brush the top burr and the chute with the brush that comes in the box.",
+    "Deep clean: unplug the grinder, empty the hopper, turn the adjustment collar to the coarsest setting and keep turning until the top burr lifts out. Brush both burrs and the burr chamber, then put the top burr back and turn the collar back to your setting.",
+    "Never wash the burrs with water or put them in a dishwasher. Grinder-cleaning tablets made from food-safe grain are fine; rice is not, because it is too hard for the motor.",
+    "Burrs last about 500 kg of coffee. Replacement burr sets are available from Northwind support."
+  ],
+  "related": [
+    "KB-121",
+    "KB-160"
+  ],
+  "updated": "2026-11-02",
+  "url": "https://docs.almyty.com/demo/northwind-help/api/articles/KB-130"
+}

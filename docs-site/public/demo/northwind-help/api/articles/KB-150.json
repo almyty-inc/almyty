@@ -1,0 +1,19 @@
+{
+  "id": "KB-150",
+  "title": "Returns within 30 days",
+  "category": "Orders and shipping",
+  "excerpt": "Return any grinder within 30 days of delivery for a full refund, even if you have used it. Return shipping is free.",
+  "body": [
+    "You can return any Northwind grinder within 30 days of delivery for a full refund, even if you have used it. Please clean out the beans and grounds first (see KB-130).",
+    "To start a return, reply to your order confirmation email or contact Northwind support with your order number. We send you a prepaid return label; return shipping is free in the UK, the EU and the US.",
+    "Pack the grinder in its original box if you still have it. If not, any sturdy box with padding will do.",
+    "Refunds go back to the original payment method within 5 working days of the parcel reaching our warehouse.",
+    "After 30 days, a faulty grinder is covered by the warranty instead (see KB-160)."
+  ],
+  "related": [
+    "KB-140",
+    "KB-160"
+  ],
+  "updated": "2026-11-02",
+  "url": "https://docs.almyty.com/demo/northwind-help/api/articles/KB-150"
+}
