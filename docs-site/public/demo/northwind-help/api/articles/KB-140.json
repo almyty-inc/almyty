@@ -1,0 +1,18 @@
+{
+  "id": "KB-140",
+  "title": "Shipping times and costs",
+  "category": "Orders and shipping",
+  "excerpt": "Orders leave our warehouse within one working day. Delivery takes 1 to 3 working days in the UK and EU, 3 to 5 in the US.",
+  "body": [
+    "Orders placed before 2 pm UK time on a working day leave our warehouse the same day; later orders leave the next working day.",
+    "Delivery times after dispatch: UK 1 to 2 working days, EU 2 to 3 working days, US and Canada 3 to 5 working days, Australia 5 to 8 working days.",
+    "Shipping is free on grinders. Accessories and spare parts ship at a flat rate shown at checkout.",
+    "UK orders ship from our UK warehouse, so there are no import duties. EU orders ship from our Netherlands warehouse with duties already paid.",
+    "You get a tracking link by email as soon as the parcel leaves the warehouse."
+  ],
+  "related": [
+    "KB-150"
+  ],
+  "updated": "2026-11-02",
+  "url": "https://docs.almyty.com/demo/northwind-help/api/articles/KB-140"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "KB-121",
+  "title": "Brew 2 or Brew 2 Pro: what is the difference?",
+  "category": "Brew 2",
+  "excerpt": "Both use the same 40 mm conical steel burrs. The Pro adds a stepless adjustment collar, a grind-by-weight scale and a quieter motor.",
+  "body": [
+    "The Brew 2 and the Brew 2 Pro share the same body, the same 40 mm conical hardened-steel burrs and the same 100 to 240 V power supply.",
+    "Grind adjustment: the Brew 2 has 40 click steps, from espresso to French press. The Brew 2 Pro has a stepless collar for fine espresso tuning.",
+    "Dosing: the Brew 2 grinds by time, set in tenths of a second. The Brew 2 Pro has a built-in scale and grinds by weight, accurate to 0.1 g.",
+    "Noise and speed: the Brew 2 Pro motor runs at a lower speed and is about 6 dB quieter. Both grind 18 g for espresso in roughly 12 seconds.",
+    "Hopper: 250 g on the Brew 2, 300 g on the Brew 2 Pro. Both come with a portafilter cradle and a grounds bin.",
+    "Choose the Brew 2 for filter and pour-over, and the Brew 2 Pro if you mainly make espresso and want to weigh every dose."
+  ],
+  "related": [
+    "KB-118",
+    "KB-130"
+  ],
+  "updated": "2026-11-02",
+  "url": "https://docs.almyty.com/demo/northwind-help/api/articles/KB-121"
+}

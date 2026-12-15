@@ -23,4 +23,28 @@ export default withNextra({
   async redirects() {
     return redirects
   },
+  // The Northwind help center under public/demo/northwind-help is a static
+  // demo API that almyty imports by URL: articles live as .json files and are
+  // served at extensionless paths, so /api/articles and /api/articles/KB-118
+  // answer with application/json. It is a fixture, not a docs page: keep it
+  // out of search engines and let any origin read it.
+  async rewrites() {
+    return {
+      beforeFiles: [
+        { source: '/demo/northwind-help/api/articles', destination: '/demo/northwind-help/api/articles.json' },
+        { source: '/demo/northwind-help/api/articles/:id([A-Za-z0-9-]+)', destination: '/demo/northwind-help/api/articles/:id.json' },
+      ],
+    }
+  },
+  async headers() {
+    return [
+      {
+        source: '/demo/northwind-help/:path*',
+        headers: [
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+          { key: 'Access-Control-Allow-Origin', value: '*' },
+        ],
+      },
+    ]
+  },
 })

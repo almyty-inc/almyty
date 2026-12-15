@@ -1,0 +1,19 @@
+{
+  "id": "KB-160",
+  "title": "Warranty",
+  "category": "Warranty and repairs",
+  "excerpt": "Every Northwind grinder has a 2-year warranty covering the motor, electronics and burrs against defects. We repair or replace it for free.",
+  "body": [
+    "Every Northwind grinder, including the Brew 2 and the Brew 2 Pro, comes with a 2-year warranty from the delivery date. It covers defects in materials and workmanship: the motor, the electronics, the scale on the Pro and the burrs.",
+    "Normal burr wear, damage from grinding anything other than coffee beans, water damage and drops are not covered.",
+    "The warranty follows the grinder, not the buyer, so it stays valid if you sell or give it away. Keep the order number or the serial number from the base of the grinder.",
+    "To make a claim, contact Northwind support with your order or serial number and a short description of the fault. We send a prepaid label, and repair or replace the grinder within 10 working days of receiving it.",
+    "The warranty is valid in every country we ship to, whichever plug your grinder has."
+  ],
+  "related": [
+    "KB-150",
+    "KB-130"
+  ],
+  "updated": "2026-11-02",
+  "url": "https://docs.almyty.com/demo/northwind-help/api/articles/KB-160"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "KB-118",
+  "title": "Brew 2 grinder: power and voltage",
+  "category": "Brew 2",
+  "excerpt": "The Brew 2 runs on 100 to 240 V, so it works in the US, the EU and the UK with the plug that ships for your country.",
+  "body": [
+    "The Brew 2 has a universal power supply rated 100 to 240 V AC, 50 or 60 Hz. It works on mains power in the US, Canada, the EU, the UK, Australia and Japan without a voltage converter.",
+    "Every Brew 2 ships with the plug for the country of the delivery address: a UK plug (type G) for UK orders, a European plug (type C/F) for EU orders, a US plug (type A/B) for US and Canadian orders, and an Australian plug (type I) for Australian orders.",
+    "If you move abroad or bought your grinder in another country, a simple plug adapter is all you need, because the power supply adjusts to the local voltage by itself. Do not use a step-down transformer.",
+    "Power draw is 150 W while grinding and under 0.5 W on standby. The Brew 2 Pro has the same power supply and the same plug options."
+  ],
+  "related": [
+    "KB-121",
+    "KB-160"
+  ],
+  "updated": "2026-11-02",
+  "url": "https://docs.almyty.com/demo/northwind-help/api/articles/KB-118"
+}
