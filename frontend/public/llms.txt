@@ -1,12 +1,26 @@
 # almyty
 
-> almyty turns the software a company already runs into AI assistants (agents) that do real work, and puts them wherever its staff and customers already talk. This file tells a program or an AI agent how to use almyty without the web app: the HTTP API, API keys, the MCP server that manages almyty itself, and the command-line tools.
+> Build and run AI assistants in almyty from an MCP client or the visual builder. For direct HTTP access, use the API and a platform key.
+
+## Manage almyty over MCP
+
+Add `https://api.almyty.com/mcp` to an MCP client that supports Streamable HTTP and OAuth. Sign in or create an account in the browser, choose the organization and approve the connection. The connector acts with your role, plan and granted access in that organization.
+
+- [Control almyty via MCP](https://docs.almyty.com/control-via-mcp) covers the management tools. Connect APIs, choose models, build and run agents, manage memory, publish channels, inspect costs and handle approvals. For a first read-only check, use `list_models` and `list_tools`.
+- Use `search_operations` and `get_operation` to find other dashboard actions and inspect their permissions and inputs. For a long run, use `get_run`, `answer_run` and, with the required permission and a human decision, `decide_approval`.
+- Keep sign-in and secret entry in the browser. Never paste passwords or provider keys into a prompt. Agents start as drafts and must pass activation checks before running.
+- The organization-specific management address `https://api.almyty.com/<organization slug>/almyty` also works. The slug is in each organization returned by `GET https://api.almyty.com/organizations`.
+- [MCP gateways](https://docs.almyty.com/gateways/mcp) expose your own API tools. The shared `/mcp` address with an API key or dashboard session also serves the organization's API tools. Use connector OAuth there to manage almyty itself.
+
+## Use the HTTP API
+
+- [API reference](https://docs.almyty.com/api-reference/authentication) covers direct API requests and keys.
 
 app.almyty.com is the web app for people. Programs talk to the API at `https://api.almyty.com` instead. The API has no path prefix: `https://api.almyty.com/agents` lists agents.
 
 What you can do through the API is what the app does: connect a company's APIs (OpenAPI, GraphQL, SOAP, gRPC or an npm SDK) and get one tool per action, build agents that use those tools on almost any AI model, publish tools on gateways (MCP, UTCP, Agent Skills), put agents in chat apps and on websites, and run them with spending limits, approvals and an audit trail.
 
-Rules for agents:
+For direct HTTP requests, follow these rules.
 
 - Authenticate with an API key, sent as `Authorization: Bearer almyty_...`. Never use or copy the web app's session cookie; it is httpOnly on purpose and is not an API credential.
 - An API key acts with the full permissions of the person who made it. Keep it out of logs, prompts and code you share.
@@ -19,7 +33,7 @@ Rules for agents:
 - [API keys in the app](https://app.almyty.com/settings/api-keys): Settings, API keys. Make a key, copy it once; it starts with `almyty_`.
 - [Log in from a terminal](https://docs.almyty.com/cli/authentication): `npx @almyty/auth login` opens the browser, makes a key named after the machine and stores it in `~/.almyty/credentials.json`, where every almyty CLI finds it. `ALMYTY_TOKEN` and `ALMYTY_URL` override the file in CI.
 - [API authentication](https://docs.almyty.com/api-reference/authentication): `POST https://api.almyty.com/auth/api-keys` with `{"name": "..."}` makes a key from a script; `GET /auth/api-keys` lists keys and `DELETE /auth/api-keys/:keyId` revokes one. Also covers organizations and token expiry.
-- [Create an account](https://app.almyty.com/auth/register): a person signs up here first; there is no card required.
+- [Create an account](https://app.almyty.com/auth/register): a person can sign up here or during connector authorization.
 
 ## HTTP API
 
@@ -41,16 +55,6 @@ Existing OpenAI or Anthropic client code can call almyty agents and connected mo
 
 - [OpenAI-compatible API](https://docs.almyty.com/api-reference/openai-compatible): base URL `https://api.almyty.com/v1`; `POST /v1/chat/completions`, `GET /v1/models`.
 - [Anthropic-compatible API](https://docs.almyty.com/api-reference/anthropic-compatible): base URL `https://api.almyty.com`; `POST /v1/messages`.
-
-## Manage almyty over MCP
-
-almyty is an MCP server for its own management: an MCP client can connect APIs, create gateways, build, switch on and run agents, publish channels, read analytics and decide approvals.
-
-- Address: `https://api.almyty.com/<organization slug>/almyty`, over Streamable HTTP. The slug is in each organization returned by `GET https://api.almyty.com/organizations`.
-- Sign-in: MCP clients that support OAuth sign the user in through the browser on first connect. Other clients send `Authorization: Bearer almyty_...` with an API key of a member of that organization.
-- `https://api.almyty.com/mcp` is a different server: it offers the organization's own tools (the ones made from its APIs), not the management tools.
-- [Control almyty via MCP](https://docs.almyty.com/control-via-mcp): what the management tools can and cannot do, how long agent runs are followed (`get_run`, `answer_run`, `decide_approval`), and the full tool list.
-- [MCP gateways](https://docs.almyty.com/gateways/mcp): publishing your own tools over MCP, at `https://api.almyty.com/<organization slug>/<gateway endpoint>`, and the MCP versions served.
 
 ## Command-line tools
 
