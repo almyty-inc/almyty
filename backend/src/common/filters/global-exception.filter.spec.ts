@@ -417,4 +417,18 @@ describe('GlobalExceptionFilter — correlation, DB classification, codes', () =
     filter.catch(new HttpException('teapot', 418), mockHost);
     expect(body().error.code).toBe('REQUEST_FAILED');
   });
+
+  it("replaces the throttler's class-name text with plain words", () => {
+    const { ThrottlerException } = jest.requireActual('@nestjs/throttler');
+    filter.catch(new ThrottlerException(), mockHost);
+    expect(mockResponse.status).toHaveBeenCalledWith(429);
+    expect(body().message).toBe('Too many attempts. Wait a few minutes and try again.');
+    expect(body().error.code).toBe('RATE_LIMITED');
+  });
+
+  it("keeps a guard's own rate-limit wording", () => {
+    const { ThrottlerException } = jest.requireActual('@nestjs/throttler');
+    filter.catch(new ThrottlerException('Too many attempts for this account. Try again later.'), mockHost);
+    expect(body().message).toBe('Too many attempts for this account. Try again later.');
+  });
 });

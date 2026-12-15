@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { QueryFailedError, EntityNotFoundError } from 'typeorm';
+import { throttlerMessage } from '@nestjs/throttler';
 
 import { redactQueryError } from '../errors/redact-query-error';
 import { getRequestContext, getRequestId } from '../request-context';
@@ -160,6 +161,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       // Flatten array messages from ValidationPipe
       if (Array.isArray(message)) {
         message = message.join('; ');
+      }
+
+      // The throttler's default text is a class name, and the sign-in and
+      // sign-up pages show `message` as is. A guard's own wording is kept.
+      if (status === HttpStatus.TOO_MANY_REQUESTS && message === throttlerMessage) {
+        message = 'Too many attempts. Wait a few minutes and try again.';
       }
 
       // Set WWW-Authenticate on 401 (per HTTP/A2A/UTCP specs) and on a 403
