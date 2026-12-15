@@ -40,6 +40,15 @@ describe('public/llms.txt', () => {
     expect(llms).toMatch(/Never use .* session cookie/);
   });
 
+  it('distinguishes the OAuth management connector from API tools at the same address', () => {
+    const section = llms.split('## Manage almyty over MCP')[1]?.split('\n## ')[0];
+    expect(section).toContain('https://api.almyty.com/mcp');
+    expect(section).toMatch(/connector OAuth/i);
+    expect(section).toMatch(/API key or dashboard session[^.]+API tools/);
+    expect(section).toContain('https://docs.almyty.com/control-via-mcp');
+    expect(section).not.toContain('is a different server');
+  });
+
   it('links only to docs pages that exist', () => {
     const content = join(repo, 'docs-site', 'content');
     const docs = links.filter((u) => u.host === 'docs.almyty.com');
