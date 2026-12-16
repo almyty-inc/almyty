@@ -924,7 +924,13 @@ export class AgentSchedulerService implements OnModuleInit, AgentScheduleSync {
           // Where the result goes is decided now and carried by the run, so
           // it is posted when the run finishes (deliverScheduledRun), on
           // whichever worker that is, without holding this queue meanwhile.
-          metadata: { triggerType: 'scheduled', scheduledDelivery: schedule.deliverTo ?? null, scheduleTimezone: schedule.timezone ?? null },
+          // The run is told the date on the schedule's clock (run-clock.ts).
+          metadata: {
+            triggerType: 'scheduled',
+            scheduledDelivery: schedule.deliverTo ?? null,
+            scheduleTimezone: schedule.timezone ?? null,
+            ...(isKnownTimeZone(schedule.timezone) ? { timeZone: schedule.timezone } : {}),
+          },
         });
         return;
       }
@@ -935,7 +941,8 @@ export class AgentSchedulerService implements OnModuleInit, AgentScheduleSync {
         runUser,
         {
           input: runInput,
-          metadata: { triggerType: 'scheduled' },
+          // Told the date on the schedule's clock (run-clock.ts).
+          metadata: { triggerType: 'scheduled', ...(isKnownTimeZone(schedule.timezone) ? { timeZone: schedule.timezone } : {}) },
           principal,
         },
       );

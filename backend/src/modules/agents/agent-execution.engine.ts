@@ -128,6 +128,7 @@ import {
   waitingRunText,
 } from './workflow-approval';
 import { runWithRequestContext, updateRequestContext } from '../../common/request-context';
+import { runClock, withAskedTimeZone } from './run-clock';
 import { agentEnvironmentId, agentRunnerId } from './agent-capabilities';
 import { RunCallbackService } from './run-callback.service';
 import {
@@ -317,7 +318,8 @@ export class AgentExecutionEngine {
         userId,
         status: AgentExecutionStatus.RUNNING,
         input: options.input || {},
-        metadata: options.metadata || {},
+        // With the time zone it was asked in (run-clock.ts).
+        metadata: withAskedTimeZone(options.metadata),
         ...(options.callbackUrl ? { callbackUrl: options.callbackUrl } : {}),
       });
       await this.agentExecutionRepository.save(execution);
@@ -345,6 +347,8 @@ export class AgentExecutionEngine {
       agentId: agent.id,
       organizationId,
       workspaceRunId,
+      // Its model calls are told the date on the clock of whoever it is for.
+      clock: runClock({ metadata: execution.metadata, userId: execution.userId ?? userId }),
       // An agent acting as itself is the actor of the audit rows this run writes.
       actor: principal.kind === 'agent' ? { kind: 'agent', agentId: principal.agentId } : null,
     });

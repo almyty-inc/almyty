@@ -57,12 +57,28 @@ export interface RequestContextStore {
    * where spend is recorded: that travels with each result.
    */
   costGates?: Array<{ currencies: string[]; owner: 'agent' | 'channel' }>;
+  /**
+   * Whose clock a model call in this scope is told the date on
+   * (common/utils/current-time.ts): the time zone the work was asked in
+   * (the browser's, a schedule's, the run's), and the person whose profile
+   * time zone stands in when there is none. A run sets it for its steps;
+   * a request from the browser sets the zone (TIME_ZONE_HEADER).
+   */
+  clock?: { timeZone?: string | null; userId?: string | null } | null;
 }
 
 export const requestContext = new AsyncLocalStorage<RequestContextStore>();
 
 /** Header a caller or proxy can use to supply its own id. */
 export const REQUEST_ID_HEADER = 'x-request-id';
+
+/**
+ * Header the browser sends its own time zone in (an IANA name, from
+ * `Intl.DateTimeFormat().resolvedOptions().timeZone`), so a run started
+ * from the dashboard or a hosted chat is told the date on the clock of the
+ * person who started it. A value that is not a known zone is ignored.
+ */
+export const TIME_ZONE_HEADER = 'x-time-zone';
 
 /**
  * A caller-supplied id is only honoured when it looks like an id: it

@@ -60,6 +60,7 @@ import { subAgentStep } from './sub-agent-steps';
 import { canReference } from '../../common/authorization/private-visibility';
 import { describePrincipal, principalOfRun } from '../../common/authorization/execution-access.service';
 import { runWithRequestContext, updateRequestContext } from '../../common/request-context';
+import { runClock } from './run-clock';
 import { Costs, addCosts, addSpend, costsOf, spentCosts, subtractCosts } from '../../common/money';
 import { addCostGate, capCurrencies, capOf, capTrip, describeCapTrip } from '../../common/cost-caps';
 import { Model } from '../../entities/model.entity';
@@ -377,6 +378,9 @@ export class AgentStepProcessor {
     const { run } = await serveRunFromLog(this.s.runRepository, row, 'step');
     // The claim's token: every write this step makes is fenced on it (heldBy).
     run.leaseOwner = leaseOwner;
+    // Every model call of this step is told the date on the clock of whoever
+    // the run is for (run-clock.ts), not the worker's UTC.
+    updateRequestContext({ clock: runClock(run) });
 
     // Check if run is still active
     if (run.isDone()) {
