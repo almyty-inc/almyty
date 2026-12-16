@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 
 import { renderWithProviders } from '@/test/setup'
-import { runInputPreview, stepInputPreview } from '@/lib/run-input'
+import { runInputPreview } from '@/lib/run-input'
 import { RunsTab } from '../runs-tab'
 import { stepNameOf } from '../../step-values'
 import type { AgentExecution, AgentRun } from '@/types'
@@ -56,9 +56,9 @@ describe('the Runs list shows what a run was asked, not JSON', () => {
     const step = screen.getByTestId('run-step-0')
     expect(step).toHaveTextContent('Tool call')
     expect(step).not.toHaveTextContent('tool_call')
-    expect(step).toHaveTextContent('In: open_meteo_forecast (latitude: 62.03 · longitude: 129.73)')
+    expect(screen.getByTestId('run-step-0-tool')).toHaveTextContent('open_meteo_forecast')
+    expect(screen.getByTestId('run-step-0-params')).toHaveTextContent(/latitude\s*62\.03\s*longitude\s*129\.73/)
     expect(step).not.toHaveTextContent('801a7c5b')
-    expect(stepInputPreview({ message: 'hi' })).toBe('hi')
   })
 
   it('names a workflow run\'s steps by type, not by their ids', () => {

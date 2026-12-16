@@ -1,0 +1,321 @@
+/**
+ * What one step of a run did, in plain words. The run view printed each
+ * step's input and output as one line of raw JSON ("Out: {"found":2,
+ * "memories":[...", "Out: {"saved":0}"), which read as developer output.
+ * Each step type now says what happened in a sentence, lists what matters
+ * (the memories read, the facts saved, the model's reply, a tool's inputs
+ * and answer), and keeps the raw data one click away, closed by default.
+ */
+import { useState } from 'react'
+
+import { Button } from '@/components/ui/button'
+import { cn, pluralized } from '@/lib/utils'
+import type { AgentRunStep } from '@/types'
+import { RecalledMemories } from './recalled-memories'
+
+type Step = Pick<AgentRunStep, 'type' | 'input' | 'output'>
+
+function obj(v: unknown): Record<string, any> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {}
+}
+
+function count(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
+}
+
+/** Whose memory a step read or wrote, from the scope it records. */
+export function memoryOwner(scope: unknown): string | null {
+  switch (scope) {
+    case 'agent':
+      return "this agent's own"
+    case 'user':
+      return "this person's"
+    case 'workspace':
+      return 'shared across the workspace'
+    default:
+      return null
+  }
+}
+
+/** "Found 2 memories (this agent's own)". */
+export function memoryRecallSummary(step: Step): string {
+  const out = obj(step.output)
+  const found = count(out.found) || (Array.isArray(out.memories) ? out.memories.length : 0)
+  if (!found && typeof out.skipped === 'string') return 'Nothing to look up in memory'
+  const head = found > 0 ? `Found ${pluralized(found, 'memory', 'memories')}` : 'No memories found'
+  const owner = memoryOwner(obj(step.input).scope)
+  return owner ? `${head} (${owner})` : head
+}
+
+/** "Saved 2 new facts", "Nothing new to save (2 already known)". */
+export function memorySaveSummary(step: Step): string {
+  const out = obj(step.output)
+  const saved = count(out.saved)
+  const known = count(out.duplicates)
+  const alsoKnown = known ? ` (${known} already known)` : ''
+  if (saved > 0) {
+    const mode = obj(step.input).save
+    if (mode === 'conversation') return `Saved the conversation${alsoKnown}`
+    const noun = mode === 'facts' ? ['new fact', 'new facts'] : ['new memory', 'new memories']
+    return `Saved ${pluralized(saved, noun[0], noun[1])}${alsoKnown}`
+  }
+  if (typeof out.skipped === 'string' && out.skipped) return `Nothing saved: ${out.skipped}`
+  return `Nothing new to save${alsoKnown}`
+}
+
+/** What a save left out on purpose, as a sentence, or null. */
+export function memorySaveLeftOut(step: Step): string | null {
+  const dropped = obj(step.output).dropped
+  if (typeof dropped !== 'string' || !dropped) return null
+  if (dropped === 'never-save rules') return 'Some of it was left out by the never-save rules'
+  return `Left out ${dropped}`
+}
+
+/** "2 messages · 5 tools available": what a model call was given. */
+export function modelCallContext(step: Step): string | null {
+  const input = obj(step.input)
+  const parts: string[] = []
+  if (typeof input.messageCount === 'number') parts.push(pluralized(input.messageCount, 'message'))
+  if (typeof input.toolCount === 'number' && input.toolCount > 0) parts.push(`${pluralized(input.toolCount, 'tool')} available`)
+  return parts.length ? parts.join(' · ') : null
+}
+
+/** The step records the reply's first 200 characters: a cut one says so. */
+const REPLY_RECORDED_CHARS = 200
+
+/** Markdown marks taken out, so a reply reads as prose in one block. */
+export function plainText(text: string): string {
+  return text
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim()
+}
+
+/** What the model answered on a step, in words: its reply, the tools it called, or what it is waiting for. */
+export function modelCallReply(step: Step): string | null {
+  if (typeof step.output === 'string') return step.output.trim() ? plainText(step.output) : null
+  const out = obj(step.output)
+  if (typeof out.content === 'string' && out.content.trim()) {
+    const text = plainText(out.content)
+    return out.content.length >= REPLY_RECORDED_CHARS ? `${text}…` : text
+  }
+  if (Array.isArray(out.toolCalls) && out.toolCalls.length) {
+    const names = out.toolCalls.map((t: any) => t?.name).filter((n: unknown) => typeof n === 'string' && n)
+    return names.length ? `Called ${names.join(', ')}` : `Called ${pluralized(out.toolCalls.length, 'tool')}`
+  }
+  switch (out.status) {
+    case 'waiting_input':
+      return typeof out.question === 'string' && out.question ? `Asked: ${out.question}` : 'Waiting for an answer'
+    case 'sleeping':
+      return typeof out.reason === 'string' && out.reason ? `Waiting: ${out.reason}` : 'Waiting'
+    case 'waiting_approval': {
+      const held = Array.isArray(out.heldToolCalls) ? out.heldToolCalls.map((h: any) => h?.tool).filter(Boolean) : []
+      return held.length ? `Waiting for approval of ${held.join(', ')}` : 'Waiting for approval'
+    }
+    case 'waiting_for_machine':
+      return 'Waiting for the machine to start'
+    default:
+      return null
+  }
+}
+
+/** "start_date" and "startDate" read "start date". */
+function labelOf(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+function valueText(v: unknown, max = 160): string {
+  const s = typeof v === 'string' ? v : v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)
+  const line = s.replace(/\s+/g, ' ').trim()
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
+/** A tool step's tool and its inputs as label and value, ids left out. */
+export function toolCallOf(step: Step): { tool: string; params: Array<[label: string, value: string]> } | null {
+  const input = obj(step.input)
+  if (typeof input.tool !== 'string' || !input.tool) return null
+  const raw = input.parameters ?? input.arguments ?? input.args
+  const params = Object.entries(obj(raw))
+    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .map(([k, v]) => [labelOf(k), valueText(v)] as [string, string])
+  return { tool: input.tool, params }
+}
+
+/** The text an output says, when it is text or carries one; null for data. */
+export function outputText(output: unknown): string | null {
+  if (typeof output === 'string') return output.trim() ? output : null
+  if (typeof output === 'number' || typeof output === 'boolean') return String(output)
+  const o = obj(output)
+  for (const key of ['content', 'text', 'message', 'result', 'answer', 'summary']) {
+    if (typeof o[key] === 'string' && o[key].trim()) return o[key]
+  }
+  return null
+}
+
+const LONG_CHARS = 280
+const LONG_LINES = 3
+
+/** Text folded to its first lines until "Show all"; `code` shows it as data. */
+export function ExpandableText({ text, code = false, testId }: { text: string; code?: boolean; testId?: string }) {
+  const [open, setOpen] = useState(false)
+  const long = text.length > LONG_CHARS || text.split('\n').length > LONG_LINES
+  return (
+    <div data-testid={testId}>
+      <div
+        className={cn(
+          'whitespace-pre-wrap [overflow-wrap:anywhere]',
+          code
+            ? 'rounded border bg-code p-2 font-mono text-[0.75rem] leading-5 text-code-foreground'
+            : 'text-sm',
+          long && !open ? (code ? 'max-h-[3.75rem] overflow-hidden' : 'line-clamp-3') : code ? 'max-h-[400px] overflow-auto' : '',
+        )}
+      >
+        {text}
+      </div>
+      {long && (
+        <Button variant="link" size="sm" className="h-auto px-0 pt-0.5 text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? 'Show less' : 'Show all'}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** An output as prose when it says something, else its data pretty-printed and folded. */
+export function StepOutputValue({ output, testId }: { output: unknown; testId?: string }) {
+  if (output === undefined || output === null) return null
+  const text = outputText(output)
+  if (text !== null) return <ExpandableText text={text} testId={testId} />
+  if (typeof output === 'object' && Object.keys(output as object).length === 0) return null
+  return <ExpandableText text={JSON.stringify(output, null, 2)} code testId={testId} />
+}
+
+/** The step's input and output as recorded, behind a small toggle, closed by default. */
+export function RawStepData({ input, output, testId }: { input?: unknown; output?: unknown; testId?: string }) {
+  const [open, setOpen] = useState(false)
+  const raw = {
+    ...(input !== undefined && input !== null ? { input } : {}),
+    ...(output !== undefined && output !== null ? { output } : {}),
+  }
+  if (Object.keys(raw).length === 0) return null
+  return (
+    <div>
+      <Button
+        variant="link"
+        size="sm"
+        className="h-auto px-0 text-xs text-muted-foreground"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        data-testid={testId ? `${testId}-toggle` : undefined}
+      >
+        {open ? 'Hide raw data' : 'Raw data'}
+      </Button>
+      {open && (
+        <pre
+          className="mt-1 max-h-[240px] overflow-auto rounded border bg-code p-2 font-mono text-[0.75rem] leading-5 text-code-foreground whitespace-pre-wrap [overflow-wrap:anywhere]"
+          data-testid={testId}
+        >
+          {JSON.stringify(raw, null, 2)}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The body of an autonomous run's step, by type: memory lookups and saves,
+ * model calls and tool calls each in their own words; any other step its
+ * input as label and value and its output as text.
+ */
+export function StepBody({
+  step,
+  index,
+  agentId,
+  hideOutput = false,
+}: {
+  step: Step
+  index: number
+  agentId?: string
+  /** The output is shown another way (a machine that could not start). */
+  hideOutput?: boolean
+}) {
+  const id = `run-step-${index}`
+  switch (step.type) {
+    case 'memory_recall':
+      return (
+        <>
+          <div className="text-sm" data-testid={`${id}-summary`}>{memoryRecallSummary(step)}</div>
+          <RecalledMemories step={step} index={index} agentId={agentId} />
+        </>
+      )
+    case 'memory_save': {
+      const out = obj(step.output)
+      const texts: string[] = Array.isArray(out.texts) ? out.texts.filter((t: unknown) => typeof t === 'string' && t) : []
+      const leftOut = memorySaveLeftOut(step)
+      return (
+        <>
+          <div className="text-sm" data-testid={`${id}-summary`}>{memorySaveSummary(step)}</div>
+          {leftOut && <div className="text-xs text-muted-foreground">{leftOut}</div>}
+          {texts.length > 0 && (
+            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs" data-testid={`${id}-saved`}>
+              {texts.map((t, i) => (
+                <li key={i}>{t}</li>
+              ))}
+            </ul>
+          )}
+        </>
+      )
+    }
+    case 'llm_call': {
+      const context = modelCallContext(step)
+      const reply = hideOutput ? null : modelCallReply(step)
+      return (
+        <>
+          {context && <div className="text-xs text-muted-foreground" data-testid={`${id}-context`}>{context}</div>}
+          {reply && <ExpandableText text={reply} testId={`${id}-reply`} />}
+        </>
+      )
+    }
+    case 'tool_call': {
+      const call = toolCallOf(step)
+      return (
+        <>
+          {call && (
+            <>
+              <div className="font-mono text-xs font-medium" data-testid={`${id}-tool`}>{call.tool}</div>
+              {call.params.length > 0 && (
+                <dl className="grid grid-cols-[auto_1fr] gap-x-2 text-xs" data-testid={`${id}-params`}>
+                  {call.params.map(([label, value]) => (
+                    <div key={label} className="contents">
+                      <dt className="text-muted-foreground">{label}</dt>
+                      <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </>
+          )}
+          {!hideOutput && <StepOutputValue output={step.output} testId={`${id}-output`} />}
+        </>
+      )
+    }
+    default: {
+      const input = obj(step.input)
+      const fields = Object.entries(input)
+        .filter(([, v]) => v !== null && v !== undefined && v !== '')
+        .map(([k, v]) => `${labelOf(k)}: ${valueText(v, 80)}`)
+      return (
+        <>
+          {fields.length > 0 && <div className="truncate text-xs text-muted-foreground">{fields.join(' · ')}</div>}
+          {!hideOutput && <StepOutputValue output={step.output} testId={`${id}-output`} />}
+        </>
+      )
+    }
+  }
+}
