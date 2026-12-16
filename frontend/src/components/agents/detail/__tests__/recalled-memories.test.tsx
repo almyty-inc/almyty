@@ -23,8 +23,10 @@ describe('the memories a run read', () => {
     render(<RecalledMemories step={step} index={0} />)
     const list = screen.getByTestId('run-step-0-memories')
     expect(list.textContent).toContain('Elena Fischer is a Partner at Northstar Capital')
-    expect(list.textContent).toContain('saved by run daf10ea8, 2026-11-24')
+    expect(list.textContent).toContain('saved by run daf10ea8 · Nov 24')
     expect(list.textContent).toContain('Priya Raman')
+    // The store's kind is not shown: "[long]" meant nothing to a reader.
+    expect(list.textContent).not.toContain('long')
   })
 
   it('shows nothing for another step, or a recall that found nothing', () => {

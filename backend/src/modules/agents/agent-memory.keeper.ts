@@ -295,16 +295,21 @@ export function recalledMemoryOf(item: Pick<MemoryItem, 'id' | 'mode' | 'tier' |
   savedAt?: string;
   savedByRun?: string;
 } {
-  const text = (item.content ?? '').replace(/\s+/g, ' ').trim();
   const created = item.created_at ? new Date(item.created_at) : null;
   const savedByRun = item.provenance?.session_id ?? undefined;
   return {
     id: item.id,
     kind: recallLabel(item),
-    text: text.length > RECALLED_PREVIEW_CHARS ? `${text.slice(0, RECALLED_PREVIEW_CHARS - 1)}…` : text,
+    text: savedPreview(item.content ?? ''),
     ...(created && !isNaN(created.getTime()) ? { savedAt: created.toISOString() } : {}),
     ...(savedByRun ? { savedByRun } : {}),
   };
+}
+
+/** A memory's text as a run step keeps it: one line, cut at RECALLED_PREVIEW_CHARS. */
+export function savedPreview(content: string): string {
+  const text = content.replace(/\s+/g, ' ').trim();
+  return text.length > RECALLED_PREVIEW_CHARS ? `${text.slice(0, RECALLED_PREVIEW_CHARS - 1)}…` : text;
 }
 
 /**
@@ -476,6 +481,7 @@ export class AgentMemoryKeeper {
     let duplicates = 0;
     let dropped = 0;
     const savedIds: string[] = [];
+    const savedTexts: string[] = [];
     for (const p of pending) {
       if (!answerStands && describesAnswer(p.content)) {
         dropped++;
@@ -488,6 +494,7 @@ export class AgentMemoryKeeper {
           continue;
         }
         if (put?.id) savedIds.push(put.id);
+        savedTexts.push(savedPreview(p.content));
         saved++;
       } catch (err: any) {
         this.s.logger.warn(`Failed to save memory for run ${run.id}: ${err?.message ?? err}`);
@@ -501,6 +508,8 @@ export class AgentMemoryKeeper {
         saved,
         // Which memories this run wrote, so a later run's recall can be traced back to it.
         ...(savedIds.length ? { memoryIds: savedIds } : {}),
+        // What they say, so the run view can list them.
+        ...(savedTexts.length ? { texts: savedTexts } : {}),
         ...(duplicates ? { duplicates } : {}),
         ...(dropped ? { dropped: `${dropped} about the answer: ${asText(run.output).trim() ? 'its check failed' : 'no answer was given'}` } : {}),
       },
@@ -611,6 +620,7 @@ export class AgentMemoryKeeper {
     const startedAt = Date.now();
     let saved = 0;
     const savedIds: string[] = [];
+    const savedTexts: string[] = [];
     // What the model saved on this run is kept once: its facts do not add
     // the same thing again (run 86b669e3 kept each fact twice).
     const entries = newMemories(p.entries, savedByModel);
@@ -633,6 +643,7 @@ export class AgentMemoryKeeper {
           continue;
         }
         if (put?.id) savedIds.push(put.id);
+        savedTexts.push(savedPreview(content));
         saved++;
       } catch (err: any) {
         this.s.logger.warn(`Failed to save memory for run ${run.id}: ${err?.message ?? err}`);
@@ -645,6 +656,7 @@ export class AgentMemoryKeeper {
       output: {
         saved,
         ...(savedIds.length ? { memoryIds: savedIds } : {}),
+        ...(savedTexts.length ? { texts: savedTexts } : {}),
         ...(duplicates ? { duplicates } : {}),
         ...(p.dropped ? { dropped: 'never-save rules' } : {}),
       },
