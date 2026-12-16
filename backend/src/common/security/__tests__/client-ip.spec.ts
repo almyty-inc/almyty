@@ -122,6 +122,10 @@ describe('clientIpForLog', () => {
     expect(clientIpForLog({ headers: { 'x-forwarded-for': '2001:db8::1' } }, 1)).toBe('2001:db8::1');
   });
 
+  it('keeps a 6to4 address as IPv6', () => {
+    expect(clientIpForLog({ headers: { 'x-forwarded-for': '2002:cb00:7109::1' } }, 1)).toBe('2002:cb00:7109::1');
+  });
+
   it('is null when nothing is known', () => {
     expect(clientIpForLog({ headers: {} }, 1)).toBeNull();
   });

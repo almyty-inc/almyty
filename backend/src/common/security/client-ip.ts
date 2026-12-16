@@ -26,6 +26,8 @@
  * under-throttles. It fails in that direction on purpose.
  */
 
+import { embeddedIPv4, parseIPv6 } from './ip-classification';
+
 /** Requests carry only what this needs; keeps the helper testable. */
 export interface ClientAddressed {
   ip?: string;
@@ -92,5 +94,11 @@ export function clientIpForLog(
 ): string | null {
   const ip = trustedClientIp(req, hops);
   if (!ip) return null;
-  return ip.replace(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i, '$1').slice(0, 64);
+  // Only the IPv4-mapped form is unwrapped (a 6to4 address is a real IPv6
+  // client and stays as it is). Parsed by the shared classifier rather
+  // than matched by hand: see no-adhoc-ip-classification.guard.spec.ts.
+  const words = parseIPv6(ip);
+  const isMapped = !!words && words.slice(0, 5).every((w) => w === 0) && words[5] === 0xffff;
+  const mapped = isMapped ? embeddedIPv4(ip) : null;
+  return (mapped ?? ip).slice(0, 64);
 }
