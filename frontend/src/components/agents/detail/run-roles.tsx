@@ -211,7 +211,10 @@ export function StepRoleLine({ step }: { step: AgentRunStep }) {
               <Cpu className="h-3 w-3 text-muted-foreground" aria-hidden />
             )}
             <span className="font-medium">{role.name}</span>
-            <Badge variant="outline" className="text-[10px]">{purposeLabel(role.purpose)}</Badge>
+            {/* "Main Main": the purpose only when it says more than the name. */}
+            {purposeLabel(role.purpose).toLowerCase() !== String(role.name ?? '').trim().toLowerCase() && (
+              <Badge variant="outline" className="text-[10px]">{purposeLabel(role.purpose)}</Badge>
+            )}
           </>
         )}
         {model && !routing && <span className="font-mono text-muted-foreground">{model}</span>}

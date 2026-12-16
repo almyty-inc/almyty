@@ -200,3 +200,37 @@ describe('the store boundary', () => {
     expect(factsPrompt([], ['Ava lives in Berlin.'])).toContain('remembers these already');
   });
 });
+
+// The run view lists what a save wrote and says how many it left out as
+// already known: the step carries the saved texts and the duplicate count.
+describe('a memory_save step says what it saved and what was already known', () => {
+  it("records the saved facts' text and counts the recalled ones it skipped", async () => {
+    const { rows, memoryAccounts } = account();
+    rows.push({ id: 'old-1', mode: 'memory', tier: 'long', content: 'User is vegetarian', scope: { scope_type: 'agent', scope_id: 'org-1:agent:agent-1' } });
+    const { k } = keeperWith(memoryAccounts, ['User is vegetarian.', 'User is training for a half marathon in April 2027.']);
+    const r = run({ input: { message: 'Plan my dinners, I am training for a half marathon in April 2027.' }, output: 'Here is a plan.' });
+    await k.recallAtStart(agent(), r, async () => '');
+    await finish(k, r);
+    const save = r.steps.find((s: any) => s.type === 'memory_save');
+    expect(save.output).toMatchObject({ saved: 1, duplicates: 1, texts: ['User is training for a half marathon in April 2027.'] });
+  });
+
+  it('records the texts of what the model saved with store_memory', async () => {
+    const { memoryAccounts } = account();
+    const { k } = keeperWith(memoryAccounts, []);
+    const r = run();
+    await k.store(agent(), r, team, { content: 'User prefers tea\n  over coffee' });
+    await finish(k, r);
+    const save = r.steps.find((s: any) => s.type === 'memory_save');
+    expect(save.output).toMatchObject({ saved: 1, texts: ['User prefers tea over coffee'] });
+  });
+
+  it('carries no texts when nothing was saved', async () => {
+    const { memoryAccounts } = account();
+    const { k } = keeperWith(memoryAccounts, []);
+    const r = run();
+    await finish(k, r);
+    const save = r.steps.find((s: any) => s.type === 'memory_save');
+    expect(save.output).toEqual({ saved: 0 });
+  });
+});
