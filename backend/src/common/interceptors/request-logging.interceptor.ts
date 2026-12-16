@@ -13,6 +13,7 @@ import { RequestLog } from '../../entities/request-log.entity';
 import { UsageMetric, MetricType, MetricStatus } from '../../entities/usage-metric.entity';
 import { getProtocolContext } from './protocol-context';
 import { getRequestId, updateRequestContext } from '../request-context';
+import { clientIpForLog } from '../security/client-ip';
 
 /** Characters of a request/response body kept in the request log. */
 export const REQUEST_LOG_BODY_LIMIT = 10000;
@@ -99,7 +100,9 @@ export class RequestLoggingInterceptor implements NestInterceptor {
       log.method = request.method;
       log.path = path;
       log.userAgent = request.headers?.['user-agent'] || null;
-      log.ipAddress = request.ip || request.connection?.remoteAddress || null;
+      // The address our ingress saw, not `req.ip` (the ingress pod itself,
+      // since `trust proxy` is off). See common/security/client-ip.ts.
+      log.ipAddress = clientIpForLog(request);
       log.statusCode = statusCode;
       log.responseTime = responseTime;
       log.gatewayId = gatewayId;
@@ -169,11 +172,13 @@ export class RequestLoggingInterceptor implements NestInterceptor {
         responseSize: responsePayload.size,
         requestSize: requestPayload.size,
         userAgent: request.headers?.['user-agent'],
-        ipAddress: request.ip,
+        ipAddress: log.ipAddress,
         ...(protocolContext?.mcp
           ? {
               mcpProtocolVersion: protocolContext.mcp.protocolVersion,
               mcpClient: protocolContext.mcp.clientName,
+              mcpMethod: protocolContext.mcp.method,
+              ...(protocolContext.mcp.tool ? { mcpTool: protocolContext.mcp.tool } : {}),
             }
           : {}),
       };

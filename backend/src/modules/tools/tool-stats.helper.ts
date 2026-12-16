@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { Tool } from '../../entities/tool.entity';
+import { GatewayTool } from '../../entities/gateway-tool.entity';
 import { ToolExecution } from '../../entities/tool-execution.entity';
 import { AuditLogService } from '../audit-log/audit-log.service';
 
@@ -108,9 +109,35 @@ export class ToolStatsHelper {
       // Atomic stats bump. Single conditional SQL UPDATE so concurrent
       // executions can't lose increments — same pattern as agent stats.
       await this.bumpToolStats(tool.id, result.success, metadata.executionTime);
+      // The gateway's own per-tool count. Nothing ever wrote it, so a
+      // gateway's tool list said 0 uses while the gateway totals and
+      // Analytics (both read from rows written above) counted every MCP
+      // tools/call.
+      if (gatewayId) {
+        await this.bumpGatewayToolUsage(gatewayId, tool.id);
+      }
     } catch (error: any) {
       this.logger.error(`Failed to record tool execution: ${error.message}`);
     }
+  }
+
+  /**
+   * One more use of a tool through one gateway: `"usageCount" + 1` in a
+   * single UPDATE, so concurrent calls cannot lose an increment.
+   * `updatedAt` is held as it was: a use is not a change to the gateway's
+   * configuration of the tool.
+   */
+  async bumpGatewayToolUsage(gatewayId: string, toolId: string): Promise<void> {
+    await this.toolRepository.manager
+      .createQueryBuilder()
+      .update(GatewayTool)
+      .set({
+        usageCount: () => '"usageCount" + 1',
+        lastUsedAt: new Date(),
+        updatedAt: () => '"updatedAt"',
+      })
+      .where('"gatewayId" = :gatewayId AND "toolId" = :toolId', { gatewayId, toolId })
+      .execute();
   }
 
   /**

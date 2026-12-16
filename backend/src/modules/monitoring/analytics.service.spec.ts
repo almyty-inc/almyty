@@ -360,3 +360,91 @@ describe('AnalyticsService — request_logs org scope is index-shaped', () => {
     }
   });
 });
+
+describe('AnalyticsService - what the request log and tool usage name', () => {
+  const build = async (opts: { logs?: any[]; toolRows?: any[] }) => {
+    const joins: any[] = [];
+    const selects: string[] = [];
+    const qb = (raw: any[], many: any[]) => {
+      const q: any = {
+        leftJoin: (target: any, alias: string, cond: string) => {
+          joins.push({ target, alias, cond });
+          return q;
+        },
+        select: (a: any) => {
+          if (typeof a === 'string') selects.push(a);
+          return q;
+        },
+        addSelect: (a: string, alias?: string) => {
+          selects.push(`${a} AS ${alias}`);
+          return q;
+        },
+        where: () => q,
+        andWhere: () => q,
+        orderBy: () => q,
+        groupBy: () => q,
+        skip: () => q,
+        take: () => q,
+        getRawMany: async () => raw,
+        getManyAndCount: async () => [many, many.length],
+      };
+      return q;
+    };
+    const repo = (raw: any[] = [], many: any[] = []) => ({ createQueryBuilder: jest.fn(() => qb(raw, many)) });
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        AnalyticsService,
+        { provide: getRepositoryToken(RequestLog), useValue: repo([], opts.logs ?? []) },
+        { provide: getRepositoryToken(UsageMetric), useValue: repo() },
+        { provide: getRepositoryToken(ToolExecution), useValue: repo(opts.toolRows ?? []) },
+        { provide: getRepositoryToken(Conversation), useValue: repo() },
+        { provide: getRepositoryToken(Message), useValue: repo() },
+        { provide: getRepositoryToken(AuditLog), useValue: repo() },
+        { provide: getRepositoryToken(AgentRun), useValue: repo() },
+        { provide: AnalyticsExportHelper, useValue: {} },
+        { provide: AnalyticsSummariesHelper, useValue: {} },
+      ],
+    }).compile();
+    return { service: module.get(AnalyticsService), joins, selects };
+  };
+
+  it('returns the MCP method and tool of each request', async () => {
+    const { service } = await build({
+      logs: [
+        {
+          id: 'l1',
+          method: 'POST',
+          path: '/northwind/package-checks',
+          statusCode: 200,
+          metadata: { protocol: 'mcp', mcp: { method: 'tools/call', tool: 'npm_get_package_latest' } },
+        },
+        { id: 'l2', method: 'POST', path: '/northwind/package-checks', statusCode: 200, metadata: { protocol: 'mcp', mcp: { method: 'tools/list' } } },
+        { id: 'l3', method: 'POST', path: '/utcp', statusCode: 200, metadata: { protocol: 'utcp' } },
+      ],
+    });
+
+    const { data } = await service.getRequestLogs({ organizationId: 'org-1', page: 1, limit: 25, callerId: 'u1' });
+
+    expect(data.map((d: any) => [d.mcpMethod, d.mcpTool])).toEqual([
+      ['tools/call', 'npm_get_package_latest'],
+      ['tools/list', null],
+      [null, null],
+    ]);
+  });
+
+  it('names each tool in tool usage, and null for a tool that is gone', async () => {
+    const { service, joins, selects } = await build({
+      toolRows: [
+        { toolId: 'a99ce37b-0000-4000-8000-000000000001', toolName: 'npm_get_package_latest', totalExecutions: '3', successCount: '3', avgExecutionTime: '120', lastUsed: new Date() },
+        { toolId: 'deadbeef-0000-4000-8000-000000000002', toolName: null, totalExecutions: '1', successCount: '0', avgExecutionTime: '80', lastUsed: new Date() },
+      ],
+    });
+
+    const rows = await service.getToolUsage('org-1', '7d', 'u1');
+
+    // The name is joined in the query, not looked up client-side.
+    expect(joins).toEqual([expect.objectContaining({ alias: 'tool', cond: 'tool.id = exec.toolId' })]);
+    expect(selects).toContain('MAX(tool.name) AS toolName');
+    expect(rows.map((r) => r.toolName)).toEqual(['npm_get_package_latest', null]);
+  });
+});

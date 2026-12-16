@@ -328,6 +328,8 @@ export interface McpRequestRecord {
   protocolVersion: string;
   era: string;
   method: string;
+  /** The tool a `tools/call` named, so the request log can say which one ran. */
+  tool?: string;
   clientName: string;
   clientVersion: string | null;
   trace?: McpTraceContext;
@@ -338,6 +340,24 @@ function methodOf(body: unknown): string {
   if (Array.isArray(body)) return 'batch';
   const method = body && typeof body === 'object' ? (body as any).method : undefined;
   return typeof method === 'string' ? method.slice(0, 64) : 'invalid';
+}
+
+/**
+ * The tool name of a single `tools/call` (or of a batch made only of calls
+ * to one tool), or undefined. The name is what the client sent: the
+ * request log records what was asked for, including a name no tool has.
+ */
+export function mcpToolNameOf(body: unknown): string | undefined {
+  const calls = (Array.isArray(body) ? body : [body]).filter(
+    (m) => m && typeof m === 'object' && (m as any).method === 'tools/call',
+  );
+  const names = new Set(
+    calls
+      .map((m) => (m as any).params?.name)
+      .filter((n): n is string => typeof n === 'string' && n.length > 0)
+      .map((n) => n.slice(0, 128)),
+  );
+  return names.size === 1 ? [...names][0] : undefined;
 }
 
 /**
@@ -358,6 +378,7 @@ export function recordMcpRequest(req: unknown, ctx: McpCallContext | null, body:
     protocolVersion: ctx?.version ?? 'refused',
     era: ctx?.era ?? 'refused',
     method: methodOf(body),
+    ...(mcpToolNameOf(body) ? { tool: mcpToolNameOf(body) } : {}),
     clientName: typeof clientInfo?.name === 'string' ? clientInfo.name.slice(0, 128) : 'unknown',
     clientVersion: typeof clientInfo?.version === 'string' ? clientInfo.version.slice(0, 64) : null,
     ...(ctx?.trace ? { trace: ctx.trace } : {}),

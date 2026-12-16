@@ -42,12 +42,16 @@ const FORBIDDEN_REDIRECT_SCHEMES = new Set([
   'view-source:',
 ])
 
-// Friendly descriptions for the scopes we issue. Unknown scopes fall back
-// to the raw value so a new scope is never silently hidden from the user.
+// Plain words for the scopes we issue: the person approving should never
+// have to read a scope string. Every scope in MCP_OAUTH_SCOPES (backend
+// mcp-oauth-scopes.ts) has an entry; anything else still gets a sentence
+// from scopeLabel below rather than the raw string on its own.
 const SCOPE_LABELS: Record<string, string> = {
-  'mcp:*': 'Full access to this gateway’s MCP tools and resources',
-  'mcp:tools': 'Call this gateway’s tools',
-  'mcp:resources': 'Read this gateway’s resources',
+  'mcp:*': 'Use everything this gateway offers: its tools, resources and prompts',
+  'mcp:tools': 'Use its tools',
+  'mcp:resources': 'Read its resources',
+  'mcp:prompts': 'Use its prompts',
+  offline_access: 'Stay connected without asking you again',
 }
 
 // The same scopes on a connector request, which reaches the organization
@@ -56,6 +60,24 @@ const CONNECTOR_SCOPE_LABELS: Record<string, string> = {
   'mcp:*': 'Use almyty for the organization you pick',
   'mcp:tools': 'Use almyty’s tools for the organization you pick',
   'mcp:resources': 'Read resources in the organization you pick',
+  'mcp:prompts': 'Use prompts in the organization you pick',
+  offline_access: 'Stay connected without asking you again',
+}
+
+/**
+ * The sentence shown for one scope. A scope this page has no entry for is
+ * still worded (`mcp:widgets` reads "Use its widgets"), and one that is not
+ * an `mcp:` scope at all reads "Access: <scope>" so it is never hidden.
+ */
+function scopeLabel(scope: string, connector = false): string {
+  const known = (connector ? CONNECTOR_SCOPE_LABELS : SCOPE_LABELS)[scope]
+  if (known) return known
+  const mcp = /^mcp:([a-z0-9_-]+)$/i.exec(scope)
+  if (mcp) {
+    const what = mcp[1].replace(/[_-]+/g, ' ').toLowerCase()
+    return connector ? `Use ${what} in the organization you pick` : `Use its ${what}`
+  }
+  return `Access: ${scope}`
 }
 
 /**
@@ -292,7 +314,10 @@ export function OAuthConsentPage() {
                 {info.scopes.map((s) => (
                   <li key={s} className="flex items-start gap-2 text-sm text-muted-foreground">
                     <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                    <span>{(connector ? CONNECTOR_SCOPE_LABELS[s] : SCOPE_LABELS[s]) || s}</span>
+                    <span>
+                      {scopeLabel(s, connector)}
+                      <span className="ml-1.5 font-mono text-[11px] text-muted-foreground/70">{s}</span>
+                    </span>
                   </li>
                 ))}
               </ul>

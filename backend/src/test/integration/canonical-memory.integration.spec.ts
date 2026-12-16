@@ -236,6 +236,27 @@ describeIfDb('CanonicalMemoryService (real Postgres + pgvector)', () => {
     expect(row!.embedding!.length).toBe(1536);
   });
 
+  // ─── findSameMemory: an agent's save is not written twice ─────
+
+  it('findSameMemory: finds a live memory saying the same in its scope, before it is embedded', async () => {
+    const scope = { scope_type: 'agent' as const, scope_id: 'org_dup:agent:a1' };
+    const kept = await service.put(
+      { mode: 'memory', scope, content: "The user's name is Ava.", tier: 'long', provenance: baseProvenance },
+      { user_id: 'u_test' },
+    );
+    // Not embedded yet: a run's second save comes moments after its first.
+    expect(kept.embedding_status).toBe('pending');
+
+    expect((await service.findSameMemory(scope, "user's name is ava"))?.id).toBe(kept.id);
+    expect(await service.findSameMemory(scope, 'Ava lives in Berlin.')).toBeNull();
+    // Another agent's scope is not compared.
+    expect(await service.findSameMemory({ scope_type: 'agent', scope_id: 'org_dup:agent:a2' }, "The user's name is Ava.")).toBeNull();
+
+    // A deleted memory is gone: saying it again writes it.
+    expect(await service.delete(kept.id, 'org_dup', 'soft', { user_id: 'u_test' }, [scope.scope_id])).toBe(true);
+    expect(await service.findSameMemory(scope, "The user's name is Ava.")).toBeNull();
+  });
+
   // ─── search: hybrid vector + FTS, scope-isolated ─────────────
 
   it('search: returns ranked items in scope, isolating other scopes', async () => {

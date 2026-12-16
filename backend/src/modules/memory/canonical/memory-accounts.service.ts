@@ -16,6 +16,7 @@ import { MemoryItem, RankedItem, ScopeRef, SearchQuery } from './canonical.types
 import { BackendCredentials } from './backends/memory-backend.interface';
 import { pickKnownFields } from './backend-credentials.resolver';
 import { plainServiceError } from './plain-service-error';
+import { sameMemory } from './memory-dedupe.helper';
 
 /** almyty's own store: always there, needs no account. */
 export const NATIVE_MEMORY_ACCOUNT = 'almyty-native';
@@ -159,6 +160,24 @@ export class MemoryAccountsService {
       );
     }
     return saved;
+  }
+
+  /**
+   * A memory in `scope` that says what `content` says (sameMemory), or
+   * null: in almyty's own store, the scope's newest memories; outside, the
+   * closest matches the service finds for the text.
+   */
+  async findSame(
+    organizationId: string,
+    accountId: string,
+    scope: ScopeRef,
+    content: string,
+    opts: AgentAccountUse = {},
+  ): Promise<MemoryItem | null> {
+    if (!accountId || accountId === NATIVE_MEMORY_ACCOUNT) return this.memory.findSameMemory(scope, content);
+    const creds = await this.ownCredentials(organizationId, opts);
+    const ranked = await this.router.searchOn(accountId, { scope, query: content, mode: 'memory', top_k: 10 }, orgScope(organizationId), creds);
+    return ranked.map((r) => r.item).find((item) => item.mode !== 'document' && sameMemory(item.content ?? '', content)) ?? null;
   }
 
   /** Search one scope through `accountId` (with the agent's own account when it has one). */

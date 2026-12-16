@@ -78,6 +78,7 @@ export function RequestLogTab() {
                   <th className={TH}>Time</th>
                   <th className={TH}>Method</th>
                   <th className={TH}>Path</th>
+                  <th className={TH}>Call</th>
                   <th className={TH}>Status</th>
                   <th className={`${TH} text-right`}>Duration</th>
                   <th className={TH}>Protocol</th>
@@ -93,6 +94,20 @@ export function RequestLogTab() {
                     <td className="px-4 py-3 font-mono font-medium">{log.method}</td>
                     <td className="px-4 py-3 font-mono text-muted-foreground max-w-[300px] truncate">
                       {log.path}
+                    </td>
+                    <td className="px-4 py-3" data-testid="mcp-call">
+                      {log.mcpMethod ? (
+                        <div className="min-w-0">
+                          <div className="font-mono">{log.mcpMethod}</div>
+                          {log.mcpTool && (
+                            <div className="font-medium text-foreground truncate max-w-[220px]" title={log.mcpTool}>
+                              {log.mcpTool}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">--</span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span className={cn('font-medium', statusColors[String(log.statusCode)[0]] || '')}>
