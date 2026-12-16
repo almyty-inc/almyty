@@ -33,6 +33,8 @@ export const STEP_NAMES: Record<string, string> = {
   explore: 'Explore',
   judge: 'Judge',
   teammate_call: 'Teammate call',
+  // A hand-off to another agent of the organization (agent-step-processor.ts).
+  sub_agent_call: 'Specialist',
 }
 
 /**

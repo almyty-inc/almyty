@@ -28,6 +28,11 @@ function inputText(input: unknown): string {
   return parts.join(' · ')
 }
 
+/** What a run was asked, whole, line breaks kept: the run view shows it as plain text. Empty when it was asked nothing. */
+export function runInputText(input: unknown): string {
+  return inputText(input).trim()
+}
+
 /**
  * What one step of a run was given. A tool step's input is stored as
  * `{ tool, toolId, parameters }`, which the step list printed as JSON with
