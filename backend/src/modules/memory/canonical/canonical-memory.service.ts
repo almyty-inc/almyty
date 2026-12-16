@@ -18,6 +18,7 @@ import {
   RankedItem,
   Page,
   BatchResult,
+  ScopeRef,
 } from './canonical.types';
 import { validateMemoryItem } from './canonical.validator';
 import { chunkLeavesOf, isWholeDocument } from './document-chunks.helper';
@@ -41,6 +42,7 @@ function visibleScopeIds(organizationId: string, userId?: string | null, agentSc
 import { EmbeddingService, EmbeddingResult } from '../embedding.service';
 import { CanonicalSearchHelper } from './canonical-search.helper';
 import { CanonicalMemoryOpsHelper } from './canonical-ops.helper';
+import { sameMemory } from './memory-dedupe.helper';
 import { CanonicalPutValidators } from './canonical-put-validators.helper';
 
 export const EMBEDDING_QUEUE_NAME = 'canonical-memory-embedding';
@@ -425,6 +427,32 @@ export class CanonicalMemoryService {
     const nextCursor = hasMore && items.length > 0 ? items[items.length - 1].created_at.toISOString() : null;
 
     return { items, total: items.length, cursor: nextCursor };
+  }
+
+  /** The most of a scope's newest memories findSameMemory compares with. */
+  static readonly SAME_MEMORY_WINDOW = 500;
+
+  /**
+   * A live memory in `scope` that says what `content` says (sameMemory:
+   * the same once case, punctuation and spacing are set aside, or
+   * near-exact), or null. Compared with the scope's newest memories only
+   * (SAME_MEMORY_WINDOW); documents and their chunks are not memories.
+   * An agent's save is not written when one exists (AgentMemoryKeeper).
+   */
+  async findSameMemory(scope: ScopeRef, content: string): Promise<MemoryItem | null> {
+    if (!content?.trim()) return null;
+    const rows = await this.repo
+      .createQueryBuilder('m')
+      .where('m.scope_type = :st', { st: scope.scope_type })
+      .andWhere('m.scope_id = :sid', { sid: scope.scope_id })
+      .andWhere('m.mode = :mode', { mode: 'memory' })
+      .andWhere('m.valid_until IS NULL')
+      .andWhere('m.deleted_at IS NULL')
+      .orderBy('m.created_at', 'DESC')
+      .take(CanonicalMemoryService.SAME_MEMORY_WINDOW)
+      .getMany();
+    const same = rows.find((row) => sameMemory(row.content ?? '', content));
+    return same ? entityToItem(same) : null;
   }
 
   // ────────────────────────────────────────────────────────────────────
