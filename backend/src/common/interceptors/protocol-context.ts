@@ -27,6 +27,8 @@ export interface ProtocolContext {
     protocolVersion: string;
     era: string;
     method: string;
+    /** The tool a `tools/call` named. */
+    tool?: string;
     clientName: string;
     clientVersion: string | null;
     outcome?: string;

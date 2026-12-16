@@ -1,4 +1,5 @@
 import {
+  clientIpForLog,
   DEFAULT_TRUSTED_PROXY_HOPS,
   trustedClientIp,
   trustedProxyHops,
@@ -86,5 +87,42 @@ describe('trustedProxyHops', () => {
     expect(trustedProxyHops({ TRUSTED_PROXY_HOPS: '0' } as any)).toBe(DEFAULT_TRUSTED_PROXY_HOPS);
     expect(trustedProxyHops({ TRUSTED_PROXY_HOPS: '-3' } as any)).toBe(DEFAULT_TRUSTED_PROXY_HOPS);
     expect(trustedProxyHops({ TRUSTED_PROXY_HOPS: 'lots' } as any)).toBe(DEFAULT_TRUSTED_PROXY_HOPS);
+  });
+});
+
+/**
+ * The request log showed `::ffff:10.108.x` for every request: `req.ip`,
+ * which behind the ingress is the ingress pod. The logged address is now
+ * the trusted hop, and it must be as hard to choose as the rate-limit key.
+ */
+describe('clientIpForLog', () => {
+  const pod = '::ffff:10.108.3.17';
+
+  it('records the client the ingress saw, not the pod', () => {
+    expect(clientIpForLog({ ip: pod, headers: { 'x-forwarded-for': '203.0.113.9' } }, 1)).toBe('203.0.113.9');
+  });
+
+  it('ignores addresses the caller prepends', () => {
+    expect(
+      clientIpForLog({ ip: pod, headers: { 'x-forwarded-for': '6.6.6.6, 10.0.0.1, 198.51.100.20' } }, 1),
+    ).toBe('198.51.100.20');
+  });
+
+  it('reads the right hop behind one more trusted proxy', () => {
+    expect(
+      clientIpForLog({ ip: pod, headers: { 'x-forwarded-for': '6.6.6.6, 198.51.100.20, 10.244.0.5' } }, 2),
+    ).toBe('198.51.100.20');
+  });
+
+  it('shows an IPv4-mapped socket address as plain IPv4 on a direct connection', () => {
+    expect(clientIpForLog({ ip: '::ffff:127.0.0.1', headers: {} }, 1)).toBe('127.0.0.1');
+  });
+
+  it('keeps a real IPv6 address as it is', () => {
+    expect(clientIpForLog({ headers: { 'x-forwarded-for': '2001:db8::1' } }, 1)).toBe('2001:db8::1');
+  });
+
+  it('is null when nothing is known', () => {
+    expect(clientIpForLog({ headers: {} }, 1)).toBeNull();
   });
 });

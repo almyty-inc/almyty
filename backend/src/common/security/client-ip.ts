@@ -74,3 +74,23 @@ export function trustedClientIp(
   // probe). The socket address is then the client's.
   return req.ip || req.socket?.remoteAddress || undefined;
 }
+
+/**
+ * The client address to RECORD for a request (request log, usage metrics).
+ *
+ * `req.ip` is not it: with `trust proxy` off, behind the ingress it is the
+ * ingress pod's address (`::ffff:10.108.x.y`) on every request, which is
+ * what the Analytics request log showed. This reads the same trusted hop
+ * the rate limiter keys on, so a caller cannot write the logged address
+ * either: entries it prepends to X-Forwarded-For are discarded, and only
+ * the hop our own ingress appended is used. IPv4-mapped IPv6 addresses are
+ * shown as plain IPv4.
+ */
+export function clientIpForLog(
+  req: ClientAddressed,
+  hops: number = trustedProxyHops(),
+): string | null {
+  const ip = trustedClientIp(req, hops);
+  if (!ip) return null;
+  return ip.replace(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i, '$1').slice(0, 64);
+}
