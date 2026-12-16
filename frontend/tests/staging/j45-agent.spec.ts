@@ -116,12 +116,13 @@ test.describe('J4/J5 autonomous agent with a real tool', () => {
     // The steps list: each step's number, kind, input and output.
     const steps = (await runs.innerText()).replace(/\s+/g, ' ')
     const toolIdent = `${apiName.replace(/-/g, '_')}_get_v1_forecast`
-    // A tool step reads "Tool call  In: <tool> (latitude: … · longitude: …)", not its type code and JSON.
-    expect(steps, 'the run should list the forecast tool call').toMatch(new RegExp(`#?\\d+ Tool call In: ${toolIdent} \\(`))
+    // A tool step reads "Tool call <tool>" with its inputs as label and value, not its type code and JSON.
+    expect(steps, 'the run should list the forecast tool call').toMatch(new RegExp(`#?\\d+ Tool call ${toolIdent} `))
     // What the tool returned is the number the answer gave. Open-Meteo gives
     // the same day 8.6 in a three-day query and 8.7 in the agent's one-day
-    // query, so the tool's value is held to the same half degree.
-    const returned = steps.match(/"temperature_2m_max":\[(-?\d+(?:\.\d+)?)/)
+    // query, so the tool's value is held to the same half degree. The output
+    // may be pretty-printed, so spacing around the array is free.
+    const returned = steps.match(/"temperature_2m_max":\s*\[\s*(-?\d+(?:\.\d+)?)/)
     expect(returned, 'the run should show the forecast the tool returned').not.toBeNull()
     expect(Math.abs(Number(returned![1]) - expected), `the tool returned ${returned![1]}, Open-Meteo says ${expected}`).toBeLessThanOrEqual(0.5)
     expect(steps, 'the run should list the answer check').toMatch(/#?\d+ Verify .*?Answer check/)
