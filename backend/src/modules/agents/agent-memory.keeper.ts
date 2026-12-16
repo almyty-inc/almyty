@@ -20,6 +20,7 @@ import { principalOfRun } from '../../common/authorization/execution-access.serv
 import type { AgentAccountUse } from '../memory/canonical/memory-accounts.service';
 import type { EarlierItem } from './answer-checks';
 import { Costs, costsOf, subtractCosts } from '../../common/money';
+import { newMemories, sameMemory } from '../memory/canonical/memory-dedupe.helper';
 
 /** The most facts one run adds. */
 export const FACTS_PER_RUN_MAX = 5;
@@ -83,7 +84,7 @@ export function screenPrompt(rules: string[]): string {
   );
 }
 
-export function factsPrompt(rules: string[]): string {
+export function factsPrompt(rules: string[], known: string[] = []): string {
   return (
     'You pick out what is worth remembering from one exchange between a person and an assistant: lasting facts, ' +
     'preferences and decisions that would help in a later conversation. Each fact is one short sentence that makes ' +
@@ -94,6 +95,9 @@ export function factsPrompt(rules: string[]): string {
     'a search that failed or found nothing, or what the assistant could not do. It was true for a moment, and a later ' +
     `conversation would read it as lasting. Answer with JSON only: {"facts": ["..."]}, at most ${FACTS_PER_RUN_MAX} facts, or {"facts": []} ` +
     'when nothing is worth keeping.' +
+    (known.length
+      ? `\n\nThe assistant remembers these already. Never return one of them, or the same thing in other words; return only what is new:\n${rulesBlock(known)}`
+      : '') +
     (rules.length ? `\n\nNever include anything these rules cover:\n${rulesBlock(rules)}` : '')
   );
 }
@@ -168,8 +172,30 @@ export function pendingMemoriesOf(run: Pick<AgentRun, 'workingMemory'>): Pending
   return Array.isArray(held) ? held.filter((p: any) => p && typeof p.content === 'string') : [];
 }
 
-const normalised = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').trim();
-const sameText = (a: string, b: string) => normalised(a) === normalised(b);
+/**
+ * The memories a run was given at its start (recallAtStart), as text: kept
+ * already, so neither the model's save nor the run's facts write them again.
+ */
+export function recalledMemoriesOf(run: Pick<AgentRun, 'workingMemory'>): string[] {
+  const texts = run.workingMemory?.memoryRecall?.texts;
+  return Array.isArray(texts) ? texts.filter((t: unknown): t is string => typeof t === 'string' && t.trim().length > 0) : [];
+}
+
+/** `text` without a "Relevant Memories" block (recallBlock): what the run was given, not what it learned. */
+export function withoutRecall(text: string): string {
+  const kept: string[] = [];
+  let inBlock = false;
+  for (const line of text.split('\n')) {
+    if (line.trim() === '## Relevant Memories') {
+      inBlock = true;
+      continue;
+    }
+    if (inBlock && line.startsWith('- ')) continue;
+    inBlock = false;
+    kept.push(line);
+  }
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
 
 /**
  * Whether a saved memory says what the agent's answer reported, listed or
@@ -242,6 +268,8 @@ export interface PreparedSave {
   entries: string[];
   /** The never-save rules left nothing of the exchange. */
   dropped: boolean;
+  /** Facts the run picked that it already remembered (recalled, or saved by the model); not written. */
+  duplicates?: number;
   /** Why nothing is saved for this run (its check failed, a tool failed). */
   skipped?: string;
   /** What the model call cost the run; its tokens are on run.totalTokens already. */
@@ -352,7 +380,12 @@ export class AgentMemoryKeeper {
       this.s.logger.warn(`${error} (run ${run.id})`);
     }
     const context = recallBlock(ranked);
-    run.workingMemory = { ...(run.workingMemory ?? {}), memoryRecall: { context, found: ranked.length } };
+    // The recalled texts are kept too: what the run was given is not saved
+    // again as something it learned (recalledMemoriesOf).
+    run.workingMemory = {
+      ...(run.workingMemory ?? {}),
+      memoryRecall: { context, found: ranked.length, texts: ranked.map((r) => r.item.content ?? '').filter(Boolean) },
+    };
     run.steps.push({
       type: 'memory_recall',
       input: { scope: scope.scope_type, account: s.account },
@@ -408,9 +441,13 @@ export class AgentMemoryKeeper {
     const s = this.settings(agent);
     const kept = await this.screen(run, team.main, content, s.neverSave);
     if (kept === null) return { result: 'Not saved: the agent is told never to save that.' };
+    // A memory this run was given by recall is kept already.
+    if (recalledMemoriesOf(run).some((m) => sameMemory(m, kept))) {
+      return { result: 'Already in memory: it is not saved again.' };
+    }
     const pending = pendingMemoriesOf(run);
     // The same thing saved twice in one run is one memory.
-    if (!pending.some((p) => sameText(p.content, kept))) {
+    if (!pending.some((p) => sameMemory(p.content, kept))) {
       const kind = memoryKindOf(params.type);
       pending.push({ content: kept, tags: Array.isArray(params.tags) ? params.tags.map(String) : [], ...(kind ? { kind } : {}) });
       run.workingMemory = { ...(run.workingMemory ?? {}), pendingMemories: pending };
@@ -436,6 +473,7 @@ export class AgentMemoryKeeper {
     const s = this.settings(agent);
     const answerStands = asText(run.output).trim().length > 0 && !verificationFailed(run);
     let saved = 0;
+    let duplicates = 0;
     let dropped = 0;
     const savedIds: string[] = [];
     for (const p of pending) {
@@ -445,6 +483,10 @@ export class AgentMemoryKeeper {
       }
       try {
         const put = await this.put(agent, run, scope, s, p.content, legacyTypeToTier(p.kind), p.tags ?? [], 'store_memory', p.kind);
+        if (put?.duplicate) {
+          duplicates++;
+          continue;
+        }
         if (put?.id) savedIds.push(put.id);
         saved++;
       } catch (err: any) {
@@ -459,6 +501,7 @@ export class AgentMemoryKeeper {
         saved,
         // Which memories this run wrote, so a later run's recall can be traced back to it.
         ...(savedIds.length ? { memoryIds: savedIds } : {}),
+        ...(duplicates ? { duplicates } : {}),
         ...(dropped ? { dropped: `${dropped} about the answer: ${asText(run.output).trim() ? 'its check failed' : 'no answer was given'}` } : {}),
       },
       cost: 0,
@@ -503,25 +546,41 @@ export class AgentMemoryKeeper {
         : null;
     if (skipped) return { scope, entries: [], dropped: false, skipped, cost: 0, duration: 0 };
     const output = asText(run.output).trim();
-    const exchange = `Person: ${input}\nAgent: ${output}`;
+    // A recalled-memories block is what the run was given, never what it learned.
+    const exchange = `Person: ${withoutRecall(input)}\nAgent: ${withoutRecall(output)}`;
     const startedAt = Date.now();
     const costBefore = run.totalCost || 0;
     const costsBefore = costsOf(run);
 
     let entries: string[] = [];
     let dropped = false;
+    let duplicates = 0;
     // What the answer reported is not a fact to rank by similarity: every
     // later run is given it from the agent's earlier answers
     // (alreadyReportedBlock, the list the answer check holds it to).
     if (s.save === 'facts') {
-      const answer = await this.runner.callModel(run, team.main, request(factsPrompt(s.neverSave), exchange));
-      entries = answer.error ? [] : parseFacts(answer.content);
+      // What the run was given from memory, and what the model saved on it,
+      // are already kept: they are not new facts (run 56b8fdec saved the 4
+      // memories it recalled again).
+      const known = [...recalledMemoriesOf(run), ...pendingMemoriesOf(run).map((m) => m.content)];
+      const answer = await this.runner.callModel(run, team.main, request(factsPrompt(s.neverSave, known), exchange));
+      const picked = answer.error ? [] : parseFacts(answer.content);
+      entries = newMemories(picked, known);
+      duplicates = picked.length - entries.length;
     } else {
       const kept = await this.screen(run, team.main, exchange, s.neverSave);
       if (kept === null) dropped = true;
       else entries = [kept];
     }
-    return { scope, entries, dropped, cost: (run.totalCost || 0) - costBefore, costs: subtractCosts(costsOf(run), costsBefore), duration: Date.now() - startedAt };
+    return {
+      scope,
+      entries,
+      dropped,
+      ...(duplicates ? { duplicates } : {}),
+      cost: (run.totalCost || 0) - costBefore,
+      costs: subtractCosts(costsOf(run), costsBefore),
+      duration: Date.now() - startedAt,
+    };
   }
 
   /**
@@ -532,6 +591,7 @@ export class AgentMemoryKeeper {
    * `memory_save` steps. Never throws; a save that fails is logged.
    */
   async afterRun(agent: Agent, run: AgentRun, team: Team, prepared?: PreparedSave | null): Promise<void> {
+    const savedByModel = pendingMemoriesOf(run).map((m) => m.content);
     await this.commitPending(agent, run, team);
     const p = prepared === undefined ? await this.prepareSave(agent, run, team) : prepared;
     if (!p) return;
@@ -551,7 +611,11 @@ export class AgentMemoryKeeper {
     const startedAt = Date.now();
     let saved = 0;
     const savedIds: string[] = [];
-    for (const content of p.entries) {
+    // What the model saved on this run is kept once: its facts do not add
+    // the same thing again (run 86b669e3 kept each fact twice).
+    const entries = newMemories(p.entries, savedByModel);
+    let duplicates = (p.duplicates ?? 0) + p.entries.length - entries.length;
+    for (const content of entries) {
       try {
         const put = await this.put(
           agent,
@@ -564,6 +628,10 @@ export class AgentMemoryKeeper {
           s.save === 'facts' ? 'auto_save_facts' : 'auto_save_conversation',
           s.save === 'facts' ? 'fact' : 'episode',
         );
+        if (put?.duplicate) {
+          duplicates++;
+          continue;
+        }
         if (put?.id) savedIds.push(put.id);
         saved++;
       } catch (err: any) {
@@ -574,7 +642,12 @@ export class AgentMemoryKeeper {
       type: 'memory_save',
       role: stampOf(team.main),
       input: { save: s.save, scope: p.scope.scope_type, account: s.account },
-      output: { saved, ...(savedIds.length ? { memoryIds: savedIds } : {}), ...(p.dropped ? { dropped: 'never-save rules' } : {}) },
+      output: {
+        saved,
+        ...(savedIds.length ? { memoryIds: savedIds } : {}),
+        ...(duplicates ? { duplicates } : {}),
+        ...(p.dropped ? { dropped: 'never-save rules' } : {}),
+      },
       cost: p.cost,
       costs: p.costs ?? {},
       duration: p.duration + (Date.now() - startedAt),
@@ -636,6 +709,25 @@ export class AgentMemoryKeeper {
     return merged;
   }
 
+  /**
+   * A memory in the scope that says what `content` says (sameMemory), or
+   * null. A lookup that fails does not cost the save: it is logged and the
+   * memory written.
+   */
+  private async findSame(agent: Agent, run: AgentRun, scope: ScopeRef, s: MemorySettings, content: string): Promise<MemoryItem | null> {
+    try {
+      if (typeof this.s.memoryAccounts?.findSame === 'function') {
+        return await this.s.memoryAccounts.findSame(run.organizationId, s.account, scope, content, this.accountUse(agent, run, s));
+      }
+      if (s.account === NATIVE_MEMORY_ACCOUNT && typeof this.s.memoryService?.findSameMemory === 'function') {
+        return await this.s.memoryService.findSameMemory(scope, content);
+      }
+    } catch (err: any) {
+      this.s.logger.warn(`Failed to look for the same memory for run ${run.id}: ${err?.message ?? err}`);
+    }
+    return null;
+  }
+
   private async put(
     agent: Agent,
     run: AgentRun,
@@ -646,7 +738,12 @@ export class AgentMemoryKeeper {
     tags: string[],
     via: string,
     kind?: MemoryKind,
-  ): Promise<{ id: string }> {
+  ): Promise<{ id: string; duplicate?: boolean }> {
+    // A memory the scope already holds is not written again, whichever way
+    // the run came by it: the model's save, the run's facts, or a recalled
+    // memory said again (staging runs 86b669e3, 56b8fdec).
+    const same = await this.findSame(agent, run, scope, s, content);
+    if (same) return { id: same.id, duplicate: true };
     const provenance: Provenance = {
       agent_id: agent.id,
       session_id: run.id,

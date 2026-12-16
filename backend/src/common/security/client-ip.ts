@@ -26,6 +26,8 @@
  * under-throttles. It fails in that direction on purpose.
  */
 
+import { embeddedIPv4, parseIPv6 } from './ip-classification';
+
 /** Requests carry only what this needs; keeps the helper testable. */
 export interface ClientAddressed {
   ip?: string;
@@ -73,4 +75,30 @@ export function trustedClientIp(
   // No header at all: a direct connection (local dev, an in-cluster
   // probe). The socket address is then the client's.
   return req.ip || req.socket?.remoteAddress || undefined;
+}
+
+/**
+ * The client address to RECORD for a request (request log, usage metrics).
+ *
+ * `req.ip` is not it: with `trust proxy` off, behind the ingress it is the
+ * ingress pod's address (`::ffff:10.108.x.y`) on every request, which is
+ * what the Analytics request log showed. This reads the same trusted hop
+ * the rate limiter keys on, so a caller cannot write the logged address
+ * either: entries it prepends to X-Forwarded-For are discarded, and only
+ * the hop our own ingress appended is used. IPv4-mapped IPv6 addresses are
+ * shown as plain IPv4.
+ */
+export function clientIpForLog(
+  req: ClientAddressed,
+  hops: number = trustedProxyHops(),
+): string | null {
+  const ip = trustedClientIp(req, hops);
+  if (!ip) return null;
+  // Only the IPv4-mapped form is unwrapped (a 6to4 address is a real IPv6
+  // client and stays as it is). Parsed by the shared classifier rather
+  // than matched by hand: see no-adhoc-ip-classification.guard.spec.ts.
+  const words = parseIPv6(ip);
+  const isMapped = !!words && words.slice(0, 5).every((w) => w === 0) && words[5] === 0xffff;
+  const mapped = isMapped ? embeddedIPv4(ip) : null;
+  return (mapped ?? ip).slice(0, 64);
 }

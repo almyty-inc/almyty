@@ -173,6 +173,8 @@ export async function runAgent(opts: {
   compactor?: any;
   /** Model cards' most output tokens, by model id (output-limit.ts); a model left out has no card. */
   cards?: Record<string, number>;
+  /** Other agents' runs, by agent id: a call to one starts a child run that ends with this answer and spend. */
+  specialists?: Record<string, { output: string; costs: Record<string, number> }>;
 }) {
   const bodies: Array<{ model: string; body: any }> = [];
   const queues: Streams = JSON.parse(JSON.stringify(opts.streams));
@@ -350,6 +352,7 @@ export async function runAgent(opts: {
     misc: {
       resolveLimits: async (run: AgentRun, organization: any) => resolveRunLimits({ organization, agent: run.agent, run }),
       bumpAgentStats: async () => undefined,
+      waitForRun: async (id: string) => runRepository.findOne({ where: { id } }),
     },
     builders: new AgentRuntimeBuilders(messageRepository as any, { listActiveRules: async () => [] } as any),
     builtInTools: {
@@ -374,6 +377,24 @@ export async function runAgent(opts: {
     llmProvidersService,
     processStep: (runId: string) => processor.processStep(runId),
     startRun: async (agentId: string, organizationId: string, _userId: string, input: string, options: any) => {
+      // Another agent of the organization a case answers for (a specialist): its run ends at once, with the case's answer and spend.
+      const specialist = opts.specialists?.[agentId];
+      if (specialist && organizationId === 'org-1') {
+        const id = `child-${++childSeq}`;
+        await runRepository.save(
+          Object.assign(new AgentRun(), runRow(id, `conv-${id}`, {
+            agentId,
+            input,
+            parentRunId: options.parentRunId,
+            status: AgentRunStatus.COMPLETED,
+            output: specialist.output,
+            costs: specialist.costs,
+            totalCost: specialist.costs.USD ?? 0,
+            recursionDepth: 1,
+          })),
+        );
+        return runRepository.findOne({ where: { id } });
+      }
       if (agentId !== agent.id || organizationId !== 'org-1') throw new NotFoundException('Agent not found');
       // Nothing here works the queue: a child run a strategy starts must be
       // one it drives itself, or it would wait behind its own parent.

@@ -6,6 +6,7 @@ import { Workspace } from '../../entities/workspace.entity';
 import { releaseRunWorkspaces } from '../workspace/run-end-release';
 import { notDone, writeRun } from './run-event-writer';
 import { serveRunFromLog, serveRunsFromLog } from './run-log-source';
+import { linkSubAgentSteps } from './sub-agent-steps';
 import type { StepOutcome } from './run-lease';
 import type { RunEventDraft } from './run-events';
 import { InjectQueue } from '@nestjs/bull';
@@ -605,7 +606,10 @@ export class AgentRuntimeService implements OnModuleInit {
    * filter (run-log-privacy.ts). The run itself keeps the real ones.
    */
   async getRunForViewer(runId: string, organizationId: string, agentId?: string): Promise<AgentRun> {
-    const run = await this.getRun(runId, organizationId, agentId);
+    const [run] = await linkSubAgentSteps([await this.getRun(runId, organizationId, agentId)], {
+      runs: this.runRepository,
+      agents: this.agentRepository,
+    });
     return runForViewers(run, (values) =>
       this.toolExecutorService.hidePersonalData(values, { organizationId: run.organizationId, userId: run.userId ?? undefined }),
     );
@@ -638,7 +642,9 @@ export class AgentRuntimeService implements OnModuleInit {
       skip,
       take,
     });
-    const data = await serveRunsFromLog(this.runRepository, rows, 'run_list');
+    const served = await serveRunsFromLog(this.runRepository, rows, 'run_list');
+    // Specialists' steps of runs from before they named their run (sub-agent-steps.ts).
+    const data = await linkSubAgentSteps(served, { runs: this.runRepository, agents: this.agentRepository });
     return { data, total, page: currentPage, limit: take, totalPages: Math.ceil(total / take) };
   }
 

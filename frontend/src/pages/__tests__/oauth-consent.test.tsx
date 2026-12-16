@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, fireEvent, waitFor } from '@testing-library/react'
+import { screen, fireEvent, waitFor, within } from '@testing-library/react'
 
 import { render } from '../../test/setup'
 import { OAuthConsentPage } from '../oauth/consent'
@@ -78,7 +78,7 @@ describe('the OAuth consent screen after a failed approval', () => {
     // The two things the old code took away with the message.
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled()
     expect(screen.getByRole('button', { name: /Try again|Approve/ })).toBeEnabled()
-    expect(screen.getByText('Call this gateway’s tools')).toBeInTheDocument()
+    expect(screen.getByText('Use its tools')).toBeInTheDocument()
   })
 
   it('forwards the RFC 8707 resource to the code-issuing POST', async () => {
@@ -239,5 +239,58 @@ describe('the OAuth consent screen for current MCP clients', () => {
     render(<OAuthConsentPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Deny' }, WAIT))
     expect(window.location.href).toMatch(/^cursor:\/\/anysphere\.cursor-mcp\/oauth\/callback\?error=access_denied&state=xyz&iss=/)
+  })
+})
+
+/**
+ * The consent screen showed `mcp:prompts` as the raw string: only tools,
+ * resources and the wildcard had words. Every scope the authorization
+ * server can grant now reads as a plain sentence, with the raw scope kept
+ * beside it in small type.
+ */
+describe('the OAuth consent screen scope wording', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    QUERY.set('redirect_uri', 'https://client.example/callback')
+  })
+
+  it.each([
+    ['mcp:tools', 'Use its tools'],
+    ['mcp:resources', 'Read its resources'],
+    ['mcp:prompts', 'Use its prompts'],
+    ['mcp:*', 'Use everything this gateway offers: its tools, resources and prompts'],
+    ['mcp:widgets', 'Use its widgets'],
+    ['offline_access', 'Stay connected without asking you again'],
+    ['custom.read', 'Access: custom.read'],
+  ])('shows %s in plain words', async (scope, words) => {
+    ;(apiGet as any).mockResolvedValue({
+      clientName: 'MCP Inspector',
+      gatewayName: 'Package checks',
+      scopes: [scope],
+    })
+    render(<OAuthConsentPage />)
+    const item = (await screen.findByText(words, { exact: false }, WAIT)).closest('li')!
+    expect(item).toHaveTextContent(words)
+    // The raw scope is still there, but only as the secondary line.
+    expect(within(item).getByText(scope, { selector: '.font-mono' })).toBeInTheDocument()
+  })
+
+  it('words every scope the authorization server advertises', async () => {
+    const advertised = ['mcp:tools', 'mcp:resources', 'mcp:prompts', 'mcp:*']
+    ;(apiGet as any).mockResolvedValue({
+      clientName: 'MCP Inspector',
+      gatewayName: 'Package checks',
+      scopes: advertised,
+    })
+    render(<OAuthConsentPage />)
+    await screen.findByText('Use its prompts', { exact: false }, WAIT)
+    const items = screen.getAllByRole('listitem')
+    expect(items).toHaveLength(advertised.length)
+    for (const li of items) {
+      // The visible sentence is never the bare scope string.
+      const sentence = li.textContent!.replace(/mcp:\S+$/, '').trim()
+      expect(sentence).not.toMatch(/^mcp:/)
+      expect(sentence.length).toBeGreaterThan(5)
+    }
   })
 })
