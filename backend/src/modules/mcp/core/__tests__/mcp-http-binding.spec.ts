@@ -1,4 +1,12 @@
-import { mcpAllowedOrigins, mcpOriginRefusal, mcpOutcomeOf, resolveMcpRequestVersion } from '../mcp-http-binding';
+import {
+  mcpAllowedOrigins,
+  mcpOriginRefusal,
+  mcpOutcomeOf,
+  mcpToolNameOf,
+  recordMcpRequest,
+  resolveMcpRequestVersion,
+} from '../mcp-http-binding';
+import { getProtocolContext } from '../../../../common/interceptors/protocol-context';
 import { snapshotEnv } from '../../../../test/env';
 
 describe('MCP HTTP binding', () => {
@@ -103,5 +111,41 @@ describe('MCP HTTP binding', () => {
     expect(mcpOutcomeOf({ jsonrpc: '2.0', id: 1, result: {} })).toBe('ok');
     expect(mcpOutcomeOf({ jsonrpc: '2.0', id: 1, result: { isError: true } })).toBe('tool_error');
     expect(mcpOutcomeOf({ jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'x' } })).toBe('error');
+  });
+});
+
+/**
+ * The Analytics request log could not say which MCP method or tool a request
+ * was. The record set on the request now carries the tool a tools/call named.
+ */
+describe('MCP request record: method and tool', () => {
+  const recorded = (body: unknown) => {
+    const req: any = {};
+    recordMcpRequest(req, null, body, 'ok');
+    return getProtocolContext(req)!.mcp!;
+  };
+
+  it('records the method and the tool of a tools/call', () => {
+    const r = recorded({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'npm_get_package_latest', arguments: {} } });
+    expect(r.method).toBe('tools/call');
+    expect(r.tool).toBe('npm_get_package_latest');
+  });
+
+  it('records no tool for other methods', () => {
+    const r = recorded({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    expect(r.method).toBe('tools/list');
+    expect(r.tool).toBeUndefined();
+  });
+
+  it('names the tool of a batch that calls only one tool, and none for a mixed batch', () => {
+    const call = (name: string) => ({ jsonrpc: '2.0', method: 'tools/call', params: { name } });
+    expect(mcpToolNameOf([call('a'), call('a'), { jsonrpc: '2.0', method: 'ping' }])).toBe('a');
+    expect(mcpToolNameOf([call('a'), call('b')])).toBeUndefined();
+  });
+
+  it('caps a long tool name and ignores a missing one', () => {
+    expect(mcpToolNameOf({ method: 'tools/call', params: { name: 'x'.repeat(500) } })).toHaveLength(128);
+    expect(mcpToolNameOf({ method: 'tools/call', params: {} })).toBeUndefined();
+    expect(mcpToolNameOf(null)).toBeUndefined();
   });
 });

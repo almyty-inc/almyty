@@ -449,6 +449,9 @@ export interface RequestLog {
   statusCode: number
   responseTime: number
   protocol?: string
+  // MCP requests only: the JSON-RPC method, and the tool a tools/call named.
+  mcpMethod?: string | null
+  mcpTool?: string | null
   ipAddress?: string
   timestamp: string
 }
@@ -456,6 +459,8 @@ export interface RequestLog {
 // Tool usage analytics entry
 export interface ToolUsageEntry {
   toolId: string
+  // Joined by the backend; null once the tool has been deleted.
+  toolName?: string | null
   totalExecutions: number
   successRate: number
   avgExecutionTime: number

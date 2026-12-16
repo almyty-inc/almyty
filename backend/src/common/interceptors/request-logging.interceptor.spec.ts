@@ -1,6 +1,7 @@
 import { of } from 'rxjs';
 import { RequestLoggingInterceptor, REQUEST_LOG_BODY_LIMIT } from './request-logging.interceptor';
 import { setProtocolContext } from './protocol-context';
+import { recordMcpRequest } from '../../modules/mcp/core/mcp-http-binding';
 
 describe('RequestLoggingInterceptor', () => {
   let interceptor: RequestLoggingInterceptor;
@@ -173,6 +174,53 @@ describe('RequestLoggingInterceptor', () => {
 
     const [metric] = usageMetricRepository.save.mock.calls[0][0];
     expect(metric.status).toBe('unauthorized');
+  });
+
+  describe('the client address it records', () => {
+    const mcpRequest = (headers: Record<string, string>, ip = '::ffff:10.108.3.17') => {
+      const request: any = { method: 'POST', path: '/mcp', headers, ip, body: {} };
+      return request;
+    };
+
+    it('records the address the ingress saw, not the ingress pod', async () => {
+      await run(mcpRequest({ 'x-forwarded-for': '203.0.113.9' }));
+      const log = requestLogRepository.save.mock.calls[0][0];
+      expect(log.ipAddress).toBe('203.0.113.9');
+      const [metric] = usageMetricRepository.save.mock.calls[0][0];
+      expect(metric.metadata.ipAddress).toBe('203.0.113.9');
+    });
+
+    it('cannot be chosen by the caller: entries it prepends are discarded', async () => {
+      // The caller sends X-Forwarded-For: 1.2.3.4; our ingress appends the
+      // address it really saw.
+      await run(mcpRequest({ 'x-forwarded-for': '1.2.3.4, 198.51.100.20' }));
+      expect(requestLogRepository.save.mock.calls[0][0].ipAddress).toBe('198.51.100.20');
+    });
+
+    it('falls back to the socket for a direct connection, shown as plain IPv4', async () => {
+      await run(mcpRequest({}, '::ffff:127.0.0.1'));
+      expect(requestLogRepository.save.mock.calls[0][0].ipAddress).toBe('127.0.0.1');
+    });
+  });
+
+  it('records the MCP method and the tool a tools/call named', async () => {
+    const request: any = {
+      method: 'POST',
+      path: '/northwind/package-checks',
+      headers: {},
+      body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'npm_get_package_latest' } },
+    };
+    setProtocolContext(request, { gatewayId: 'gw-1', organizationId: 'org-1', protocol: 'mcp' });
+    recordMcpRequest(request, null, request.body, 'ok');
+
+    await run(request);
+
+    const log = requestLogRepository.save.mock.calls[0][0];
+    expect(log.metadata.mcp.method).toBe('tools/call');
+    expect(log.metadata.mcp.tool).toBe('npm_get_package_latest');
+    const [metric] = usageMetricRepository.save.mock.calls[0][0];
+    expect(metric.metadata.mcpMethod).toBe('tools/call');
+    expect(metric.metadata.mcpTool).toBe('npm_get_package_latest');
   });
 });
 

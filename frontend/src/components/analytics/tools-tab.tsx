@@ -24,6 +24,13 @@ interface ScriptUsage {
   cpuMs: number
   calls: number
 }
+
+/**
+ * The tool-name column, pinned while the rest of the row scrolls. It caps
+ * its width on narrow screens and wraps long names instead of cutting them.
+ */
+const STICKY_NAME = 'sticky left-0 z-10 max-w-[45vw] sm:max-w-none'
+
 export function ToolsTab() {
   const { currentOrganization } = useOrganizationStore()
   const [timeframe, setTimeframe] = useState('7d')
@@ -69,11 +76,13 @@ export function ToolsTab() {
         // state and reported "no tool usage data" for a broken request.
         <QueryError error={error} onRetry={() => refetch()} title="Couldn't load tool usage" />
       ) : Array.isArray(toolUsage) && toolUsage.length > 0 ? (
-        <div className="rounded-lg border bg-card">
+        // On a phone the table is wider than the screen and scrolls sideways;
+        // the name column stays put so a row never loses which tool it is.
+        <div className="rounded-lg border bg-card overflow-x-auto" data-testid="tool-usage-table">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-left bg-muted">
-                <th className={TH}>Tool</th>
+                <th className={cn(TH, STICKY_NAME, 'bg-muted')}>Tool</th>
                 <th className={`${TH} text-right`}>Executions</th>
                 <th className={`${TH} text-right`}>Success rate</th>
                 <th className={`${TH} text-right`}>Avg time</th>
@@ -82,16 +91,24 @@ export function ToolsTab() {
             </thead>
             <tbody>
               {toolUsage.map((t: ToolUsageEntry) => {
-                const tool = toolMap[t.toolId]
+                const name = toolMap[t.toolId]?.name || t.toolName
                 return (
                   <tr key={t.toolId} className="border-b last:border-0 hover:bg-muted/30">
-                    <td className="px-4 py-3">
-                      <Link
-                        to={`/tools/${t.toolId}`}
-                        className="font-medium hover:underline text-sm"
-                      >
-                        {tool?.name || t.toolId.slice(0, 8)}
-                      </Link>
+                    <td className={cn('px-4 py-3', STICKY_NAME, 'bg-card')}>
+                      {name ? (
+                        <Link
+                          to={`/tools/${t.toolId}`}
+                          className="font-medium hover:underline text-sm break-words"
+                        >
+                          {name}
+                        </Link>
+                      ) : (
+                        // The tool is gone, so there is no page to link to.
+                        <span className="text-sm text-muted-foreground" title={t.toolId}>
+                          Deleted tool{' '}
+                          <span className="font-mono text-xs">{t.toolId.slice(0, 8)}</span>
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right font-medium">
                       {t.totalExecutions.toLocaleString()}

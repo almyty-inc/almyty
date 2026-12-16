@@ -6,6 +6,7 @@ import { Repository } from 'typeorm';
 import { RequestLog } from '../../entities/request-log.entity';
 import { UsageMetric, MetricType } from '../../entities/usage-metric.entity';
 import { ToolExecution } from '../../entities/tool-execution.entity';
+import { Tool } from '../../entities/tool.entity';
 import { CodeExecution } from '../../entities/code-execution.entity';
 import { Conversation } from '../../entities/conversation.entity';
 import { Message } from '../../entities/message.entity';
@@ -270,6 +271,10 @@ export class AnalyticsService {
         statusCode: log.statusCode,
         responseTime: log.responseTime,
         protocol: (log.metadata as any)?.protocol || null,
+        // Which MCP method (tools/call, tools/list, initialize, ...) and,
+        // for a tools/call, which tool. Null for every other protocol.
+        mcpMethod: (log.metadata as any)?.mcp?.method ?? null,
+        mcpTool: (log.metadata as any)?.mcp?.tool ?? null,
         gatewayId: log.gatewayId,
         toolId: log.toolId,
         userId: log.userId,
@@ -325,6 +330,11 @@ export class AnalyticsService {
     const results = await this.toolExecutionRepository
       .createQueryBuilder('exec')
       .select('exec.toolId', 'toolId')
+      // The name comes with the row. The page used to look it up in the
+      // first page of GET /tools, so any tool past that page (and every
+      // deleted one) showed as an 8-character id.
+      .leftJoin(Tool, 'tool', 'tool.id = exec.toolId')
+      .addSelect('MAX(tool.name)', 'toolName')
       .addSelect('COUNT(*)', 'totalExecutions')
       .addSelect('SUM(CASE WHEN exec.success = true THEN 1 ELSE 0 END)', 'successCount')
       .addSelect('AVG(exec.executionTime)', 'avgExecutionTime')
@@ -341,6 +351,9 @@ export class AnalyticsService {
 
     return results.map(r => ({
       toolId: r.toolId,
+      // Null once the tool is gone: the page shows "deleted tool" and the
+      // id rather than the bare id it used to fall back to.
+      toolName: r.toolName ?? null,
       totalExecutions: parseInt(r.totalExecutions, 10),
       successCount: parseInt(r.successCount, 10),
       successRate: r.totalExecutions > 0
