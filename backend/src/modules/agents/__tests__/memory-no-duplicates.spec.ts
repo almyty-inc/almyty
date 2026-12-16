@@ -1,4 +1,4 @@
-import { AgentMemoryKeeper, factsPrompt, recallBlock, withoutRecall } from '../agent-memory.keeper';
+import { AgentMemoryKeeper, factsPrompt, recallBlock, restatedKnown, withoutRecall } from '../agent-memory.keeper';
 import { sameMemory } from '../../memory/canonical/memory-dedupe.helper';
 
 /**
@@ -74,7 +74,7 @@ describe('one fact the person states is kept once (run 86b669e3)', () => {
     await k.store(agent(), r, team, { content: "User's name is Ava" });
     await k.prepareSave(agent(), r, team);
     const [, , req] = callModel.mock.calls[0] as any[];
-    expect(req.messages[0].content).toContain("- User's name is Ava");
+    expect(req.messages[0].content).toContain("1. User's name is Ava");
   });
 
   it('dedupes even when afterRun makes the facts call itself, after the model saves were written', async () => {
@@ -112,7 +112,7 @@ describe('what a run recalled is not saved again (run 56b8fdec)', () => {
     expect(facts.output).toMatchObject({ saved: 0, duplicates: 4 });
     // The extraction is told what the run was given.
     const [, , req] = callModel.mock.calls[0] as any[];
-    for (const m of RECALLED) expect(req.messages[0].content).toContain(`- ${m}`);
+    RECALLED.forEach((m, i) => expect(req.messages[0].content).toContain(`${i + 1}. ${m}`));
   });
 
   it('still saves what is new alongside the recalled ones', async () => {
@@ -232,5 +232,83 @@ describe('a memory_save step says what it saved and what was already known', () 
     await finish(k, r);
     const save = r.steps.find((s: any) => s.type === 'memory_save');
     expect(save.output).toEqual({ saved: 0 });
+  });
+});
+
+/**
+ * Found on staging (run 0e7e01c7, "Plan my dinners for the rest of this
+ * week."): the run recalled 2 facts and its answer was built on both ("all
+ * vegetarian", "you're training for a half marathon in April 2027"), yet the
+ * save step said only "saved: 0". The facts call is told what is remembered
+ * and not to return it, so the filters after it had nothing to count. It now
+ * says which remembered items the exchange stated again, and those count.
+ */
+describe('what the run already knew counts as already known (run 0e7e01c7)', () => {
+  const RECALLED = ['User is vegetarian', 'User is training for a half marathon in April 2027'];
+  const STAGING_RUN = {
+    input: { message: 'Plan my dinners for the rest of this week.' },
+    output:
+      "I'll create a vegetarian dinner plan for you for the rest of this week (Wednesday through Sunday). Since you're training for a " +
+      "half marathon in April 2027, I'll focus on nutritious, protein-rich vegetarian meals that support your training.\n\n" +
+      '**Why this plan works:**\n- All vegetarian\n- High protein for marathon training recovery',
+  };
+
+  async function seeded() {
+    const acc = account();
+    for (const content of RECALLED) {
+      acc.rows.push({ id: `old-${acc.rows.length + 1}`, mode: 'memory', tier: 'long', content, scope: { scope_type: 'agent', scope_id: 'org-1:agent:agent-1' } });
+    }
+    return acc;
+  }
+
+  function keeperAnswering(memoryAccounts: any, answer: unknown) {
+    const callModel = jest.fn(async () => ({ content: typeof answer === 'string' ? answer : JSON.stringify(answer) }));
+    return { k: new AgentMemoryKeeper({ memoryAccounts, logger: { warn: jest.fn() } } as any, { callModel } as any), callModel };
+  }
+
+  it('says 2 already known when the facts call names both recalled facts as stated again', async () => {
+    const { rows, memoryAccounts } = await seeded();
+    const { k, callModel } = keeperAnswering(memoryAccounts, { facts: [], known: [1, 2] });
+    const r = run(STAGING_RUN);
+    await k.recallAtStart(agent(), r, async () => '');
+    await finish(k, r);
+
+    expect(rows).toHaveLength(2);
+    const save = r.steps.find((s: any) => s.type === 'memory_save');
+    // The run view reads this as "Nothing new to save (2 already known)".
+    expect(save.output).toEqual({ saved: 0, duplicates: 2 });
+    // The call is asked for it, with the recalled facts numbered.
+    const [, , req] = callModel.mock.calls[0] as any[];
+    expect(req.messages[0].content).toContain('1. User is vegetarian\n2. User is training for a half marathon in April 2027');
+    expect(req.messages[0].content).toContain('"known"');
+  });
+
+  it('counts nothing it was not told: an answer without "known" says saved 0 and no duplicates', async () => {
+    const { memoryAccounts } = await seeded();
+    const { k } = keeperAnswering(memoryAccounts, { facts: [] });
+    const r = run(STAGING_RUN);
+    await k.recallAtStart(agent(), r, async () => '');
+    await finish(k, r);
+    expect(r.steps.find((s: any) => s.type === 'memory_save').output).toEqual({ saved: 0 });
+  });
+
+  it('counts a known fact once when it is both returned anyway and named as known', async () => {
+    const { rows, memoryAccounts } = await seeded();
+    const { k } = keeperAnswering(memoryAccounts, { facts: ['The user is vegetarian.', 'User runs 40 km a week.'], known: [1, 2] });
+    const r = run(STAGING_RUN);
+    await k.recallAtStart(agent(), r, async () => '');
+    await finish(k, r);
+    expect(rows.map((x) => x.content)).toEqual([...RECALLED, 'User runs 40 km a week.']);
+    expect(r.steps.find((s: any) => s.type === 'memory_save').output).toMatchObject({ saved: 1, duplicates: 2 });
+  });
+
+  it('ignores numbers that name no remembered item, and repeats', async () => {
+    expect(restatedKnown(JSON.stringify({ facts: [], known: [0, 2, 2, 3, '1', 'x', 1.5] }), RECALLED)).toEqual([0, 1]);
+    expect(restatedKnown('not json', RECALLED)).toEqual([]);
+    expect(restatedKnown(JSON.stringify({ facts: [], known: [1] }), [])).toEqual([]);
+  });
+
+  it('asks for "known" only when something is remembered', () => {
+    expect(factsPrompt([])).not.toContain('"known"');
   });
 });
