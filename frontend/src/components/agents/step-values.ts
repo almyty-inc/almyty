@@ -35,6 +35,9 @@ export const STEP_NAMES: Record<string, string> = {
   teammate_call: 'Teammate call',
   // A hand-off to another agent of the organization (agent-step-processor.ts).
   sub_agent_call: 'Specialist',
+  // What an autonomous run read from and wrote to memory (agent-memory.keeper.ts).
+  memory_recall: 'Recalled from memory',
+  memory_save: 'Saved to memory',
 }
 
 /**

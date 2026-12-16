@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/table'
 
 import { formatDateTime, pluralized } from '@/lib/utils'
-import { runInputPreview, runInputText, stepInputPreview } from '@/lib/run-input'
+import { runInputPreview, runInputText } from '@/lib/run-input'
 import { agentsApi } from '@/lib/api'
 import { EmptyState } from '@/components/ui/empty-state'
 import { costsOf, costsTitle, formatCosts, formatDuration } from '@/lib/format'
@@ -47,7 +47,7 @@ import { MachineProblem } from '@/components/runners/machine-problem'
 import type { MachineProblemInfo } from '@/components/runners/hosted-shared'
 import { useLiveRun, type LiveRunConnection } from '@/hooks/use-live-run'
 import { AssistantMarkdown } from '@/components/hosted-chat/assistant-markdown'
-import { RecalledMemories } from './recalled-memories'
+import { RawStepData, StepBody, StepOutputValue } from './step-body'
 
 interface RunsTabProps {
   /** Autonomous runs. */
@@ -529,17 +529,8 @@ function OpenedRun({
                     <StepRoleLine step={step} />
                     <SpecialistLine step={step} />
                     {summary && <div className="text-sm">{summary}</div>}
-                    {step.input && !hasStepSummary(step) && (
-                      <div className="text-xs text-muted-foreground truncate">
-                        In: {stepInputPreview(step.input)}
-                      </div>
-                    )}
-                    {step.output && !hasStepSummary(step) && !machineError && (
-                      <div className="text-xs truncate">
-                        Out: {typeof step.output === 'string' ? step.output : JSON.stringify(step.output)}
-                      </div>
-                    )}
-                    <RecalledMemories step={step} index={idx} />
+                    {/* What the step did, in words: the raw data stays behind "Raw data". */}
+                    {!hasStepSummary(step) && <StepBody step={step} index={idx} agentId={agentId} hideOutput={!!machineError} />}
                     {machineError ? (
                       <MachineProblem problem={machineError} testId={`run-step-${idx}-machine`} />
                     ) : step.error && (
@@ -547,6 +538,7 @@ function OpenedRun({
                         Error: {step.error}
                       </div>
                     )}
+                    <RawStepData input={step.input} output={step.output} testId={`run-step-${idx}-raw`} />
                   </div>
                   <div className="ml-auto text-xs tabular-nums text-muted-foreground shrink-0 text-right sm:ml-0">
                     {step.duration ? formatDuration(step.duration) : ''}
@@ -710,11 +702,10 @@ function OpenedExecution({ exec, agentId, onClose }: { exec: AgentExecution; age
                   <div className="order-last min-w-0 flex-1 basis-full space-y-0.5 sm:order-none sm:basis-auto">
                     {(r as any)?.model && <div className="text-xs text-muted-foreground">{(r as any).model}</div>}
                     {r?.output !== undefined && r?.output !== null && (
-                      <div className="text-xs truncate">
-                        Out: {typeof r.output === 'string' ? r.output : JSON.stringify(r.output)}
-                      </div>
+                      <StepOutputValue output={r.output} testId={`execution-step-${idx}-output`} />
                     )}
                     {r?.error && <div className="text-xs text-destructive truncate">Error: {r.error}</div>}
+                    <RawStepData output={r?.output} testId={`execution-step-${idx}-raw`} />
                   </div>
                   <div className="ml-auto text-xs tabular-nums text-muted-foreground shrink-0 text-right sm:ml-0">
                     {r?.executionTime ? formatDuration(r.executionTime) : ''}
