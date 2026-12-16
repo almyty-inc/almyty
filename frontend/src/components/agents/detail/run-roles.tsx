@@ -7,7 +7,8 @@
  * that: a role line on each step and a "Cost by role" table on the run.
  * Runs from before roles existed carry none of it and render as before.
  */
-import { Bot, Cpu } from 'lucide-react'
+import { ArrowUpRight, Bot, Cpu } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 import { Badge } from '@/components/ui/badge'
 import { PURPOSE_LABELS, STRATEGY_LABELS } from '@/components/agents/builder/agent-models'
@@ -19,6 +20,7 @@ import { pluralized } from '@/lib/utils'
 import { addCosts, costsOf, costsTitle, formatCosts } from '@/lib/format'
 
 function purposeLabel(purpose: string): string {
+  if (purpose === 'specialist') return 'Specialist'
   return PURPOSE_LABELS[purpose as RolePurpose] ?? purpose
 }
 
@@ -101,6 +103,97 @@ export function stepSummary(step: AgentRunStep): string | null {
   }
 }
 
+/** The specialist a step handed work to: another agent of the organization, and the run it started for it. */
+export interface StepSpecialist {
+  agentId: string
+  name: string | null
+  childRunId: string | null
+}
+
+export function stepSpecialist(step: AgentRunStep): StepSpecialist | null {
+  if (step?.type !== 'sub_agent_call') return null
+  const input = step.input && typeof step.input === 'object' ? step.input : {}
+  if (typeof input.agentId !== 'string') return null
+  return {
+    agentId: input.agentId,
+    name: typeof input.agentName === 'string' && input.agentName ? input.agentName : null,
+    childRunId: typeof input.childRunId === 'string' && input.childRunId ? input.childRunId : null,
+  }
+}
+
+/** Who a specialist step handed work to, with a link to the run it started for it. */
+export function SpecialistLine({ step }: { step: AgentRunStep }) {
+  const who = stepSpecialist(step)
+  if (!who) return null
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs" data-testid="step-specialist">
+      <Bot className="h-3 w-3 text-muted-foreground" aria-hidden />
+      <span>
+        Handed work to <span className="font-medium">{who.name ?? 'a specialist'}</span>
+      </span>
+      {who.childRunId && (
+        <Link
+          to={`/agents/${who.agentId}/runs/${who.childRunId}`}
+          className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
+          data-testid="step-specialist-run"
+        >
+          Open its run
+          <ArrowUpRight className="h-3 w-3" aria-hidden />
+        </Link>
+      )}
+    </div>
+  )
+}
+
+/** A currency map minus another, never below zero, zero entries left out. */
+function remainder(total: Record<string, number>, spent: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const [currency, amount] of Object.entries(total)) {
+    const left = Math.round((Number(amount) - (spent[currency] ?? 0)) * 1e10) / 1e10
+    if (left > 0) out[currency] = left
+  }
+  return out
+}
+
+/**
+ * The specialists' spend, a line per specialist: what each run it started
+ * cost (on the step). The engine adds a child run's spend to the run's
+ * total but not to `roleCosts`, so "Cost by role" read "Main $0.02" of a
+ * $0.08 run. Steps that carry no spend of their own share one
+ * "Specialists" line: what the run cost beyond its roles.
+ */
+/** A line of "Cost by role". A specialist's has no token count: its run's tokens are its own. */
+export type CostLine = Omit<RoleCost, 'tokens'> & { tokens?: RoleCost['tokens'] }
+
+export function specialistCosts(run: AgentRun, roles: Record<string, RoleCost>): Record<string, CostLine> {
+  const steps = Array.isArray(run.steps) ? run.steps : []
+  const out: Record<string, CostLine> = {}
+  let unpriced = 0
+  for (const step of steps) {
+    const who = stepSpecialist(step)
+    if (!who) continue
+    const costs = costsOf(step)
+    if (Object.keys(costs).length === 0) {
+      unpriced++
+      continue
+    }
+    const key = `specialist:${who.agentId}`
+    const line = out[key] ?? { name: who.name ?? 'Specialist', purpose: 'specialist', calls: 0, cost: 0, costs: {} }
+    line.calls += 1
+    line.costs = addCosts(line.costs, costs)
+    line.cost = line.costs.USD ?? 0
+    out[key] = line
+  }
+  if (unpriced > 0) {
+    const accounted = [...Object.values(roles), ...Object.values(out)].reduce<Record<string, number>>((sum, l) => addCosts(sum, costsOf(l)), {})
+    const left = remainder(costsOf({ cost: run.totalCost, costs: run.costs }), accounted)
+    if (Object.keys(left).length > 0) {
+      out.specialists = { name: 'Specialists', purpose: 'specialist', calls: unpriced, cost: left.USD ?? 0, costs: left }
+    }
+  }
+  return out
+}
+
 /** The role and model that acted on a step, with its routing attribution when routed. */
 export function StepRoleLine({ step }: { step: AgentRunStep }) {
   const role = step.role
@@ -155,13 +248,14 @@ function unchargedChecks(run: AgentRun, roleCosts: Record<string, RoleCost>): Ro
   }
 }
 
-/** The run's cost split by role, from `run.metadata.roleCosts`, the answer check included. Nothing for runs without it. */
+/** The run's cost split by role, from `run.metadata.roleCosts`, the answer check and specialists included. Nothing for runs without it. */
 export function RoleCostTable({ run }: { run: AgentRun }) {
   const roleCosts = run.metadata?.roleCosts as Record<string, RoleCost> | undefined
   const strategy = run.metadata?.strategy as AutonomousStrategyKey | undefined
   if (!roleCosts || typeof roleCosts !== 'object') return null
   const checks = unchargedChecks(run, roleCosts)
-  const rows = Object.entries(checks ? { ...roleCosts, answer_check: checks } : roleCosts).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
+  const own: Record<string, RoleCost> = checks ? { ...roleCosts, answer_check: checks } : roleCosts
+  const rows = Object.entries<CostLine>({ ...own, ...specialistCosts(run, own) }).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
   if (rows.length === 0) return null
   return (
     <div data-testid="role-costs">
@@ -190,7 +284,7 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
                 <td className="px-2 py-1.5 font-medium">{line?.name || key}</td>
                 <td className="px-2 py-1.5">{purposeLabel(line?.purpose ?? '')}</td>
                 <td className="px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
-                <td className="px-2 py-1.5 text-right">{tokenCount(line?.tokens).toLocaleString()}</td>
+                <td className="px-2 py-1.5 text-right">{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
                 <td className="px-2 py-1.5 text-right font-mono" title={costsTitle(line?.costs, line?.cost)}>{formatCosts(line?.costs, line?.cost)}</td>
               </tr>
             ))}

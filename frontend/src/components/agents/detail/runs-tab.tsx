@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/table'
 
 import { formatDateTime, pluralized } from '@/lib/utils'
-import { runInputPreview, stepInputPreview } from '@/lib/run-input'
+import { runInputPreview, runInputText, stepInputPreview } from '@/lib/run-input'
 import { agentsApi } from '@/lib/api'
 import { EmptyState } from '@/components/ui/empty-state'
 import { costsOf, costsTitle, formatCosts, formatDuration } from '@/lib/format'
@@ -39,7 +39,7 @@ import { PromoteRunSection } from './promote-run-section'
 import { DeleteRunButton } from './delete-run-button'
 import { useCanManageAgent } from '@/hooks/use-organization-role'
 import { RouteTraceTimeline } from './route-trace-timeline'
-import { RoleCostTable, StepRoleLine, hasStepSummary, stepSummary } from './run-roles'
+import { RoleCostTable, SpecialistLine, StepRoleLine, hasStepSummary, stepSummary } from './run-roles'
 import { DeliveryNote } from './schedule-card'
 import { executionModels } from './routing-attribution'
 import { STEP_NAMES, stepNameOf } from '../step-values'
@@ -176,7 +176,27 @@ export function RunsTab({ runs, executions = [], agentId, openRunId, ownerUserId
   // An opened run takes the whole width in place of the list. Inside a
   // table row it was squeezed into a scrolled cell, and on a phone the
   // list above and below it made the page several screens long.
-  const opened = expandedRunId ? rows.find((r) => r.id === expandedRunId) : undefined
+  // A run linked to that is not on the pages read (a specialist's run, opened
+  // from the step of the run that handed it work): read on its own.
+  const [linked, setLinked] = useState<AgentRun | null>(null)
+  const linkedMissing = !!openRunId && !rows.some((r) => r.id === openRunId) && linked?.id !== openRunId
+  useEffect(() => {
+    if (!agentId || !openRunId || !linkedMissing) return
+    let gone = false
+    agentsApi
+      .getRun(agentId, openRunId)
+      .then((run: AgentRun) => {
+        if (!gone && run?.id === openRunId) setLinked(run)
+      })
+      .catch(() => undefined)
+    return () => {
+      gone = true
+    }
+  }, [agentId, openRunId, linkedMissing])
+  const opened: Row | undefined = expandedRunId
+    ? rows.find((r) => r.id === expandedRunId) ??
+      (linked && linked.id === expandedRunId ? { kind: 'run', id: linked.id, createdAt: linked.createdAt, run: linked } : undefined)
+    : undefined
 
   // The next page of each list that has more, read on "Show more".
   const showMore = async () => {
@@ -319,8 +339,8 @@ function RunRow({ run, onOpen }: { run: AgentRun; onOpen: () => void }) {
       <TableCell className="text-sm max-w-[200px] truncate">
         {runInputPreview(run.input)}
       </TableCell>
-      <TableCell className="text-sm">
-        {run.currentStep}/{run.maxSteps}
+      <TableCell className="text-sm" title={runTurnsTitle(run)}>
+        {runStepCount(run)}
       </TableCell>
       <TableCell className="text-sm" title={costsTitle(run.costs, run.totalCost)}>
         {formatCosts(run.costs, run.totalCost)}
@@ -460,13 +480,15 @@ function OpenedRun({
           </>
         }
         facts={[
-          ['Steps', `${run.currentStep}/${run.maxSteps}`],
+          ['Steps', String(runStepCount(run)), runTurnsTitle(run)],
           ['Cost', formatCosts(run.costs, run.totalCost), costsTitle(run.costs, run.totalCost)],
           ['Tokens', run.totalTokens > 0 ? run.totalTokens.toLocaleString() : '--'],
           ['Duration', formatDuration(run.executionTime)],
         ]}
       />
       <CardContent className="flow-root space-y-4">
+        {/* What the run was asked. */}
+        <RunInput input={run.input} />
         {/* A run held for a person: the request beside its steps
             (floated right on wide screens, first on a phone). */}
         {run.status === 'waiting_approval' && (
@@ -505,6 +527,7 @@ function OpenedRun({
                   </div>
                   <div className="order-last min-w-0 flex-1 basis-full space-y-0.5 sm:order-none sm:basis-auto">
                     <StepRoleLine step={step} />
+                    <SpecialistLine step={step} />
                     {summary && <div className="text-sm">{summary}</div>}
                     {step.input && !hasStepSummary(step) && (
                       <div className="text-xs text-muted-foreground truncate">
@@ -570,6 +593,60 @@ function OpenedRun({
   )
 }
 
+/** How long an input may be before the run view folds it to its first lines. */
+const LONG_INPUT_CHARS = 280
+const LONG_INPUT_LINES = 4
+
+/**
+ * What the run was asked, at the top of an opened run, as plain text. The
+ * list shows it cut to one line; here it is whole, a long one folded to
+ * its first lines until "Show all".
+ */
+export function RunInput({ input }: { input: unknown }) {
+  const text = runInputText(input)
+  const [expanded, setExpanded] = useState(false)
+  if (!text) return null
+  const long = text.length > LONG_INPUT_CHARS || text.split('\n').length > LONG_INPUT_LINES
+  return (
+    <div data-testid="run-input">
+      <h4 className="mb-1.5 text-sm font-semibold">Input</h4>
+      <div
+        className={`rounded-lg border bg-surround p-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere] ${long && !expanded ? 'line-clamp-4' : 'max-h-[400px] overflow-auto'}`}
+        data-testid="run-input-text"
+      >
+        {text}
+      </div>
+      {long && (
+        <Button
+          variant="link"
+          size="sm"
+          className="h-auto px-0 pt-1 text-xs"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? 'Show less' : 'Show all'}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/**
+ * How many steps a run took: the steps its view lists. `currentStep` is
+ * the loop's turn counter, which `maxSteps` limits; a turn can take
+ * several steps (a model call and the tools it called), so "1/50" was
+ * shown for a run that listed three.
+ */
+export function runStepCount(run: Pick<AgentRun, 'steps' | 'currentStep'>): number {
+  return Array.isArray(run.steps) ? run.steps.length : run.currentStep ?? 0
+}
+
+/** The turn limit behind the step count, for its tooltip. */
+export function runTurnsTitle(run: Pick<AgentRun, 'currentStep' | 'maxSteps'>): string | undefined {
+  if (!run.maxSteps) return undefined
+  return `${run.currentStep ?? 0} of ${run.maxSteps} turns used`
+}
+
 /** A step's number, the same in autonomous and workflow runs. */
 function StepNumber({ n }: { n: number }) {
   return (
@@ -604,6 +681,7 @@ function OpenedExecution({ exec, agentId, onClose }: { exec: AgentExecution; age
         ]}
       />
       <CardContent className="space-y-4" data-testid={`execution-detail-${exec.id}`}>
+        <RunInput input={exec.input} />
         {models.length > 0 && (
           <p className="text-xs text-muted-foreground">
             {models.length === 1 ? 'Model' : 'Models'}: <span className="text-foreground">{models.join(', ')}</span>

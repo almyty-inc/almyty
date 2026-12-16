@@ -56,6 +56,7 @@ import { NamedTool, readableToolName } from '../tools/tool-readable-name';
  */
 import { capPersistedPayload } from './persist-cap';
 import { toolResultTextForModel } from './tool-result-for-model';
+import { subAgentStep } from './sub-agent-steps';
 import { canReference } from '../../common/authorization/private-visibility';
 import { describePrincipal, principalOfRun } from '../../common/authorization/execution-access.service';
 import { runWithRequestContext, updateRequestContext } from '../../common/request-context';
@@ -684,6 +685,7 @@ export class AgentStepProcessor {
       // this run could start.
       let subAgentDefs: Array<{ name: string; description: string; parameters: Record<string, any> }> = [];
       const subAgentMap = new Map<string, string>();
+      const subAgentNames = new Map<string, string>();
       if (callsAgents(agent)) {
         const otherAgents = await this.s.agentRepository.find({
           where: { organizationId: run.organizationId, status: 'active' as any, isTemporary: false },
@@ -713,6 +715,7 @@ export class AgentStepProcessor {
           }));
         for (const a of callable.filter(a => a.id !== agent.id)) {
           subAgentMap.set(`call_agent_${a.name.replace(/[^a-zA-Z0-9_]/g, '_')}`, a.id);
+          subAgentNames.set(a.id, a.name);
         }
       }
 
@@ -1122,6 +1125,8 @@ export class AgentStepProcessor {
           const subAgentId = subAgentMap.get(toolCall.name);
           if (subAgentId) {
             // tool.started was already emitted above (before built-in check)
+            let childRunId: string | undefined;
+            let child: AgentRun | null = null;
             try {
               // The child may spend what is left of this run's cap, in the
               // currencies this run has a limit for (childBudget), and at
@@ -1143,7 +1148,9 @@ export class AgentStepProcessor {
                 },
               );
               // Wait for the sub-run to complete (poll with timeout)
+              childRunId = subRun.id;
               const subResult = await this.s.misc.waitForRun(subRun.id, 120000);
+              child = subResult;
               toolCall.result = subResult?.output || 'Sub-agent completed without output';
               toolCall.error = subResult?.error;
               toolCall.executionTime = Date.now() - toolExecStart;
@@ -1171,14 +1178,18 @@ export class AgentStepProcessor {
               executionTime: toolCall.executionTime,
             });
 
-            run.steps.push({
-              type: 'sub_agent_call',
-              input: { agentId: subAgentId, input: toolCall.parameters?.input },
+            // Names the specialist and its run, with what it spent, so the
+            // run view can link the child run and give it a cost line.
+            run.steps.push(subAgentStep({
+              agentId: subAgentId,
+              agentName: subAgentNames.get(subAgentId),
+              childRunId,
+              input: toolCall.parameters?.input,
               output: toolCall.result,
-              duration: Date.now() - toolExecStart,
-              timestamp: new Date().toISOString(),
               error: toolCall.error,
-            });
+              child,
+              startedAt: toolExecStart,
+            }));
 
             continue;
           }
