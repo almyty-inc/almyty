@@ -48,7 +48,8 @@ const run = {
     {
       type: 'llm_call', timestamp: 't1', duration: 4000, cost: 0.003, role: MAIN,
       tokens: { input: 1352, output: 317 },
-      input: { messageCount: 2, toolCount: 5 },
+      // A companion agent: no tools of its own (the built-ins it is given are not counted).
+      input: { messageCount: 2, toolCount: 0 },
       output: { status: 'completed', content: REPLY, model: 'claude-haiku-4-5-20251001' },
     },
     {
@@ -88,7 +89,8 @@ describe('the run view says what each step did, in words', () => {
     expect(step).toHaveTextContent('Model call')
     expect(step).toHaveTextContent('claude-haiku-4-5-20251001')
     expect(step).toHaveTextContent('1,352 in / 317 out')
-    expect(screen.getByTestId('run-step-1-context')).toHaveTextContent('2 messages · 5 tools available')
+    // No tools of its own: the count is left out, not "0 tools" or the built-ins' "5 tools".
+    expect(screen.getByTestId('run-step-1-context')).toHaveTextContent(/^2 messages$/)
     expect(screen.getByTestId('run-step-1-reply')).toHaveTextContent(/^I'll create a vegetarian dinner plan/)
     // The recorded reply is cut at 200 characters: it says so.
     expect(screen.getByTestId('run-step-1-reply')).toHaveTextContent(/th…$/)

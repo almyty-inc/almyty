@@ -762,6 +762,12 @@ export class AgentStepProcessor {
       }
 
       const allToolDefs = [...llmTools, ...subAgentDefs, ...teammateDefs];
+      // What the step records as the tools it was given: the agent's own
+      // (its tools, the agents it may call, its teammates). The built-ins
+      // every agent gets (wait, ask_user, request_approval, the memory
+      // tools, discovery and code-mode meta-tools) are not its tools, and a
+      // run view read "5 tools available" of an agent that had none.
+      const ownToolCount = tools.length + subAgentDefs.length + teammateDefs.length;
 
       // Which role makes this step's call. Cascade: the drafter, unless the
       // checker failed its last answer, in which case the main role redoes
@@ -1060,7 +1066,7 @@ export class AgentStepProcessor {
               run.steps.push({
                 type: 'llm_call',
                 role: stampOf(acting),
-                input: { messageCount, toolCount: allToolDefs.length },
+                input: { messageCount, toolCount: ownToolCount },
                 output: { status: 'sleeping', reason: toolCall.parameters?.reason, ...answeredBy(llmResponse, acting) },
                 cost: stepCost,
                 costs: stepCosts,
@@ -1080,7 +1086,7 @@ export class AgentStepProcessor {
               run.steps.push({
                 type: 'llm_call',
                 role: stampOf(acting),
-                input: { messageCount, toolCount: allToolDefs.length },
+                input: { messageCount, toolCount: ownToolCount },
                 output: { status: 'waiting_input', question: toolCall.parameters?.question, ...answeredBy(llmResponse, acting) },
                 cost: stepCost,
                 costs: stepCosts,
@@ -1493,7 +1499,7 @@ export class AgentStepProcessor {
           run.steps.push({
             type: 'llm_call',
             role: stampOf(acting),
-            input: { messageCount, toolCount: allToolDefs.length },
+            input: { messageCount, toolCount: ownToolCount },
             output: { toolCalls: responseMessage.toolCalls.map((tc) => ({ name: tc.name, hasResult: !!tc.result })), ...answeredBy(llmResponse, acting) },
             cost: stepCost,
             costs: stepCosts,
@@ -1514,7 +1520,7 @@ export class AgentStepProcessor {
           run.steps.push({
             type: 'llm_call',
             role: stampOf(acting),
-            input: { messageCount, toolCount: allToolDefs.length },
+            input: { messageCount, toolCount: ownToolCount },
             output: {
               status: 'waiting_approval',
               ...(gated.length ? { heldToolCalls: gated.map((g) => ({ tool: g.toolName, rule: g.rule })) } : {}),
@@ -1556,7 +1562,7 @@ export class AgentStepProcessor {
           run.steps.push({
             type: 'llm_call',
             role: stampOf(acting),
-            input: { messageCount, toolCount: allToolDefs.length },
+            input: { messageCount, toolCount: ownToolCount },
             output: { status: 'sleeping', reason: 'the hosted workspace is starting', ...answeredBy(llmResponse, acting) },
             cost: stepCost,
             costs: stepCosts,
@@ -1576,7 +1582,7 @@ export class AgentStepProcessor {
         run.steps.push({
           type: 'llm_call',
           role: stampOf(acting),
-          input: { messageCount, toolCount: allToolDefs.length },
+          input: { messageCount, toolCount: ownToolCount },
           output: { toolCalls: responseMessage.toolCalls.map(tc => ({ name: tc.name, hasResult: !!tc.result })), ...answeredBy(llmResponse, acting) },
           cost: stepCost,
           costs: stepCosts,
@@ -1611,7 +1617,7 @@ export class AgentStepProcessor {
             acting,
             llmResponse,
             messageCount,
-            toolCount: allToolDefs.length,
+            toolCount: ownToolCount,
             resolvedLimits,
           });
         }
@@ -1628,7 +1634,7 @@ export class AgentStepProcessor {
           outputTokens: stepOutputTokens,
           routing: llmResponse.routing,
           messageCount,
-          toolCount: allToolDefs.length,
+          toolCount: ownToolCount,
           startedAt: stepStart,
         };
         finalCall.model = llmResponse.model;
@@ -1653,7 +1659,7 @@ export class AgentStepProcessor {
             run.steps.push({
               type: 'llm_call',
               role: stampOf(acting),
-              input: { messageCount, toolCount: allToolDefs.length },
+              input: { messageCount, toolCount: ownToolCount },
               output: { status: 'escalated', content: finalContent.substring(0, 200), ...answeredBy(llmResponse, acting) },
               cost: stepCost,
               costs: stepCosts,
@@ -1755,7 +1761,7 @@ export class AgentStepProcessor {
             run.steps.push({
               type: 'llm_call',
               role: stampOf(acting),
-              input: { messageCount, toolCount: allToolDefs.length },
+              input: { messageCount, toolCount: ownToolCount },
               output: { status: 'revising', content: finalContent.substring(0, 200), ...answeredBy(llmResponse, acting) },
               cost: stepCost,
               costs: stepCosts,
@@ -1876,7 +1882,7 @@ export class AgentStepProcessor {
             run.steps.push({
               type: 'llm_call',
               role: stampOf(acting),
-              input: { messageCount, toolCount: allToolDefs.length },
+              input: { messageCount, toolCount: ownToolCount },
               output: { status: 'revising', content: finalContent.substring(0, 200), ...answeredBy(llmResponse, acting) },
               cost: stepCost,
               costs: stepCosts,
