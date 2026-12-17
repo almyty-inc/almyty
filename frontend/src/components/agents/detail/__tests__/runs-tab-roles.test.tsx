@@ -138,8 +138,10 @@ describe('an autonomous run with several models', () => {
 
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual(['role-cost-main', 'role-cost-checker', 'role-cost-drafter'])
-    expect(within(table).getByTestId('role-cost-main')).toHaveTextContent(/Main\s*Main\s*1\s*1,900\s*\$0\.02$/)
-    expect(within(table).getByTestId('role-cost-drafter')).toHaveTextContent(/Drafter\s*Drafter\s*2\s*3,000\s*<\$0\.01$/)
+    // The role is named once: "Main", not "Main | Main" (the purpose only when it says more).
+    const cells = (id: string) => within(within(table).getByTestId(id)).getAllByRole('cell').map((c) => c.textContent)
+    expect(cells('role-cost-main')).toEqual(['Main', '', '1', '1,900', '$0.02'])
+    expect(cells('role-cost-drafter')).toEqual(['Drafter', '', '2', '3,000', '<$0.01'])
     // The exact amount stays in the tooltip.
     expect(within(within(table).getByTestId('role-cost-main')).getByText('$0.02')).toHaveAttribute('title', '$0.0204')
 

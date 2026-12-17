@@ -24,6 +24,17 @@ function purposeLabel(purpose: string): string {
   return PURPOSE_LABELS[purpose as RolePurpose] ?? purpose
 }
 
+/**
+ * A role's purpose shown beside its name, or null when it would only
+ * repeat it: the main role is named "Main", and the step line and the
+ * "Cost by role" row read "Main Main" / "Main | Main".
+ */
+export function purposeBesideName(purpose: string, name: unknown): string | null {
+  const label = purposeLabel(purpose)
+  if (!label) return null
+  return label.trim().toLowerCase() === String(name ?? '').trim().toLowerCase() ? null : label
+}
+
 function tokenCount(tokens: RoleCost['tokens'] | undefined): number {
   if (typeof tokens === 'number') return tokens
   if (tokens && typeof tokens === 'object') return (tokens.input || 0) + (tokens.output || 0)
@@ -212,7 +223,7 @@ export function StepRoleLine({ step }: { step: AgentRunStep }) {
             )}
             <span className="font-medium">{role.name}</span>
             {/* "Main Main": the purpose only when it says more than the name. */}
-            {purposeLabel(role.purpose).toLowerCase() !== String(role.name ?? '').trim().toLowerCase() && (
+            {purposeBesideName(role.purpose, role.name) && (
               <Badge variant="outline" className="text-[10px]">{purposeLabel(role.purpose)}</Badge>
             )}
           </>
@@ -285,7 +296,7 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
             {rows.map(([key, line]) => (
               <tr key={key} className="border-b last:border-0" data-testid={`role-cost-${key}`}>
                 <td className="px-2 py-1.5 font-medium">{line?.name || key}</td>
-                <td className="px-2 py-1.5">{purposeLabel(line?.purpose ?? '')}</td>
+                <td className="px-2 py-1.5">{purposeBesideName(line?.purpose ?? '', line?.name || key)}</td>
                 <td className="px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
                 <td className="px-2 py-1.5 text-right">{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
                 <td className="px-2 py-1.5 text-right font-mono" title={costsTitle(line?.costs, line?.cost)}>{formatCosts(line?.costs, line?.cost)}</td>
