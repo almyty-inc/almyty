@@ -1,8 +1,8 @@
 {
   "images": {
-    "standard": "almyty/runner-env:standard-1.5.17@sha256:9b83c6d184c888a9d4f7b61f3c68e6348e74164fb9f3f0397185fc35f091de2d",
-    "standard-browser": "almyty/runner-env:standard-browser-1.5.17@sha256:984a9b9684adc61d803cc32c60127a16849a7080cd9aeca36f930ba86ac6fe5a",
-    "node": "almyty/runner-env:node-1.5.17@sha256:1bc7fc9d18d4ca1c7e55f12d82a15e099fe9043b74c18b44eb0f38fdff0ab85b",
-    "python": "almyty/runner-env:python-1.5.17@sha256:114637dd963ce364e435fd5d7a807a79929a749e7825bf6e76a0ded1fa336e0a"
+    "standard": "almyty/runner-env:standard-1.5.18@sha256:95970906ce3a2456ae4b65d23c7eb1539eec693c9aff174c02a9082211c9db12",
+    "standard-browser": "almyty/runner-env:standard-browser-1.5.18@sha256:b3b25e671779242da7b756df62a82ccfef5ad6ca795683c2e672898dbc0fa95c",
+    "node": "almyty/runner-env:node-1.5.18@sha256:1baa68a1913a3fc24490ea2b4d675860c6e2328c58f57461038d29930335e514",
+    "python": "almyty/runner-env:python-1.5.18@sha256:388c3d60d43459922336183e8c8d03ad4df2b6c645503a9c12ea88033de65890"
   }
 }
