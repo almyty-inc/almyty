@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { timeZoneHeaders } from '@/lib/browser-time-zone'
 
 /**
  * Client for the public hosted chat app served at {slug}.<base domain>.
@@ -35,7 +36,8 @@ function client() {
       // Carries the anonymous session cookie. Scoped to this tenant's
       // host by the API, so it cannot be replayed against another tenant.
       withCredentials: true,
-      headers: { 'Content-Type': 'application/json' },
+      // The visitor's time zone: the agent is told the date on their clock.
+      headers: { 'Content-Type': 'application/json', ...timeZoneHeaders() },
     })
   }
   return instance
