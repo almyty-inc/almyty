@@ -22,7 +22,8 @@ import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
 import { preferredBinding, providerProfile } from './provider-profile';
 import { assertModelAllowed } from './allowed-models';
 import { ExecutionAccessService, type ExecutionPrincipal, asPrincipal } from '../../common/authorization/execution-access.service';
-import { withCurrentTime } from '../../common/utils/current-time';
+import { resolveTimeZone, withCurrentTime } from '../../common/utils/current-time';
+import { getRequestContext } from '../../common/request-context';
 import { OrganizationTimeZoneService } from './organization-time-zone.service';
 import { Charge, chargeCosts, usdPart } from '../../common/money';
 
@@ -66,14 +67,18 @@ export class LlmChatHelper {
   }
 
   /**
-   * A request with `currentTime` gets today's date and the organization's
-   * time zone in its system prompt (common/utils/current-time.ts): as of
-   * now, or as of the moment it names. Added once: a prompt that already
-   * has it is left alone.
+   * A request with `currentTime` gets today's date in its system prompt
+   * (common/utils/current-time.ts), on the clock of whoever the call is
+   * for: the time zone the scope carries (a browser's, a schedule's, the
+   * run's), else that person's profile zone, else the organization's
+   * (OrganizationTimeZoneService.zoneFor). As of now, or as of the moment
+   * it names. Added once: a prompt that already has it is left alone.
    */
   private async datedRequest(request: ChatRequest, organizationId: string): Promise<ChatRequest> {
     if (!request?.currentTime) return request;
-    const zone = this.timeZones ? await this.timeZones.zoneOf(organizationId) : 'UTC';
+    const scope = getRequestContext();
+    const clock = { timeZone: scope?.clock?.timeZone ?? null, userId: scope?.clock?.userId ?? scope?.userId ?? null };
+    const zone = this.timeZones ? await this.timeZones.zoneFor(organizationId, clock) : resolveTimeZone(clock.timeZone);
     const named = request.currentTime === true ? null : new Date(request.currentTime as Date | string);
     const at = named && !Number.isNaN(named.getTime()) ? named : new Date();
     return { ...request, messages: withCurrentTime(request.messages, at, zone) };

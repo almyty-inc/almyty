@@ -2,10 +2,10 @@
  * Today's date for a model. A model takes its training cutoff for today
  * unless it is told otherwise: checkers failed real 2026 papers as "from
  * the future", and "this week" resolved to a year that had passed. Every
- * model call a run makes is told the date and the organization's time
- * zone through this one helper (LlmChatHelper applies it to a request
+ * model call a run makes is told the date, on the clock of whoever the run
+ * is for, through this one helper (LlmChatHelper applies it to a request
  * with `currentTime: true`; the time zone comes from
- * OrganizationTimeZoneService).
+ * OrganizationTimeZoneService.zoneFor).
  */
 
 /** The block a model call is given, and how a prompt that has it is recognised. */
@@ -65,24 +65,28 @@ export function localTime(now: Date, timeZone = 'UTC'): LocalTime {
   return { weekday: parts.weekday, date, time, iso: `${date}T${time}:${parts.second}${offset}` };
 }
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
 /**
- * The date and time a run's model is told, with the weekday, so "today",
- * "this week" and "three days ago" resolve to real dates. In UTC unless a
- * time zone is given.
+ * The date and time a run's model is told, with the weekday, on the clock
+ * of the time zone it names, so "today", "this week" and "three days ago"
+ * resolve to the dates the person means: "Today is Thursday, 17 December
+ * 2026, 00:33 (Europe/Berlin)." In UTC unless a time zone is given.
  */
 export function describeNow(now: Date, timeZone = 'UTC'): string {
   const zone = resolveTimeZone(timeZone);
   const local = localTime(now, zone);
-  const where = zone === 'UTC' ? 'UTC' : `in ${zone}`;
-  return `It is ${local.weekday}, ${local.date}, ${local.time} ${where} (${now.toISOString()}).`;
+  const [year, month, day] = local.date.split('-').map(Number);
+  return `Today is ${local.weekday}, ${day} ${MONTHS[month - 1]} ${year}, ${local.time} (${zone}).`;
 }
 
 /** The [CURRENT TIME] block of a system prompt. */
 export function currentTimeBlock(now: Date, timeZone = 'UTC'): string {
   const zone = resolveTimeZone(timeZone);
+  const local = localTime(now, zone);
   return (
-    `${CURRENT_TIME_MARKER}\n${describeNow(now, zone)} The organization's time zone is ${zone}. ` +
-    `A date on or before ${localTime(now, zone).date} is not in the future.`
+    `${CURRENT_TIME_MARKER}\n${describeNow(now, zone)} As a timestamp: ${local.iso}. ` +
+    `A date on or before ${local.date} is not in the future.`
   );
 }
 

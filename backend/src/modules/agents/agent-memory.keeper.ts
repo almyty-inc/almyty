@@ -76,6 +76,10 @@ function rulesBlock(rules: string[]): string {
   return rules.map((r) => `- ${r}`).join('\n');
 }
 
+function numberedBlock(items: string[]): string {
+  return items.map((r, i) => `${i + 1}. ${r}`).join('\n');
+}
+
 export function screenPrompt(rules: string[]): string {
   return (
     'You check text before an assistant saves it to its memory. Remove everything the rules below cover, ' +
@@ -96,7 +100,11 @@ export function factsPrompt(rules: string[], known: string[] = []): string {
     `conversation would read it as lasting. Answer with JSON only: {"facts": ["..."]}, at most ${FACTS_PER_RUN_MAX} facts, or {"facts": []} ` +
     'when nothing is worth keeping.' +
     (known.length
-      ? `\n\nThe assistant remembers these already. Never return one of them, or the same thing in other words; return only what is new:\n${rulesBlock(known)}`
+      ? `\n\nThe assistant remembers these already:\n${numberedBlock(known)}\n` +
+        'Never return one of them in "facts", or the same thing in other words; return only what is new. ' +
+        'Instead, put in "known" the number of each remembered item this exchange states, by the person or in the ' +
+        'answer, that you would have returned were it new: {"facts": [...], "known": [1, 2]}. ' +
+        'Leave out a remembered item the exchange does not state.'
       : '') +
     (rules.length ? `\n\nNever include anything these rules cover:\n${rulesBlock(rules)}` : '')
   );
@@ -141,22 +149,45 @@ export function failedTools(run: Pick<AgentRun, 'steps'>): string[] {
     .map((c) => c.name);
 }
 
-/** The facts in a facts call's answer; [] when it is not the asked-for shape. */
-export function parseFacts(content: string): string[] {
+/** A facts call's answer as JSON, or null when it is not JSON. */
+function factsAnswer(content: string): any {
   const text = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return [];
+  if (start < 0 || end <= start) return null;
   try {
-    const parsed = JSON.parse(text.slice(start, end + 1));
-    if (!Array.isArray(parsed?.facts)) return [];
-    return parsed.facts
-      .filter((f: unknown): f is string => typeof f === 'string' && f.trim().length > 0)
-      .map((f: string) => f.trim())
-      .slice(0, FACTS_PER_RUN_MAX);
+    return JSON.parse(text.slice(start, end + 1));
   } catch {
-    return [];
+    return null;
   }
+}
+
+/** The facts in a facts call's answer; [] when it is not the asked-for shape. */
+export function parseFacts(content: string): string[] {
+  const parsed = factsAnswer(content);
+  if (!Array.isArray(parsed?.facts)) return [];
+  return parsed.facts
+    .filter((f: unknown): f is string => typeof f === 'string' && f.trim().length > 0)
+    .map((f: string) => f.trim())
+    .slice(0, FACTS_PER_RUN_MAX);
+}
+
+/**
+ * Which of the `known` memories a facts call's answer says the exchange
+ * stated again (its "known" numbers, 1-based), as indexes into `known`.
+ * The call is told not to return what is remembered already, so these are
+ * the only trace of a fact it left out for that reason: they are what the
+ * save step reports as already known. A number outside the list is not one.
+ */
+export function restatedKnown(content: string, known: string[]): number[] {
+  const parsed = factsAnswer(content);
+  if (!Array.isArray(parsed?.known)) return [];
+  const out = new Set<number>();
+  for (const n of parsed.known) {
+    const i = typeof n === 'number' || (typeof n === 'string' && /^\d+$/.test(n.trim())) ? Number(n) : NaN;
+    if (Number.isInteger(i) && i >= 1 && i <= known.length) out.add(i - 1);
+  }
+  return [...out].sort((a, b) => a - b);
 }
 
 /** A store_memory save held on the run until it completes (AgentMemoryKeeper.store). */
@@ -268,7 +299,11 @@ export interface PreparedSave {
   entries: string[];
   /** The never-save rules left nothing of the exchange. */
   dropped: boolean;
-  /** Facts the run picked that it already remembered (recalled, or saved by the model); not written. */
+  /**
+   * Facts of the exchange it already remembered (recalled, or saved by the
+   * model), not written: picked and filtered out, or left out by the facts
+   * call as known (restatedKnown).
+   */
   duplicates?: number;
   /** Why nothing is saved for this run (its check failed, a tool failed). */
   skipped?: string;
@@ -575,7 +610,14 @@ export class AgentMemoryKeeper {
       const answer = await this.runner.callModel(run, team.main, request(factsPrompt(s.neverSave, known), exchange));
       const picked = answer.error ? [] : parseFacts(answer.content);
       entries = newMemories(picked, known);
-      duplicates = picked.length - entries.length;
+      // Already known: a fact it picked anyway that repeats one kept (or
+      // another it picked), plus each remembered item it says the exchange
+      // stated again and so left out. Told not to return what is kept, it
+      // returned none on run 0e7e01c7 and the step said 0 while the answer
+      // restated both recalled facts. One counted by both ways counts once.
+      const matched = new Set(known.flatMap((k, i) => (picked.some((p) => sameMemory(k, p)) ? [i] : [])));
+      const restated = answer.error ? [] : restatedKnown(answer.content, known).filter((i) => !matched.has(i));
+      duplicates = picked.length - entries.length + restated.length;
     } else {
       const kept = await this.screen(run, team.main, exchange, s.neverSave);
       if (kept === null) dropped = true;

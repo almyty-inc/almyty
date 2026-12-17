@@ -156,7 +156,7 @@ export async function createApp() {
     app.get(SurfaceCorsService).delegate(allowedOrigins, {
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Retry-Count', 'X-Organization-Id', 'Mcp-Protocol-Version', 'Mcp-Session-Id'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Retry-Count', 'X-Organization-Id', 'Mcp-Protocol-Version', 'Mcp-Session-Id', 'X-Time-Zone'],
       exposedHeaders: ['Mcp-Session-Id'],
     }),
   );
