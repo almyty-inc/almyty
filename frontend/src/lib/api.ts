@@ -1,5 +1,6 @@
 import axios, { AxiosResponse, AxiosError } from 'axios'
 import { isHostedChatHost } from '@/lib/tenant-host'
+import { timeZoneHeaders } from '@/lib/browser-time-zone'
 import {
   clearOrganizationSelection,
   isStaleOrganizationContext,
@@ -91,6 +92,8 @@ export const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
+    // The browser's time zone: a run started here is told the date on this clock.
+    ...timeZoneHeaders(),
   },
   timeout: 30000,
   withCredentials: true, // Send cookies for httpOnly JWT auth

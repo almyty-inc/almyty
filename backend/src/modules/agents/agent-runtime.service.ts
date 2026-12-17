@@ -40,6 +40,7 @@ import { describeLimitTrip } from './run-limits';
 import { BudgetsService } from '../budgets/budgets.service';
 import { conversationTitle } from './conversation-title';
 import { runForViewers, runLogView } from './run-log-privacy';
+import { withAskedTimeZone } from './run-clock';
 import {
   ExecutionAccessService,
   ExecutionPrincipal,
@@ -479,6 +480,9 @@ export class AgentRuntimeService implements OnModuleInit {
         : {}),
       ...(options?.costCurrencies ? { costCurrencies: options.costCurrencies } : {}),
     };
+    // With the time zone it was asked in (the browser's, a schedule's, its
+    // parent's): its steps are told the date on that clock (run-clock.ts).
+    const runMetadata = withAskedTimeZone(options?.metadata);
     const run = this.runRepository.create({
       agentId,
       organizationId,
@@ -521,7 +525,7 @@ export class AgentRuntimeService implements OnModuleInit {
       // Where its result is POSTed when it ends (run-callback.service.ts),
       // checked by the caller (acceptCallbackUrl) and again when it is sent.
       ...(options?.callbackUrl ? { callbackUrl: options.callbackUrl } : {}),
-      ...(options?.metadata ? { metadata: { ...options.metadata } } : {}),
+      ...(Object.keys(runMetadata).length ? { metadata: runMetadata } : {}),
     });
 
     const savedRun = await this.runRepository.save(run);
