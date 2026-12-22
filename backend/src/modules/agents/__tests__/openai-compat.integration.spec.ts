@@ -498,7 +498,7 @@ describe('OpenAI Compatibility', () => {
 
       // Specific values
       expect(body.data[0].id).toBe('agent:agent-1');
-      expect(body.data[1].id).toBe('agent:agent-2');
+      expect(body.data[2].id).toBe('agent:agent-2');
       expect(body.data[0].created).toBe(Math.floor(new Date('2026-01-10T00:00:00Z').getTime() / 1000));
     });
 
