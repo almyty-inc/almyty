@@ -465,31 +465,7 @@ function AlwaysOnPage({
           </Select>
         </Field>
         {form.actMode === 'act' && (
-          <div className="space-y-2" data-testid="always-on-ask-first">
-            <p className="text-sm font-medium">Ask me first before</p>
-            <p className="text-xs text-muted-foreground">
-              These always wait for your OK, on every run: Try it, chats on any channel, schedules, calls through the API and wakes.
-            </p>
-            {tools.length === 0 ? (
-              <p className="text-sm text-muted-foreground">It has no tools yet.</p>
-            ) : (
-              tools.map((t) => (
-                <div key={t.id} className="flex items-center gap-3">
-                  <Checkbox
-                    id={`always-on-tool-${t.id}`}
-                    aria-label={t.name}
-                    checked={form.askFirstToolIds.includes(t.id)}
-                    onCheckedChange={(v) => set({ askFirstToolIds: toggleIn(form.askFirstToolIds, t.id, v === true) })}
-                  />
-                  <Label htmlFor={`always-on-tool-${t.id}`} className="font-normal text-sm">
-                    {t.title ?? t.name}
-                    {t.title && t.title !== t.name && <span className="ml-2 font-mono text-[11px] text-muted-foreground">{t.name}</span>}
-                    {t.readOnly && <span className="ml-2 text-xs text-muted-foreground">only reads</span>}
-                  </Label>
-                </div>
-              ))
-            )}
-          </div>
+          <AskFirstTools tools={tools} selected={form.askFirstToolIds} onChange={(askFirstToolIds) => set({ askFirstToolIds })} />
         )}
         <p className="text-xs text-muted-foreground" data-testid="always-on-approvals-hint">
           {ownerChannel ? (
@@ -613,3 +589,75 @@ function AlwaysOnPage({
 }
 
 export default AgentAlwaysOnPage
+
+/**
+ * The tools it asks first before, in "Does things" mode. It starts on
+ * every tool that may change something (the safe default), and a long
+ * pre-ticked list read as if it would ask about nothing in particular:
+ * the choice is one summary line ("Asks first before: all 7 write tools")
+ * with Change, which opens the list.
+ */
+export function AskFirstTools({
+  tools,
+  selected,
+  onChange,
+}: {
+  tools: Array<{ id: string; name: string; title?: string; readOnly?: boolean }>
+  selected: string[]
+  onChange: (ids: string[]) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const writes = tools.filter((t) => !t.readOnly)
+  const picked = tools.filter((t) => selected.includes(t.id))
+  const allWrites = writes.length > 0 && picked.length === writes.length && writes.every((t) => selected.includes(t.id))
+  const summary =
+    picked.length === 0
+      ? 'nothing: it acts on its own with every tool'
+      : allWrites
+        ? writes.length === 1
+          ? 'its one write tool'
+          : `all ${writes.length} write tools`
+        : pluralized(picked.length, 'tool')
+  return (
+    <div className="space-y-2" data-testid="always-on-ask-first">
+      <p className="text-xs text-muted-foreground">
+        These always wait for your OK, on every run: Try it, chats on any channel, schedules, calls through the API and wakes.
+      </p>
+      {tools.length === 0 ? (
+        <p className="text-sm text-muted-foreground">It has no tools yet.</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="always-on-ask-first-summary">
+            <span>
+              <span className="font-medium">Asks first before:</span> {summary}
+            </span>
+            <button
+              type="button"
+              className="text-primary underline-offset-2 hover:underline"
+              aria-expanded={editing}
+              onClick={() => setEditing((v) => !v)}
+            >
+              {editing ? 'Done' : 'Change'}
+            </button>
+          </div>
+          {editing &&
+            tools.map((t) => (
+              <div key={t.id} className="flex items-center gap-3">
+                <Checkbox
+                  id={`always-on-tool-${t.id}`}
+                  aria-label={t.name}
+                  checked={selected.includes(t.id)}
+                  onCheckedChange={(v) => onChange(v === true ? [...new Set([...selected, t.id])] : selected.filter((id) => id !== t.id))}
+                />
+                <Label htmlFor={`always-on-tool-${t.id}`} className="font-normal text-sm">
+                  {t.title ?? t.name}
+                  {t.title && t.title !== t.name && <span className="ml-2 font-mono text-[11px] text-muted-foreground">{t.name}</span>}
+                  {t.readOnly && <span className="ml-2 text-xs text-muted-foreground">only reads</span>}
+                </Label>
+              </div>
+            ))}
+        </>
+      )}
+    </div>
+  )
+}

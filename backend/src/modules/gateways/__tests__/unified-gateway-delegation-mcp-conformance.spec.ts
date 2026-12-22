@@ -236,5 +236,19 @@ describe('UnifiedGatewayDelegation — MCP wire conformance', () => {
       const res = await send(body, {});
       expect(res.setHeader).toHaveBeenCalledWith('Mcp-Session-Id', expect.any(String));
     });
+
+    it("keeps the minted session id on the initialize's log record, and reads it from the session's later requests", async () => {
+      const init = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.0' } } };
+      const res = makeRes();
+      const req: any = { ...makeReq(init), headers: {} };
+      await delegation.handleGatewayRequest(organization, gw(false), 'acme', 'mcp', req, res, init);
+      const minted = (res.setHeader as jest.Mock).mock.calls.find((c: any[]) => c[0] === 'Mcp-Session-Id')![1];
+      expect(getProtocolContext(req)!.mcp).toMatchObject({ method: 'initialize', clientName: 'claude-code', sessionId: minted });
+
+      mcpService.handleJsonRpcMessage.mockResolvedValue({ jsonrpc: '2.0', id: 2, result: { tools: [] } });
+      const later: any = { ...makeReq({ jsonrpc: '2.0', id: 2, method: 'tools/list' }), headers: { 'mcp-session-id': minted } };
+      await delegation.handleGatewayRequest(organization, gw(false), 'acme', 'mcp', later, makeRes(), { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      expect(getProtocolContext(later)!.mcp).toMatchObject({ method: 'tools/list', clientName: 'unknown', sessionId: minted });
+    });
   });
 });

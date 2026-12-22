@@ -43,6 +43,11 @@ function fakeManager(runs: Row[], executions: Row[]) {
   return {
     query: jest.fn(async (sql: string, [ids, statuses]: [string[], string[]]) => {
       const table = sql.includes('"agent_runs"') ? runs : executions;
+      if (sql.includes('AS "active"')) {
+        const by = new Map<string, number>();
+        for (const r of table) if (ids.includes(r.agentId) && !statuses.includes(r.status)) by.set(r.agentId, (by.get(r.agentId) ?? 0) + 1);
+        return [...by].map(([agentId, active]) => ({ agentId, active: String(active) }));
+      }
       if (sql.includes('jsonb_each_text')) return costs(table, ids, statuses);
       return aggregate(table, ids, statuses, sql.includes('"agent_runs"'));
     }),
@@ -100,8 +105,9 @@ describe('loadAgentRunStats', () => {
     expect(stats.get('b')).toMatchObject({ runs: 1, completed: 1, checked: 0, checksPassed: 0, averageRunTimeMs: 500, totalCost: 0.05 });
     expect(stats.get('c')?.runs).toBe(0);
     // One grouped query per table for the whole page, ids de-duplicated,
-    // and one per table for what the runs cost in other currencies.
-    expect(manager.query).toHaveBeenCalledTimes(4);
+    // one per table for what the runs cost in other currencies, and one
+    // per table for the runs still going.
+    expect(manager.query).toHaveBeenCalledTimes(6);
     expect(manager.query.mock.calls[0][1][0]).toEqual(['a', 'b', 'c']);
   });
 
@@ -141,5 +147,20 @@ describe('withRunStats', () => {
     });
     expect(agent.totalExecutions).toBe(142);
     expect(withRunStats(agent, undefined).totalExecutions).toBe(0);
+  });
+});
+
+describe('runs still going', () => {
+  // Staging 2026-12-22: the header read "Total runs 0" while a run was running and another waited for approval.
+  it('are counted apart, as active, and never in the finished numbers', async () => {
+    const runs: Row[] = [
+      { agentId: 'a', status: 'running', executionTime: 0, totalCost: 0 },
+      { agentId: 'a', status: 'waiting', executionTime: 0, totalCost: 0 },
+      { agentId: 'b', status: 'completed', executionTime: 1000, totalCost: 0.01 },
+    ];
+    const stats = await loadAgentRunStats(fakeManager(runs, [{ agentId: 'b', status: 'running', executionTime: 0, totalCost: 0 }]) as any, ['a', 'b', 'c']);
+    expect(stats.get('a')).toMatchObject({ runs: 0, active: 2 });
+    expect(stats.get('b')).toMatchObject({ runs: 1, active: 1 });
+    expect(stats.get('c')).not.toHaveProperty('active');
   });
 });

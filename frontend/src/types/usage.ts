@@ -243,6 +243,8 @@ export interface AgentRunStats {
   totalCost: number
   /** What the runs cost in other currencies, per currency. Never added to totalCost. */
   costs?: Record<string, number>
+  /** Runs still going (running, waiting, queued): not in `runs`; absent when none. */
+  active?: number
 }
 
 export interface Agent {
