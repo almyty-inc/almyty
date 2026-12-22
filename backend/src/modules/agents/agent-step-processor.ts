@@ -9,6 +9,8 @@ import { StepOutcome, claimRun, heldBy, holdLease, runLeaseConfig } from './run-
 import { serveRunFromLog } from './run-log-source';
 import { CallFinished, StepJournal } from './run-resume';
 import { hidePersonalDataAlways } from './run-log-privacy';
+import { HideValues, resultDetails, startedDetails } from './tool-event-details';
+import { isReadOnlyRun, readOnlyAgent, readOnlyTools } from './read-only-run';
 import { UnknownOutcomeCall, approvalReason, decisionForModel, needsCareOnResume, reattempt, tellModel, unknownWriteSettings } from './unknown-writes';
 import { Message, MessageRole, MessageType } from '../../entities/message.entity';
 import { AgentRuntimeService } from './agent-runtime.service';
@@ -436,7 +438,8 @@ export class AgentStepProcessor {
     }
 
     const stepStart = Date.now();
-    const agent = run.agent;
+    // An explorer's run sees the agent without memory, agents or code mode (read-only-run.ts).
+    const agent = isReadOnlyRun(run) ? readOnlyAgent(run.agent) : run.agent;
 
     // The run's scope, re-checked against its agent on every step, not only
     // when the run started: a run resumed after input, an approval or a
@@ -490,7 +493,9 @@ export class AgentStepProcessor {
       // they are neither described to the model nor, in ToolExecutorService,
       // run for it.
       // (principal: the run's, resolved above)
-      const tools = await this.s.executionAccess.filterExecutable(principal, await this.resolveTools(agent));
+      const executable = await this.s.executionAccess.filterExecutable(principal, await this.resolveTools(agent));
+      // An explorer's run holds only the tools that read (read-only-run.ts).
+      const tools = isReadOnlyRun(run) ? readOnlyTools(executable) : executable;
 
       // What an earlier attempt of this step did before it stopped (its
       // worker died, or the job was retried): the model's answer and each
@@ -585,7 +590,9 @@ export class AgentStepProcessor {
         memoryContext +=
           '\n\n## Your job on this run\n' +
           'You are exploring for another model. Use the tools to find what matters for the task: facts, ' +
-          'records, files, results, dead ends. Report what you found, with specifics, rather than a finished answer.';
+          'records, files, results, dead ends. Report what you found, with specifics, rather than a finished answer. ' +
+          'Change nothing: you hold only tools that read. Do not edit files, commit, push, open pull requests or send anything; ' +
+          'the model that patches comes after you and works from your report.';
       }
 
       // Always on: wakes that came in while this run of the standing thread
@@ -1012,7 +1019,7 @@ export class AgentStepProcessor {
           const toolExecStart = Date.now();
 
           // Check for built-in tools first
-          this.s.emitEvent(runId, 'tool.started', { step: run.currentStep, toolCallId: toolCall.id, tool: toolCall.name });
+          this.s.emitEvent(runId, 'tool.started', { step: run.currentStep, toolCallId: toolCall.id, tool: toolCall.name, ...(await startedDetails(toolCall.parameters, this.toolEventHide(run))) });
 
           // Memory tools go through the agent's memory settings (whose
           // memory, which account, the never-save rules); offered, and so
@@ -1044,6 +1051,7 @@ export class AgentStepProcessor {
               tool: toolCall.name,
               success: !builtInResult.error,
               executionTime: toolCall.executionTime,
+              ...(await resultDetails({ result: builtInResult.result, error: builtInResult.error }, this.toolEventHide(run))),
             });
 
             // Persist tool result message
@@ -1132,6 +1140,7 @@ export class AgentStepProcessor {
               tool: toolCall.name,
               success: !asked.error,
               executionTime: toolCall.executionTime,
+              ...(await resultDetails({ result: asked.result, error: asked.error }, this.toolEventHide(run))),
             });
             continue;
           }
@@ -1191,6 +1200,7 @@ export class AgentStepProcessor {
               tool: toolCall.name,
               success: !toolCall.error,
               executionTime: toolCall.executionTime,
+              ...(await resultDetails({ result: toolCall.result, error: toolCall.error }, this.toolEventHide(run))),
             });
 
             // Names the specialist and its run, with what it spent, so the
@@ -1236,6 +1246,7 @@ export class AgentStepProcessor {
               tool: RUN_CODE,
               success: !ran.error,
               executionTime: toolCall.executionTime,
+              ...(await resultDetails({ result: ran.forModel, error: ran.error }, this.toolEventHide(run))),
             });
             if (run.conversationId) {
               const msg = Message.createToolResultMessage(run.conversationId, toolCall.id, JSON.stringify(ran.forModel), ran.error);
@@ -1262,6 +1273,7 @@ export class AgentStepProcessor {
               tool: toolCall.name,
               success: !answer.error,
               executionTime: toolCall.executionTime,
+              ...(await resultDetails({ result: answer.result, error: answer.error }, this.toolEventHide(run))),
             });
             if (run.conversationId) {
               const content = answer.error ? `Error: ${answer.error}` : JSON.stringify(answer.result);
@@ -1300,6 +1312,7 @@ export class AgentStepProcessor {
               tool: callName,
               success: false,
               executionTime: toolCall.executionTime,
+              ...(await resultDetails({ error: toolCall.error }, this.toolEventHide(run))),
             });
 
             if (run.conversationId) {
@@ -1388,6 +1401,7 @@ export class AgentStepProcessor {
                 success: false,
                 awaitingApproval: true,
                 executionTime: toolCall.executionTime,
+                ...(await resultDetails({ waiting: true }, this.toolEventHide(run))),
               });
               run.steps.push({
                 type: 'tool_call',
@@ -1415,6 +1429,7 @@ export class AgentStepProcessor {
                 success: false,
                 waking: true,
                 executionTime: toolResult.executionTime,
+                ...(await resultDetails({ waiting: true }, this.toolEventHide(run))),
               });
               run.steps.push({
                 type: 'tool_call',
@@ -1438,6 +1453,7 @@ export class AgentStepProcessor {
               tool: matchingTool.name,
               success: toolResult.success,
               executionTime: toolResult.executionTime,
+              ...(await resultDetails({ result: toolResult.data, error: toolCall.error }, this.toolEventHide(run))),
             });
 
             if (run.conversationId) {
@@ -1476,6 +1492,7 @@ export class AgentStepProcessor {
               tool: matchingTool.name,
               success: false,
               executionTime: toolCall.executionTime,
+              ...(await resultDetails({ error: toolCall.error }, this.toolEventHide(run))),
             });
 
             if (run.conversationId) {
@@ -2744,6 +2761,7 @@ export class AgentStepProcessor {
           tool: call.toolName,
           success: result.success,
           executionTime: result.executionTime,
+          ...(await resultDetails({ result: result.data, error: result.success ? undefined : result.error }, this.toolEventHide(run))),
         });
         if (run.conversationId) {
           const content = result.success
@@ -2965,6 +2983,7 @@ export class AgentStepProcessor {
       unknownOutcome: true,
       attempts: attempts.length,
       executionTime,
+      ...(await resultDetails({ waiting: true }, this.toolEventHide(run))),
     });
     run.steps.push({
       type: 'tool_call',
@@ -3107,6 +3126,7 @@ export class AgentStepProcessor {
           tool: RUN_CODE,
           success: decision === 'approved' && !failed,
           executionTime: Date.now() - started,
+          ...(await resultDetails({ result: answer, error: failed?.error }, this.toolEventHide(run))),
         });
         if (run.conversationId) {
           const msg = Message.createToolResultMessage(run.conversationId, set.toolCallId, JSON.stringify(answer), failed?.error);
@@ -3154,6 +3174,7 @@ export class AgentStepProcessor {
           tool: call.toolName,
           success: result.success,
           executionTime: result.executionTime,
+          ...(await resultDetails({ result: result.data, error: result.success ? undefined : result.error }, this.toolEventHide(run))),
         });
         if (run.conversationId) {
           const content = result.success
@@ -3375,6 +3396,18 @@ export class AgentStepProcessor {
   }
 
   /** Steps as the log may hold them: capped, personal data hidden (as stepsForPersist stores them). */
+  /**
+   * Personal data hidden under the run's organization's filter, for the
+   * arguments and result previews tool events carry (tool-event-details.ts).
+   */
+  private toolEventHide(run: AgentRun): HideValues {
+    return async (values) => {
+      const executor = this.s.toolExecutorService;
+      if (!executor?.hidePersonalData) return values;
+      return executor.hidePersonalData(values, { organizationId: run.organizationId, userId: run.userId ?? undefined });
+    };
+  }
+
   private async hideForLog(run: AgentRun, steps: any[]): Promise<any[]> {
     const bounded = this.boundStepsForPersist(steps as AgentRun['steps']);
     return this.s.tracePrivacy ? this.s.tracePrivacy.hideSteps(bounded, run.organizationId, run.userId) : bounded;

@@ -9,6 +9,8 @@
  * event shape regardless of agent mode.
  */
 
+import type { ChildTag } from './child-runs';
+
 // ── Pipeline events (workflow engine) ──────────────────────────────────
 
 export interface PipelineExecutionStarted {
@@ -141,7 +143,15 @@ export interface RuntimeLlmResponse {
 
 export interface RuntimeToolStarted {
   type: 'tool.started';
-  data?: { step: number; toolCallId: string; tool: string };
+  data?: {
+    step: number;
+    toolCallId: string;
+    tool: string;
+    /** The call's arguments, secrets and personal data masked (tool-event-details.ts). */
+    arguments?: unknown;
+    /** Set when a child run made the call (child-runs.ts); its toolCallId is prefixed with the child's run id. */
+    child?: ChildTag;
+  };
   timestamp: number;
 }
 
@@ -153,6 +163,14 @@ export interface RuntimeToolResult {
     tool: string;
     success: boolean;
     executionTime?: number;
+    /** ok, error, or waiting (a machine starting, an approval). */
+    status?: 'ok' | 'error' | 'waiting';
+    /** The first 4 KB of the result as text, masked (tool-event-details.ts). */
+    result?: string;
+    truncated?: boolean;
+    resultBytes?: number;
+    error?: string;
+    child?: ChildTag;
   };
   timestamp: number;
 }
