@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/table'
 
 import { formatDateTime, pluralized } from '@/lib/utils'
-import { runInputPreview, runInputText, runListLine, runWokenBy } from '@/lib/run-input'
+import { runInputText, runListLine, runWokenBy } from '@/lib/run-input'
 import { runStartedFrom } from '@/lib/run-source'
 import { agentsApi } from '@/lib/api'
 import { EmptyState } from '@/components/ui/empty-state'
