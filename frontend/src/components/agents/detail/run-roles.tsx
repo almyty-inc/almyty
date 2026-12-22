@@ -21,6 +21,8 @@ import { addCosts, costsOf, costsTitle, formatCosts } from '@/lib/format'
 
 function purposeLabel(purpose: string): string {
   if (purpose === 'specialist') return 'Specialist'
+  // A coding CLI's model calls on a hosted machine (backend agents/machine-spend.ts).
+  if (purpose === 'machine') return 'Hosted machine'
   return PURPOSE_LABELS[purpose as RolePurpose] ?? purpose
 }
 
