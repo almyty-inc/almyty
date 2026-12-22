@@ -113,7 +113,7 @@ export function centsToDollars(cents: number): string {
 
 /**
  * An amount in cents (fractions allowed) as dollars, the way every cost in
- * the app reads: "$25.00", "<$0.01" for a fraction of a cent, "$0.00" for none.
+ * the app reads: "$25.00", "$0.004" under ten cents, "$0.00" for none.
  */
 export function formatBudgetCents(cents: number, currency = 'USD'): string {
   return formatCostCents(cents, { empty: formatCostCents(100, { currency }).replace('1.00', '0.00'), currency })

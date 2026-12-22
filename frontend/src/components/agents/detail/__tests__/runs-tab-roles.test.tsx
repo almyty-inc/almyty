@@ -105,7 +105,7 @@ describe('an autonomous run with several models', () => {
     expect(within(drafted).getByTestId('step-role')).toHaveTextContent('Drafter')
     expect(drafted).toHaveTextContent('gpt-4o-mini')
     expect(drafted).toHaveTextContent('Drafted an answer for the checker')
-    expect(drafted).toHaveTextContent('<$0.01')
+    expect(drafted).toHaveTextContent('$0.001')
     expect(drafted).toHaveTextContent('2,500 in / 500 out')
 
     const escalated = screen.getByTestId('run-step-2')
@@ -141,7 +141,7 @@ describe('an autonomous run with several models', () => {
     // The role is named once: "Main", not "Main | Main" (the purpose only when it says more).
     const cells = (id: string) => within(within(table).getByTestId(id)).getAllByRole('cell').map((c) => c.textContent)
     expect(cells('role-cost-main')).toEqual(['Main', '', '1', '1,900', '$0.02'])
-    expect(cells('role-cost-drafter')).toEqual(['Drafter', '', '2', '3,000', '<$0.01'])
+    expect(cells('role-cost-drafter')).toEqual(['Drafter', '', '2', '3,000', '$0.001'])
     // The exact amount stays in the tooltip.
     expect(within(within(table).getByTestId('role-cost-main')).getByText('$0.02')).toHaveAttribute('title', '$0.0204')
 
@@ -160,7 +160,7 @@ describe('an autonomous run with several models', () => {
     expect(screen.queryByTestId('step-role')).not.toBeInTheDocument()
     expect(screen.getByTestId('run-step-0-reply')).toHaveTextContent(/^hello$/)
     expect(screen.getByTestId('run-step-0')).not.toHaveTextContent('{"content"')
-    expect(screen.getByTestId('run-step-0')).toHaveTextContent('<$0.01')
+    expect(screen.getByTestId('run-step-0')).toHaveTextContent('$0.002')
   })
 })
 
@@ -177,7 +177,7 @@ describe('cost by role includes the answer check', () => {
         steps: [],
       }),
     )
-    expect(screen.getByTestId('role-cost-answer_check')).toHaveTextContent(/Answer check\s*Checker\s*3\s*38,000\s*\$0\.05/)
+    expect(screen.getByTestId('role-cost-answer_check')).toHaveTextContent(/Answer check\s*Checker\s*3\s*38,000\s*\$0\.045/)
   })
 
   it('adds it from the verify steps of a run that did not record it', () => {
@@ -192,6 +192,6 @@ describe('cost by role includes the answer check', () => {
         ],
       }),
     )
-    expect(screen.getByTestId('role-cost-answer_check')).toHaveTextContent(/Answer check\s*Checker\s*3\s*0\s*\$0\.05/)
+    expect(screen.getByTestId('role-cost-answer_check')).toHaveTextContent(/Answer check\s*Checker\s*3\s*0\s*\$0\.045/)
   })
 })
