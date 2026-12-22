@@ -8,7 +8,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 
 import { renderWithProviders } from '@/test/setup'
-import { OverviewTab, recentRunRows } from '../overview-tab'
+import { OverviewTab, recentRunRows, runModels } from '../overview-tab'
 import type { Agent, AgentExecution, AgentRun } from '@/types'
 
 vi.mock('@/lib/api', () => ({
@@ -111,4 +111,19 @@ describe('a short overview', () => {
     expect(screen.queryByText('Audit log')).toBeNull()
     within(history).getByRole('button', { name: /History/ }).click()
   })
+
+describe('the models of a run whose explorers ran as child runs', () => {
+  it('lists every model, the explorers included', () => {
+    const run = {
+      steps: [
+        { type: 'explore', output: { model: 'kimi-k3.1-pro', models: ['kimi-k3.1-pro'] } },
+        { type: 'explore', output: { model: 'glm-5', models: ['glm-5', 'glm-5-air'] } },
+        { type: 'extract_context', output: { model: 'glm-5' } },
+        { type: 'llm_call', output: { model: 'deepseek-v4' } },
+        { type: 'verify', output: { model: 'mistral-large' } },
+      ],
+    } as unknown as AgentRun
+    expect(runModels(run)).toEqual(['kimi-k3.1-pro', 'glm-5', 'glm-5-air', 'deepseek-v4', 'mistral-large'])
+  })
+})
 })
