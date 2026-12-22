@@ -3590,7 +3590,7 @@ export class AgentStepProcessor {
       toolResults,
     });
     const sized = (checkers ?? []).map((checker, i) =>
-      checker && !(checker.maxTokens && checker.maxTokens > 0) ? { ...checker, maxTokens: checkerOutputLimit(cards[i]?.maxOutputTokens) } : checker,
+      checker && !(checker.maxTokens && checker.maxTokens > 0) ? { ...checker, maxTokens: checkerOutputLimit(cards[i]?.maxOutputTokens, cards[i]?.contextLength) } : checker,
     );
     // Read only where the agent's instructions forbid repeating earlier reports, or the answer says it skipped some.
     const earlier = speaksOfEarlierReports(target ?? '', rules) ? await this.earlierAnswersOf(run) : undefined;
