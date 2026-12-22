@@ -68,6 +68,7 @@ import { ExecutionAccessService, userPrincipal } from '../../common/authorizatio
 import { isServableGatewayTool } from '../gateways/gateway-servable';
 import { HOSTED_DISPATCH, type HostedDispatch, MACHINE_FAILED, WORKSPACE_BUSY, WORKSPACE_WAKING, isWaitingForMachine, machineProblem } from '../runner/hosted-dispatch';
 import { withSafeResponseHeaders } from './executors/safe-response-headers';
+import { readOnlyRunnerRefusal } from '../runner/read-only-shell';
 // Re-export shared types so existing callers keep working with
 // `import { ToolExecutionResult, ToolExecutionOptions } from '…/tool-executor.service'`.
 export {
@@ -888,6 +889,14 @@ export class ToolExecutorService {
   ): Promise<ToolExecutionResult> {
     const startTime = Date.now();
     const cfg = tool.runnerConfig!;
+    // A read-only run (an explorer's) holds a runner's shell only behind the
+    // read-only command policy, checked here, before anything is dispatched.
+    if (options.readOnly) {
+      const refused = readOnlyRunnerRefusal(cfg.method, parameters);
+      if (refused) {
+        return { success: false, error: refused, executionTime: Date.now() - startTime, cached: false, rateLimited: false, retryCount: 0 };
+      }
+    }
     let workspaceId = typeof parameters.workspaceId === 'string' ? parameters.workspaceId : undefined;
     const scope = getRequestContext();
     // The run whose workspace this call works in: a workflow sub-agent's is

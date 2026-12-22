@@ -60,7 +60,14 @@ export function AutonomousConfig({
 
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-4xl mx-auto w-full space-y-6">
-      <WorkModeSection models={models} onChange={onModelsChange} agentId={agentId} availableAgents={availableAgents} />
+      <WorkModeSection
+        models={models}
+        onChange={onModelsChange}
+        agentId={agentId}
+        availableAgents={availableAgents}
+        // Until the organization's tools have loaded there is nothing to judge by.
+        agentTools={!tools?.length && (toolIds.length || agentConfig.apiIds?.length) ? undefined : (tools ?? []).filter((t) => toolIds.includes(t.id) || (t.apiId && (agentConfig.apiIds ?? []).includes(t.apiId)))}
+      />
 
       {/* Prose, so the body font, not the code font: these are read and
           written as sentences. */}

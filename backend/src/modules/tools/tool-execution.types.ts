@@ -91,6 +91,14 @@ export interface ToolExecutionOptions {
    */
   idempotencyKey?: string;
   /**
+   * The call comes from a run that may only read (an explorer's,
+   * agents/read-only-run.ts). A runner-backed tool then runs only a method
+   * that reports, or a `shell.exec` whose command passes the read-only
+   * command policy (runner/read-only-shell.ts), checked before dispatch;
+   * anything else is refused with the reason the model reads.
+   */
+  readOnly?: boolean;
+  /**
    * The `gateway_tools.securityPolicy` row governing this call.
    *
    * Normally left undefined: `ToolExecutorService.executeTool` resolves it
