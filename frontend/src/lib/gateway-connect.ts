@@ -112,6 +112,26 @@ export function gatewayUsesAccessKey(type: string | null | undefined): boolean {
 }
 
 /**
+ * How an MCP client is let in, by the gateway's access:
+ * - `oauth`: only you, a team or the organization. The client signs in
+ *   with almyty over OAuth: paste the address, and it opens the sign-in.
+ * - `key`: outside, protected, with access keys: an `x-api-key` header.
+ * - `signin`: outside, protected, by another method set up on the gateway.
+ * - `open`: outside and open: anyone with the address.
+ */
+export type McpAuthKind = 'oauth' | 'key' | 'signin' | 'open'
+
+export function mcpAuthKind(gateway: ConnectableGateway): McpAuthKind {
+  const scope = gateway.accessScope
+  if (scope === 'external_open') return 'open'
+  const activeKey = (gateway.authConfigs ?? []).some((auth) => auth.type === 'api_key' && auth.isActive !== false)
+  if (scope === 'external_protected') return activeKey ? 'key' : 'signin'
+  // A gateway saved before access scopes, with keys: still the key.
+  if (!scope && activeKey) return 'key'
+  return 'oauth'
+}
+
+/**
  * The client snippets for one gateway: the ones its protocol serves. With
  * no key in hand (it is shown once, at creation) they carry a placeholder.
  */

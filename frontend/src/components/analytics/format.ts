@@ -38,3 +38,21 @@ export function computeYAxisMax(values: number[], minCeiling = 10): number {
   }
   return 10 * magnitude
 }
+
+/**
+ * A caller's IP address with its host part hidden: "95.91.x.x" for IPv4,
+ * the first two groups and "…" for IPv6. The request log shows this by
+ * default; only an admin sees the whole address, on hover.
+ */
+export function maskIp(ip: string | null | undefined): string {
+  const raw = String(ip ?? '').trim()
+  if (!raw) return ''
+  // An IPv4 address mapped into IPv6 (::ffff:95.91.12.34) reads as the IPv4 one.
+  const v4 = /(?:^|:)(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(raw)
+  if (v4) return `${v4[1]}.${v4[2]}.x.x`
+  if (raw.includes(':')) {
+    const groups = raw.split(':').filter(Boolean)
+    return `${groups.slice(0, 2).join(':')}:…`
+  }
+  return 'hidden'
+}

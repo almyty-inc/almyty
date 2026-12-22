@@ -79,6 +79,8 @@ export function AgentDetailPage() {
     enabled: !!id,
     // Asking again for an agent that is not there gets the same answer.
     retry: (count, err) => !isNotFoundError(err) && count < 1,
+    // While a run is going, the header's numbers are read again, so it counts it and then its end.
+    refetchInterval: (query) => (((query.state.data as Agent | undefined)?.runStats?.active ?? 0) > 0 ? 10_000 : false),
   })
 
   const agent = agentData as Agent | undefined
@@ -158,7 +160,7 @@ export function AgentDetailPage() {
   // Fetch runs (autonomous mode). An autonomous agent's runs are its
   // Recent runs on Overview too, so they are read there as well. The page
   // holds the latest runs; the total counts every run of the agent.
-  const { data: runsData, error: runsError, refetch: refetchRuns } = useQuery({
+  const { data: runsData, error: runsError, refetch: refetchRuns, isLoading: runsLoading } = useQuery({
     queryKey: ['agent-runs', id],
     queryFn: () => agentsApi.listRunsPage(id!),
     enabled: !!id && (activeTab === 'runs' || (activeTab === 'overview' && agent?.mode === 'autonomous')),
@@ -429,6 +431,7 @@ export function AgentDetailPage() {
             viewerCanManage={agent.viewerCanManage}
             total={runsTotal}
             runsTotal={runsData?.total}
+            loading={runsLoading}
             executionsTotal={executionsData?.total}
           />
         </TabsContent>

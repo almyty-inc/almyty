@@ -14,7 +14,8 @@ import { useOrganizationStore } from '@/store/organization'
 import type { RequestLog } from '@/types'
 
 import { TABLE_HEAD_CLASS as TH, statusColors } from './constants'
-import { formatMs } from './format'
+import { formatMs, maskIp } from './format'
+import { useOrganizationRole } from '@/hooks/use-organization-role'
 
 const ALL_GATEWAYS = 'all'
 const GATEWAY_POLL_MS = 15_000
@@ -30,6 +31,7 @@ interface RequestLogTabProps {
 
 export function RequestLogTab({ gatewayId: fixedGatewayId }: RequestLogTabProps = {}) {
   const { currentOrganization } = useOrganizationStore()
+  const { canManage } = useOrganizationRole()
   const [logPage, setLogPage] = useState(1)
   const [statusFilter, setStatusFilter] = useState('')
   const [gatewayFilter, setGatewayFilter] = useState(ALL_GATEWAYS)
@@ -180,7 +182,14 @@ export function RequestLogTab({ gatewayId: fixedGatewayId }: RequestLogTabProps 
                     >
                       {log.client || '--'}
                     </td>
-                    <td className="px-4 py-3 text-muted-foreground font-mono">{log.ipAddress || '--'}</td>
+                    {/* Privacy first: the address with its host part hidden; an admin sees the whole of it on hover. */}
+                    <td
+                      className="px-4 py-3 text-muted-foreground font-mono whitespace-nowrap"
+                      title={canManage && log.ipAddress ? log.ipAddress : undefined}
+                      data-testid="request-ip"
+                    >
+                      {log.ipAddress ? maskIp(log.ipAddress) : '--'}
+                    </td>
                   </tr>
                 ))}
               </tbody>

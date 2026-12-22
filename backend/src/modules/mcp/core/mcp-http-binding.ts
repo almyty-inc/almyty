@@ -19,7 +19,7 @@
  * gateway-less `POST /mcp` apply exactly the same rules.
  */
 import { dashboardAllowedOrigins } from '../../../common/security/allowed-origins';
-import { setProtocolContext } from '../../../common/interceptors/protocol-context';
+import { getProtocolContext, setProtocolContext } from '../../../common/interceptors/protocol-context';
 import { updateRequestContext } from '../../../common/request-context';
 import { JsonRpcErrorCode, JsonRpcResponse } from '../types/mcp.types';
 import { McpCallContext, McpTraceContext, batchRefusal, isBatchAllowed } from './mcp-protocol-core';
@@ -344,6 +344,8 @@ export interface McpRequestRecord {
   tool?: string;
   clientName: string;
   clientVersion: string | null;
+  /** The legacy session (`Mcp-Session-Id`) the request belongs to: its client is named on its `initialize`. */
+  sessionId?: string;
   trace?: McpTraceContext;
   outcome?: 'ok' | 'error' | 'tool_error' | 'refused' | 'notification';
 }
@@ -412,9 +414,28 @@ export function recordMcpRequest(req: unknown, ctx: McpCallContext | null, body:
     clientVersion: typeof clientInfo?.version === 'string' ? clientInfo.version.slice(0, 64) : null,
     ...(ctx?.trace ? { trace: ctx.trace } : {}),
     ...(outcome ? { outcome } : {}),
+    ...(sessionIdOf(req) ? { sessionId: sessionIdOf(req) } : {}),
   };
   setProtocolContext(req, { mcp: record });
   if (ctx?.trace) updateRequestContext({ trace: ctx.trace });
+}
+
+/** The `Mcp-Session-Id` a legacy request carries, bounded; undefined when none. */
+function sessionIdOf(req: unknown): string | undefined {
+  const raw = (req as { headers?: Record<string, unknown> } | null)?.headers?.['mcp-session-id'];
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  return value && value.length <= 128 ? value : undefined;
+}
+
+/**
+ * Put the session a legacy `initialize` was given on its request log row.
+ * Its later requests carry that id and no client name, and the request
+ * log names their client from this row (analytics.service.ts), not from
+ * the User-Agent ("node").
+ */
+export function recordMcpSession(req: unknown, sessionId: string): void {
+  const mcp = getProtocolContext(req)?.mcp;
+  if (mcp) setProtocolContext(req, { mcp: { ...mcp, sessionId } });
 }
 
 /** How a JSON-RPC answer went, for the request log. */

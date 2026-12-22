@@ -41,7 +41,13 @@ export function AgentStats({ agent }: AgentStatsProps) {
             <Activity className="h-4 w-4 text-muted-foreground" />
             <span className="text-sm text-muted-foreground">Total runs</span>
           </div>
-          <div className="text-2xl font-bold mt-1" data-testid="agent-stat-total-runs">{numbers.runs}</div>
+          {/* Runs still going count too: a run that is running or waiting never reads as "0". */}
+          <div className="text-2xl font-bold mt-1" data-testid="agent-stat-total-runs">{numbers.runs + (numbers.active ?? 0)}</div>
+          {(numbers.active ?? 0) > 0 && (
+            <div className="text-xs text-muted-foreground" data-testid="agent-stat-active-runs">
+              {(numbers.active ?? 0).toLocaleString('en-US')} going now
+            </div>
+          )}
         </CardContent>
       </Card>
       <Card>

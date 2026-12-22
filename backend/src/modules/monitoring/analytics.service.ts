@@ -22,19 +22,28 @@ import {
   inViewerScopeTool,
 } from './private-rows';
 
+/** The MCP client's own name and version on a request log row's `mcp` metadata, or null when it gave none. */
+function namedMcpClient(mcp: any): string | null {
+  const name = typeof mcp?.clientName === 'string' && mcp.clientName !== 'unknown' ? mcp.clientName : null;
+  if (!name) return null;
+  return typeof mcp.clientVersion === 'string' && mcp.clientVersion ? `${name} ${mcp.clientVersion}` : name;
+}
+
 /**
  * Who made a logged request, for the request log's Client column: the MCP
  * client's own name and version when it gave them (a modern request names
- * itself in `_meta`, a legacy one only on `initialize`), else the
- * User-Agent the request carried, else null.
+ * itself in `_meta`, a legacy one only on `initialize`), else the name its
+ * legacy session's `initialize` gave (`sessions`, by Mcp-Session-Id), else
+ * the User-Agent the request carried ("node"), else null.
  */
-export function clientOfRequestLog(log: Pick<RequestLog, 'metadata' | 'userAgent'>): string | null {
+export function clientOfRequestLog(log: Pick<RequestLog, 'metadata' | 'userAgent'>, sessions?: Map<string, string>): string | null {
   const mcp = (log.metadata as any)?.mcp;
-  const name = typeof mcp?.clientName === 'string' && mcp.clientName !== 'unknown' ? mcp.clientName : null;
-  if (name) return typeof mcp.clientVersion === 'string' && mcp.clientVersion ? `${name} ${mcp.clientVersion}` : name;
+  const named = namedMcpClient(mcp);
+  if (named) return named;
+  const fromSession = typeof mcp?.sessionId === 'string' ? sessions?.get(mcp.sessionId) : undefined;
+  if (fromSession) return fromSession;
   return log.userAgent ? log.userAgent.slice(0, 200) : null;
 }
-
 export interface RequestLogQuery {
   organizationId: string;
   page: number;
@@ -204,6 +213,49 @@ export class AnalyticsService {
     };
   }
 
+  /**
+   * The MCP client of each legacy session on a page of the request log,
+   * by session id: named on the session's `initialize` row, which is on
+   * the page or, for a page that starts later in the session, read once
+   * for all its sessions (the day before the page's oldest row is enough).
+   * A lookup that fails leaves the rows on their User-Agent.
+   */
+  private async clientsOfSessions(organizationId: string, logs: Array<Pick<RequestLog, 'metadata' | 'timestamp'>>): Promise<Map<string, string>> {
+    const clients = new Map<string, string>();
+    const wanted = new Set<string>();
+    let oldest: number | null = null;
+    for (const log of logs) {
+      const mcp = (log.metadata as any)?.mcp;
+      const sessionId = typeof mcp?.sessionId === 'string' ? mcp.sessionId : null;
+      if (!sessionId) continue;
+      const named = namedMcpClient(mcp);
+      if (named) clients.set(sessionId, named);
+      else wanted.add(sessionId);
+      const at = log.timestamp ? new Date(log.timestamp).getTime() : NaN;
+      if (Number.isFinite(at)) oldest = oldest === null ? at : Math.min(oldest, at);
+    }
+    const missing = [...wanted].filter((id) => !clients.has(id));
+    if (!missing.length) return clients;
+    try {
+      const qb = this.requestLogRepository
+        .createQueryBuilder('log')
+        .select(['log.id', 'log.metadata'])
+        .where('log.organizationId = :orgId', { orgId: organizationId })
+        .andWhere(`log.metadata->'mcp'->>'sessionId' IN (:...sessionIds)`, { sessionIds: missing })
+        .andWhere(`log.metadata->'mcp'->>'clientName' <> 'unknown'`);
+      if (oldest !== null) qb.andWhere('log.timestamp >= :since', { since: new Date(oldest - 24 * 60 * 60 * 1000) });
+      const rows = await qb.take(missing.length * 2).getMany();
+      for (const row of rows) {
+        const mcp = (row.metadata as any)?.mcp;
+        const named = namedMcpClient(mcp);
+        if (named && typeof mcp?.sessionId === 'string' && !clients.has(mcp.sessionId)) clients.set(mcp.sessionId, named);
+      }
+    } catch {
+      // The Client column falls back to the User-Agent.
+    }
+    return clients;
+  }
+
   async getRequestLogs(query: RequestLogQuery) {
     // CRITICAL: scope every read on `log.organizationId`. The original query
     // was unscoped, so any authenticated caller could see every request log
@@ -275,6 +327,7 @@ export class AnalyticsService {
     }
 
     const [logs, total] = await qb.getManyAndCount();
+    const sessionClients = await this.clientsOfSessions(query.organizationId, logs);
 
     return {
       data: logs.map(log => ({
@@ -288,7 +341,7 @@ export class AnalyticsService {
         // for a tools/call, which tool. Null for every other protocol.
         mcpMethod: (log.metadata as any)?.mcp?.method ?? null,
         mcpTool: (log.metadata as any)?.mcp?.tool ?? null,
-        client: clientOfRequestLog(log),
+        client: clientOfRequestLog(log, sessionClients),
         gatewayId: log.gatewayId,
         toolId: log.toolId,
         userId: log.userId,

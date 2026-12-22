@@ -12,10 +12,11 @@ import { falseDateArithmetic, windowNote } from './date-arithmetic';
 import { strongestFirst, type FailureKind } from './checker-guards';
 import { itemsOutsideWindow } from './window-check';
 import { answerCodeFindings, CODE_CHECKER, type WholeToolResult } from './answer-checks';
-import { verifiedRule, verifyCheckerFinding } from './checker-findings';
+import { noteAsCorrection, verifiedRule, verifyCheckerFinding } from './checker-findings';
 import { screenNotes } from './checker-notes';
 import { isOutOfCredits, withNoCreditsReason } from '../llm-providers/model-errors';
 import { LLM_CALL_CEILING_MS } from '../llm-providers/call-timeout';
+import { stoppedAtOutputLimit } from '../llm-providers/output-limit';
 
 /** Verdict-merge policy for a verify node's checker panel. */
 export type VerifyPolicy = 'all_pass' | 'majority' | 'any_fail_blocks';
@@ -147,26 +148,17 @@ export function stripClosingFence(text: string): string {
 }
 
 /**
- * Output budget of a checker call when its config sets none and its
- * model's most output is not known. Not the provider's default:
- * Anthropic's is 1,024 tokens, which cut a dozen-item verdict off
- * mid-JSON (run b9803830).
+ * A checker's output budget: the most its model's card says it may write,
+ * or none when the card does not say, so the call gets the model's own
+ * limit from the provider path (output-limit.ts: the provider's configured
+ * limit, else the card's; Anthropic's adapter sends its own when it has
+ * neither). Never a low number of our own: 4,096 cut three of four
+ * checkers off on a week of hourly forecasts, and 8,192 a verdict on eight
+ * packages (run 560ef789).
  */
-export const CHECKER_MAX_TOKENS = 4_096;
-/**
- * Output budget of a checker call whose model card says it may write at
- * least this much. 4,096 cut a verdict on eight packages off (run 560ef789).
- */
-export const CHECKER_ROOMY_MAX_TOKENS = 8_192;
-
-/**
- * A checker's output budget from its model card's most output tokens:
- * 8,192 where the model allows it, the model's own most where that is
- * less, and 4,096 when the card does not say.
- */
-export function checkerOutputLimit(maxOutputTokens?: number | null): number {
-  if (typeof maxOutputTokens !== 'number' || !(maxOutputTokens > 0)) return CHECKER_MAX_TOKENS;
-  return Math.min(CHECKER_ROOMY_MAX_TOKENS, Math.floor(maxOutputTokens));
+export function checkerOutputLimit(maxOutputTokens?: number | null): number | undefined {
+  if (typeof maxOutputTokens !== 'number' || !(maxOutputTokens > 0)) return undefined;
+  return Math.floor(maxOutputTokens);
 }
 
 /** What a person reads when no checker could give a verdict. Code: verification_unavailable. */
@@ -236,7 +228,7 @@ function asVerdict(value: unknown): ParsedVerdict | null {
 
 /** Whether a provider's finish reason says the reply hit its output limit. */
 function isCutOff(finishReason: unknown): boolean {
-  return typeof finishReason === 'string' && ['length', 'max_tokens', 'max_output_tokens', 'MAX_TOKENS'].includes(finishReason);
+  return typeof finishReason === 'string' && stoppedAtOutputLimit(finishReason);
 }
 
 function oneLine(text: string, max: number): string {
@@ -353,7 +345,8 @@ const REPLY_FORMAT =
   `{"verdict":"pass"|"fail","failures":[{"claim":"<the wrong claim, copied from the OUTPUT>","evidence":"<the text that shows it is wrong>","rule":"<what is wrong, naming the item and the field>"}],"notes":["<anything else you would question, one sentence>"],"confirmed":["<the id, number, name or version of an item you found right>"]}\n` +
   `"failures" holds only claims that are wrong. A claim you checked and found right goes in "confirmed", never in "failures". ` +
   `Each "confirmed" entry is only the item's id, number, name or version ("#67421", "lodash"), never a sentence. ` +
-  `Keep each failure and note short. "verdict" is "fail" when "failures" lists anything, else "pass".`;
+  `Be concise: keep each failure and note to one short sentence, at most ten notes, and never restate the evidence or your reasoning. ` +
+  `"verdict" is "fail" when "failures" lists anything, else "pass".`;
 
 /**
  * The checker's instructions for a final answer checked against the
@@ -367,13 +360,14 @@ function evidencePrompt(rules: string, focus?: string): string {
     `Do not praise, summarize, or restate.` +
     `\n\nYour reply has two lists, and only the first decides the verdict.` +
     `\n\n"failures": a claim in the OUTPUT that the tool results contradict: a value the OUTPUT gives for an item (a date, version, number, id, DOI, title, name, venue, author or label) ` +
-    `where the tool results give that same item a different value. For each failure:\n` +
+    `where the tool results give that same item a different value, or an answer the OUTPUT gives (a yes or no, an amount, a choice) that the tool results show is wrong. ` +
+    `Whenever you find that the OUTPUT, or any part of it, is wrong, it is a failure, never a note. For each failure:\n` +
     `- "claim": the words of the OUTPUT that give the wrong value, copied exactly, character for character (one line, at most 200 characters);\n` +
     `- "evidence": the text of the tool results that gives the right value, copied exactly, character for character, with its field name (for example "publication_date":"2026-11-09");\n` +
-    `- "rule": what is wrong, in plain words that name the item and the field.\n` +
+    `- "rule": what is wrong, in plain words that name the item and the field; for a wrong answer say what it must be: "the answer to (1) must be No, not Yes".\n` +
     `The platform checks every failure: one whose claim is not in the OUTPUT, whose evidence is not in the tool results, or whose two values do not differ, is not counted.` +
     `\n\n"notes": everything else you would question, one short sentence each: whether an item meets the agent's rules, which items were picked or left out, ` +
-    `relevance, wording, style. Notes are shown to the agent's owner and never change the verdict.` +
+    `relevance, wording, style. Never a statement that the OUTPUT is wrong: that is a failure. Notes are shown to the agent's owner and never change the verdict.` +
     (rules
       ? `\n\nThe AGENT INSTRUCTIONS are the rules the agent was given. Read them as written, never stricter: where they allow alternatives ("labels or titles"), ` +
         `an item that meets any one of them meets the rule. What you find about them goes in "notes".`
@@ -630,7 +624,8 @@ export class AgentVerifierHelper {
     // The window the request names, as dates: checkers estimated day
     // counts ("34 days ago ... within 30 days") and failed correct answers.
     const dates = windowNote([requestOf(evidence), spec, rules], now);
-    const maxTokens = checker.maxTokens && checker.maxTokens > 0 ? checker.maxTokens : CHECKER_MAX_TOKENS;
+    const maxTokens = checker.maxTokens && checker.maxTokens > 0 ? checker.maxTokens : undefined;
+    const limitWords = maxTokens ? ` (${maxTokens} tokens)` : '';
     const systemPrompt = evidence ? evidencePrompt(rules, checker.instructions) : specPrompt(rules, checker.instructions);
 
     const userPrompt =
@@ -650,10 +645,10 @@ export class AgentVerifierHelper {
         model: checker.routing ? undefined : checker.model,
         ...(checker.routing ? { routing: checker.routing } : {}),
         temperature: checker.temperature ?? 0,
-        // Never the provider's default: Anthropic's is 1,024 tokens, and a
-        // verdict listing a dozen items was cut off mid-JSON, read as no
-        // verdict, and the answer was sent back for paid revisions.
-        maxTokens,
+        // The checker's own limit, else none: the provider path gives the
+        // call the most its model can write (output-limit.ts). A verdict
+        // cut off mid-JSON is read as no verdict.
+        ...(maxTokens ? { maxTokens } : {}),
         // The whole verdict, not streamed, over the run's evidence: the
         // provider's timeout (which bounds the silence between a streamed
         // step's chunks) cut checkers off at 30s on a week of hourly
@@ -696,7 +691,8 @@ export class AgentVerifierHelper {
       if (!parsed) {
         // Said on the step, in words a person can act on: the run view
         // shows it next to the check that could not give a verdict.
-        const cutOff = isCutOff(response?.message?.finishReason);
+        // A reply that stops at its output limit is cut off, whether the provider says so or it wrote all it was allowed.
+        const cutOff = isCutOff(response?.message?.finishReason) || (!!maxTokens && usage.outputTokens > 0 && usage.outputTokens >= maxTokens);
         return {
           checker: name,
           verdict: 'error',
@@ -704,7 +700,7 @@ export class AgentVerifierHelper {
           passedRules: [],
           error:
             (cutOff
-              ? `the checker's reply was cut off at its output limit (${maxTokens} tokens) before it gave a verdict`
+              ? `the checker's reply was cut off at its output limit${limitWords} before it gave a verdict`
               : raw.trim()
                 ? `the checker's reply could not be read as a verdict`
                 : 'the checker gave an empty reply') + (raw.trim() ? `: "${oneLine(raw, 200)}"` : ''),
@@ -744,12 +740,12 @@ export class AgentVerifierHelper {
       // its output limit, or it wrote as many tokens as it was allowed. A
       // reply of 703 tokens under a limit of 8,192 was malformed, not cut
       // off (run 81411770).
-      const cutOff = isCutOff(response?.message?.finishReason) || (usage.outputTokens > 0 && usage.outputTokens >= maxTokens);
+      const cutOff = isCutOff(response?.message?.finishReason) || (!!maxTokens && usage.outputTokens > 0 && usage.outputTokens >= maxTokens);
       const readNotes = [
         ...(parsed.truncated
           ? [
               cutOff
-                ? `the checker's reply was cut off at its output limit (${maxTokens} tokens); it was read up to its last complete item`
+                ? `the checker's reply was cut off at its output limit${limitWords}; it was read up to its last complete item`
                 : `the checker's reply was not well-formed JSON; it was read up to its last complete item`,
             ]
           : []),
@@ -853,7 +849,21 @@ export class AgentVerifierHelper {
     if (Array.isArray(parsed.notes)) {
       for (const n of parsed.notes) {
         const text = typeof n === 'string' ? n : n && typeof n === 'object' ? String((n as any).note ?? (n as any).text ?? (n as any).rule ?? '') : '';
-        if (text.trim()) notes.push({ checker, text: text.trim() });
+        if (!text.trim()) continue;
+        // A note that says the answer is wrong, and quotes the tool results it reads that from, is a finding (checker-findings.ts).
+        const corrected = evidence ? noteAsCorrection(text, answer, evidence) : null;
+        if (corrected) {
+          failures.push({
+            rule: verifiedRule(corrected.finding),
+            evidence: corrected.evidence,
+            checker,
+            claim: corrected.claim,
+            kind: 'evidence',
+            field: corrected.finding.field,
+          });
+          continue;
+        }
+        notes.push({ checker, text: text.trim() });
       }
     }
     return { failures, notes, listed: items.length, discarded };

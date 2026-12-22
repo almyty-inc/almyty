@@ -9,7 +9,7 @@ import { CheckCircle2, XCircle, ShieldCheck, ShieldAlert } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { costsOf, costsTitle, formatCosts, formatDuration } from '@/lib/format'
 import type { AgentRun, AgentRunStep } from '@/types'
-import { StepRoleLine, checkerModel, checkersWithSpend, useProviderLabel, type CheckerSpend } from './run-roles'
+import { StepRoleLine, checkerModel, checkerName, checkersWithSpend, useProviderLabel, type CheckerSpend } from './run-roles'
 import { pluralized } from '@/lib/utils'
 import { STEP_NAMES } from '../step-values'
 
@@ -63,7 +63,7 @@ function CheckerSpendList({ checkers }: { checkers: CheckerSpend[] }) {
         const spent = Object.keys(costsOf(c)).length > 0
         return (
           <li key={i} className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground" data-testid="verify-checker-spend-line">
-            <span className="font-medium text-foreground">{providerLabel(c.providerId) ?? c.checker ?? `Checker ${i + 1}`}</span>
+            <span className="font-medium text-foreground">{checkerName(c, providerLabel) ?? `Checker ${i + 1}`}</span>
             {model && <span className="font-mono">{model}</span>}
             {input || output ? <span>{input.toLocaleString()} in / {output.toLocaleString()} out</span> : null}
             {spent && <span className="font-mono" title={costsTitle(c.costs, c.cost)}>{formatCosts(c.costs, c.cost)}</span>}

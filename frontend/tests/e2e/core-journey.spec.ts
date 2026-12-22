@@ -212,7 +212,7 @@ test('core journey: sign up, credentials, API, gateway, agent, channel', async (
       await expect(snippets.getByRole('tab', { name: 'UTCP' })).toHaveCount(0)
       const address = (await snippets.locator('code').filter({ hasText: /^https?:\/\// }).first().innerText()).trim()
       gatewayUrl = `${API_ORIGIN}${new URL(address).pathname}`
-      await expect(page.getByRole('tab', { name: /Tool scoping \(1\// })).toBeVisible()
+      await expect(page.getByRole('tab', { name: 'Tool scoping (1)' })).toBeVisible()
     })
 
     let forecastTool = ''
