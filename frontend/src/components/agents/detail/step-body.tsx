@@ -12,8 +12,9 @@ import { Button } from '@/components/ui/button'
 import { cn, pluralized } from '@/lib/utils'
 import type { AgentRunStep } from '@/types'
 import { RecalledMemories } from './recalled-memories'
+import { ShellOutput, StepMachineLine, shellResultOf } from './runner-step'
 
-type Step = Pick<AgentRunStep, 'type' | 'input' | 'output'>
+type Step = Pick<AgentRunStep, 'type' | 'input' | 'output'> & Partial<Pick<AgentRunStep, 'machine'>>
 
 function obj(v: unknown): Record<string, any> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {}
@@ -356,7 +357,9 @@ export function StepBody({
               )}
             </>
           )}
-          {!hideOutput && <StepOutputValue output={step.output} testId={`${id}-output`} />}
+          {/* A hosted machine's call: which machine ran it, and a command's answer as output, errors and exit code (runner-step.tsx). */}
+          <StepMachineLine machine={step.machine} testId={`${id}-machine`} />
+          {!hideOutput && (shellResultOf(step.output) ? <ShellOutput result={shellResultOf(step.output)!} testId={`${id}-shell`} /> : <StepOutputValue output={step.output} testId={`${id}-output`} />)}
         </>
       )
     }

@@ -37,7 +37,9 @@ import { ToolExecution } from '../../entities/tool-execution.entity';
 import { GatewayTool } from '../../entities/gateway-tool.entity';
 import { User } from '../../entities/user.entity';
 import { sanitizeToolParameters } from '../../common/security/input-sanitizer';
-import { executableInputs } from './tool-executable-inputs';
+import { executableInputs, workspacePathInputs } from './tool-executable-inputs';
+import { escapesWorkspace } from '../runner/runner-capabilities';
+import type { StepMachine } from '../../entities/agent-run.entity';
 import { ToolApprovalGateService, hitDetail } from './tool-approval-gate.service';
 import { verifyToolIntegrity } from '../../common/security/tool-integrity';
 import { decideToolCaller } from '../../common/security/gateway-tool-permissions';
@@ -410,10 +412,19 @@ export class ToolExecutorService {
 
       // Parameter sanitization — catches prototype pollution / NoSQL
       // operator injection / obvious script payloads. A shell tool's
-      // command is exempt from the command-injection checks here and in
-      // the security scanner below (tool-executable-inputs.ts).
+      // command and its stdin are exempt from the command-injection and
+      // path-traversal patterns here and in the security scanner below, and
+      // its cwd from the path-traversal pattern; a cwd that leaves the
+      // workspace root is refused outright (tool-executable-inputs.ts).
       const execInputs = executableInputs(tool);
-      const sanitization = sanitizeToolParameters(parameters, { executableInputs: execInputs });
+      const pathInputs = workspacePathInputs(tool);
+      for (const key of pathInputs) {
+        const value = parameters?.[key];
+        if (typeof value === 'string' && escapesWorkspace(value)) {
+          throw new BadRequestException(`Parameter security violation: ${key} "${value}" leaves the workspace root`);
+        }
+      }
+      const sanitization = sanitizeToolParameters(parameters, { executableInputs: execInputs, pathInputs });
       if (!sanitization.safe) {
         this.logger.warn(
           `Blocked dangerous parameters for tool ${tool.name}: ${sanitization.warnings.join('; ')}`,
@@ -449,7 +460,7 @@ export class ToolExecutorService {
             timestamp: new Date().toISOString(),
             plugin: { id: '', name: '', version: '' },
             execution: { attempt: 1, timeout: 0, startTime },
-            tool: { id: tool.id, name: tool.name, executableInputs: execInputs },
+            tool: { id: tool.id, name: tool.name, executableInputs: execInputs, pathInputs },
           },
         });
         const halted = hooked.metadata.halted as
@@ -897,6 +908,8 @@ export class ToolExecutorService {
     const { workspaceId: _ws, ...callParams } = parameters;
 
     let heldLease: { workspaceId: string; holder: string } | null = null;
+    // Which hosted machine ran the call, for the run's step (agents/step-machine.ts).
+    let machine: StepMachine | null = null;
     try {
       // The agent's "Runs on": a pinned runner takes the call whichever
       // runner published the tool, and nothing reroutes it (labels become
@@ -952,6 +965,7 @@ export class ToolExecutorService {
         if (target.lease?.releaseAfterCall) heldLease = { workspaceId: target.workspaceId, holder: target.lease.holder };
         targetRunnerId = target.runnerId;
         workspaceId = target.workspaceId;
+        machine = { environmentId, environment: environmentNameOf(tool.name), hostedRunnerId: target.hostedRunnerId, workspaceId: target.workspaceId };
       } else if (cfg.requiresWorkspace && !workspaceId && runId && this.runWorkspaces) {
         const workspace = await this.runWorkspaces.acquire({
           runnerId: targetRunnerId,
@@ -1000,6 +1014,7 @@ export class ToolExecutorService {
           cached: false,
           rateLimited: false,
           retryCount: 0,
+          ...(machine ? { metadata: { machine } } : {}),
         };
       }
       return {
@@ -1009,6 +1024,7 @@ export class ToolExecutorService {
         cached: false,
         rateLimited: false,
         retryCount: 0,
+        ...(machine ? { metadata: { machine } } : {}),
       };
     } catch (err: any) {
       if (err instanceof RunnerCallError) {
@@ -1019,7 +1035,7 @@ export class ToolExecutorService {
           cached: false,
           rateLimited: false,
           retryCount: 0,
-          metadata: { runnerErrorCode: err.code, cause: err.cause },
+          metadata: { runnerErrorCode: err.code, cause: err.cause, ...(machine ? { machine } : {}) },
         };
       }
       throw err;
@@ -1202,4 +1218,10 @@ export class ToolExecutorService {
       metadata: { cancelled: true },
     };
   }
+}
+
+/** The environment a hosted environment's own tool belongs to: `env.<name>.<method>`; null for any other tool. */
+export function environmentNameOf(toolName: string | null | undefined): string | null {
+  const m = /^env\.([a-z][a-z0-9-]*)\./.exec(toolName ?? '');
+  return m ? m[1] : null;
 }

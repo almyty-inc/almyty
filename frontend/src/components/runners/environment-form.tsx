@@ -14,6 +14,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { VisibilityField, type VisibilityValue } from '@/components/ui/visibility-field'
+import { CredentialPicker } from '@/components/credentials/credential-picker'
+import { EnvBindingsField, envBindingProblem, type EnvBinding } from './environment-env-bindings'
 import { PlanHint } from '@/components/plan-indicator'
 import { useEntitlement } from '@/hooks/use-entitlement'
 import {
@@ -45,6 +47,8 @@ export function EnvironmentForm({ organizationId, settings, initial, submitLabel
   const [name, setName] = useState(initial?.name ?? '')
   const [repoUrl, setRepoUrl] = useState(initial?.repo?.url ?? '')
   const [repoRef, setRepoRef] = useState(initial?.repo?.ref ?? '')
+  const [repoConnectionId, setRepoConnectionId] = useState(initial?.repo?.connectionId ?? '')
+  const [envBindings, setEnvBindings] = useState<EnvBinding[]>(initial?.envBindings ?? [])
   const [image, setImage] = useState(initial?.image.base ?? settings.images[0] ?? '')
   const [setupScript, setSetupScript] = useState(initial?.setupScript ?? '')
   const [sites, setSites] = useState((initial?.egress.allowHosts ?? []).join('\n'))
@@ -62,6 +66,7 @@ export function EnvironmentForm({ organizationId, settings, initial, submitLabel
     repo: repoUrl.trim() && !/^https:\/\/\S+$/.test(repoUrl.trim()) ? 'Use the https address of the repository.' : null,
     image: !image ? 'Pick a starting point.' : null,
     sites: badHosts.length ? `Not a site name: ${badHosts.join(', ')}. Write each one exactly, like github.com.` : null,
+    envBindings: envBindings.some((b) => envBindingProblem(b, envBindings)) ? 'bindings' : null,
     idle: !Number.isInteger(minutes) || minutes < idle.min || minutes > idle.max ? `Pick a whole number from ${idle.min} to ${idle.max}.` : null,
   }
   const invalid = Object.values(problems).some(Boolean)
@@ -74,7 +79,8 @@ export function EnvironmentForm({ organizationId, settings, initial, submitLabel
     const url = repoUrl.trim()
     onSubmit({
       name,
-      repo: url ? { url, ref: repoRef.trim() || null, ...(initial?.repo?.connectionId ? { connectionId: initial.repo.connectionId } : {}) } : null,
+      repo: url ? { url, ref: repoRef.trim() || null, connectionId: repoConnectionId || null } : null,
+      envBindings,
       image: { base: image },
       setupScript: setupScript.trim() ? setupScript : null,
       egress: { allowHosts, ...(initial?.egress.allowBinaries?.length ? { allowBinaries: initial.egress.allowBinaries } : {}) },
@@ -111,6 +117,20 @@ export function EnvironmentForm({ organizationId, settings, initial, submitLabel
           </div>
         </div>
 
+        {repoUrl.trim() && (
+          <CredentialPicker
+            id="env-repo-credential"
+            label={<>Repository access <span className="font-normal text-muted-foreground">(optional)</span></>}
+            value={repoConnectionId}
+            onChange={(credential) => setRepoConnectionId(credential?.id ?? '')}
+            allowNone
+            placeholder="None: a public repository"
+            defaultName="Repository token"
+            disabled={disabled || submitting}
+            hint="A token that can read the repository and push to it. The machine uses it for the copy and for git push and fetch; it is never written into the repository."
+          />
+        )}
+
         <div className={field}>
           <Label htmlFor="env-image">Starting point</Label>
           <Select value={image} onValueChange={setImage}>
@@ -128,6 +148,8 @@ export function EnvironmentForm({ organizationId, settings, initial, submitLabel
           <Textarea id="env-setup" value={setupScript} onChange={(e) => setSetupScript(e.target.value)} rows={4} className="font-mono text-xs" placeholder="for example: npm ci" spellCheck={false} />
           <p className={hint}>Commands run on the machine to get it ready, for example installing what the project needs.</p>
         </div>
+
+        <EnvBindingsField value={envBindings} onChange={setEnvBindings} showProblems={tried} disabled={disabled || submitting} />
 
         <div className={field}>
           <Label htmlFor="env-sites">Allowed sites</Label>

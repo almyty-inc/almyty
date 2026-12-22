@@ -11,6 +11,7 @@ import { toOpenAIContent } from '../content-parts';
 import { providerProfile } from '../provider-profile';
 import { customChatUrl } from './google.provider';
 import { openAiResponseFormat } from '../structured-output';
+import { orderForMistral } from './mistral-request';
 import { replyText } from '../reply-text';
 import { providerCallTimeout } from '../call-timeout';
 
@@ -107,6 +108,8 @@ export async function callOpenAI(
     stream: request.stream || false,
   };
 
+  // Mistral refuses an order the other compatible servers take (mistral-request.ts).
+  if (provider.type === LlmProviderType.MISTRAL) openaiRequest.messages = orderForMistral(openaiRequest.messages as Array<Record<string, any>>);
   // Add tools if available
   if (tools.length > 0) {
     openaiRequest.tools = tools.map(tool => ({
@@ -238,6 +241,8 @@ function buildOpenAIRequestBody(
     stream,
   };
 
+  // Mistral refuses an order the other compatible servers take (mistral-request.ts).
+  if (provider.type === LlmProviderType.MISTRAL) body.messages = orderForMistral(body.messages as Array<Record<string, any>>);
   if (stream) {
     // Request usage stats in the final stream chunk so we can
     // calculate cost without a second API call.

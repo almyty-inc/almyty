@@ -22,6 +22,8 @@ export interface HostedEnvironment {
   visibility: EnvironmentVisibility
   teamId: string | null
   repo: { url: string; ref?: string | null; connectionId?: string | null } | null
+  /** Variables the machine gets from credentials (GH_TOKEN from a token credential). */
+  envBindings?: Array<{ connectionId: string; field: string; envVar: string }>
   image: { base: string; ref?: string }
   setupScript: string | null
   egress: { allowHosts: string[]; allowBinaries?: string[] }
