@@ -15,6 +15,7 @@ import {
   OAuthApplicationType,
   hashValue,
   isMetadataDocumentClientId,
+  redirectUriMatches,
   registrationApplicationType,
   validateRedirectUri,
 } from './mcp-oauth-helpers.helper';
@@ -333,7 +334,7 @@ export class McpOAuthService {
     scope?: string,
   ): Promise<{ clientName: string; scopes: string[]; clientHost?: string | null }> {
     const client = await this.clientFor(clientId, gatewayId);
-    if (!client.redirectUris.includes(redirectUri)) {
+    if (!redirectUriMatches(client.redirectUris, redirectUri)) {
       throw new BadRequestException('redirect_uri does not match any registered URI');
     }
     const scopes = grantedScope(client, scope).split(' ');
@@ -397,7 +398,7 @@ export class McpOAuthService {
     const client = await this.clientFor(clientId, params.connectorClient ? null : gatewayId);
 
     // Validate redirect URI matches a registered URI
-    if (!client.redirectUris.includes(params.redirectUri)) {
+    if (!redirectUriMatches(client.redirectUris, params.redirectUri)) {
       throw new BadRequestException(
         'redirect_uri does not match any registered URI',
       );
