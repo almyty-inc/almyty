@@ -343,7 +343,7 @@ export async function runAgent(opts: {
     messageRepository,
     organizationRepository: fakeRepository([{ id: 'org-1', settings: {} }]),
     toolRepository: fakeRepository([
-      { id: 'tool-crm', organizationId: 'org-1', name: 'crm_lookup', description: 'Look up an order', parameters: { type: 'object', properties: { account: { type: 'string' } } } },
+      { id: 'tool-crm', organizationId: 'org-1', name: 'crm_lookup', description: 'Look up an order', httpConfig: { method: 'GET' }, parameters: { type: 'object', properties: { account: { type: 'string' } } } },
       ...(opts.tools ?? []),
     // Active unless a case says otherwise: only active tools are offered (agent-tool-scope.ts).
     ].map((t: any) => ({ status: 'active', ...t }))),

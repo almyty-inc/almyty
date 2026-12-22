@@ -324,6 +324,9 @@ describe('autonomous strategies drive the loop, role by role', () => {
             { key: 'summariser', name: 'Summariser', purpose: 'summariser', kind: 'model', providerId: 'p-cheap', model: 'gpt-4o' },
           ],
         },
+        // A tool that writes: the main role holds it, an explorer never does (read-only-run.ts).
+        tools: [{ id: 'tool-refund', organizationId: 'org-1', name: 'issue_refund', description: 'Refund an order', httpConfig: { method: 'POST' }, parameters: { type: 'object', properties: {} } }],
+        agent: { toolIds: ['tool-crm', 'tool-refund'] },
         streams: {
           'gpt-4o-mini': [
             openaiTool('gpt-4o-mini', 'crm_lookup', { account: '4411' }, 80, 6),
@@ -339,10 +342,16 @@ describe('autonomous strategies drive the loop, role by role', () => {
       expect(seen.run.output).toBe('Order 4411 ships Monday.');
       // The explorer ran as its own run, on its own model, with the tools, told to gather.
       const explorerFirst = seen.bodies.find((b) => b.model === 'gpt-4o-mini')!.body;
-      expect(explorerFirst.tools.map((t: any) => t.name ?? t.function?.name)).toContain('crm_lookup');
+      const explorerTools = explorerFirst.tools.map((t: any) => t.name ?? t.function?.name);
+      expect(explorerTools).toContain('crm_lookup');
+      expect(explorerTools).not.toContain('issue_refund');
+      expect(explorerTools).not.toContain('ask_user');
+      expect(JSON.stringify(explorerFirst.messages)).toContain('Do not carry it out');
+      const mainTools = seen.bodies.find((b) => b.model === 'claude-sonnet-5')!.body.tools.map((t: any) => t.name ?? t.function?.name);
+      expect(mainTools).toEqual(expect.arrayContaining(['crm_lookup', 'issue_refund']));
       expect(JSON.stringify(explorerFirst.messages)).toContain('You are exploring for another model');
       const child = seen.runRepository.row('child-1')!;
-      expect(child).toMatchObject({ parentRunId: 'run-1', status: AgentRunStatus.COMPLETED, metadata: { actAs: 'explorer' } });
+      expect(child).toMatchObject({ parentRunId: 'run-1', status: AgentRunStatus.COMPLETED, metadata: { actAs: 'explorer', readOnly: true } });
       expect(child.steps.map((st: any) => st.role?.key).filter(Boolean)).toEqual(['explorer', 'explorer']);
       // The main role reads the brief, not the transcript.
       const mainSaid = JSON.stringify(seen.bodies.find((b) => b.model === 'claude-sonnet-5')!.body);

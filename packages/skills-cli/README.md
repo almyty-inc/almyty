@@ -97,14 +97,17 @@ Re-run without --dry-run to write them.
 - **`--global` alone:** every home-detected agent. No project install.
 - **`--all`:** every project-detected agent plus universal. Combine with
   `--global` to include home-detected too.
-- **`--agent <name>`:** the named agent at whichever scope it is
-  detected in (project preferred). With `--global`, prefers home. If it
-  is detected nowhere, creates the project-scope directory so the agent
-  picks it up on its next scan.
+- **`--agent <name>`:** the named agent's own skills folder and nothing
+  else, at whichever scope it is detected in (project preferred). With
+  `--global`, prefers home. If it is detected nowhere, creates the
+  project-scope directory so the agent picks it up on its next scan.
+  Home scope is the folder each agent reads: `~/.pi/agent/skills` for Pi
+  (`$PI_CODING_AGENT_DIR/skills` when set), `$CODEX_HOME/skills` for
+  Codex, `~/.codeium/windsurf/skills` for Windsurf.
 
 | Flag | Meaning |
 |------|---------|
-| `--agent <name>`, `-a` | Install to the named agent. Repeatable, partial-match. |
+| `--agent <name>`, `-a` | Install to the named agent's folder only. Repeatable, partial-match. |
 | `--agent '*'` | Every known agent at project scope, regardless of detection. |
 | `--path <dir>`, `-p` | Custom skills directory. Repeatable. Bypasses detection. |
 | `--all` | Every project-detected agent + `.agents/skills/`. |

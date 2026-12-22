@@ -1,5 +1,5 @@
 /**
- * Money and time read one way everywhere (lib/format.ts): "$2.47", "<$0.01",
+ * Money and time read one way everywhere (lib/format.ts): "$2.47", "$0.016",
  * "1m 18s". Four decimals of a dollar looked like a bug and "1.3m" read as
  * a million. This fails if either comes back in a component or page.
  */

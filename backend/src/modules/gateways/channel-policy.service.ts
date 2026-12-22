@@ -87,6 +87,8 @@ export interface ChannelRunOptions {
     /** On an A2A channel: its gateway and the caller's credential (withA2ACaller). */
     gatewayId?: string;
     a2aCaller?: string;
+    /** Where the run came from (`a2a`), for the run page's "Started from". */
+    source?: string;
   };
 }
 
@@ -123,7 +125,7 @@ export function withA2ACaller(policy: ChannelPolicy, gatewayId: string, callerId
     ...policy,
     runOptions: {
       ...policy.runOptions,
-      metadata: { ...policy.runOptions.metadata, gatewayId, ...(callerId ? { a2aCaller: callerId } : {}) },
+      metadata: { ...policy.runOptions.metadata, source: 'a2a', gatewayId, ...(callerId ? { a2aCaller: callerId } : {}) },
     },
   };
 }

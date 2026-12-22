@@ -1,5 +1,6 @@
 import { replyText } from '../llm-providers/reply-text';
-import type { AgentRun } from '../../entities/agent-run.entity';
+import { AgentRun, AgentRunStatus } from '../../entities/agent-run.entity';
+import { PARENT_ENDED_ERROR, childTag } from './child-runs';
 import type { ChatRequest, ChatResponse } from '../llm-providers/llm-providers.service';
 import { principalOfRun } from '../../common/authorization/execution-access.service';
 import type { AgentRuntimeService } from './agent-runtime.service';
@@ -71,6 +72,46 @@ export interface ChildRunResult {
 const CHILD_RUN_TIMEOUT_MS = 300_000;
 /** Step ceiling for a child run a strategy starts. */
 const CHILD_RUN_MAX_STEPS = 20;
+/** How often a child that is asleep or held elsewhere is looked at again. */
+const CHILD_POLL_MS = 2_000;
+/** The shortest wait between two looks at a child. */
+const CHILD_MIN_WAIT_MS = 50;
+/** Time past a child's own duration limit it is still waited for: its limit ends it, this is a backstop. */
+const CHILD_WAKE_GRACE_MS = 5_000;
+const CHILD_DONE: AgentRunStatus[] = [AgentRunStatus.COMPLETED, AgentRunStatus.FAILED, AgentRunStatus.CANCELLED, AgentRunStatus.TIMEOUT];
+
+/**
+ * What an explorer's run is asked (explore, extract, patch): the task, as
+ * something to look into and report on, never to carry out. Its tools are
+ * read-only as well (read-only-run.ts); the brief says why.
+ */
+export function explorerBrief(task: string): string {
+  return [
+    'Explore this task and report what you find. Do not carry it out.',
+    'Change nothing: do not edit or create files, commit, push, open pull requests or issues, send messages, or call anything that writes. ' +
+      'Your tools only read. Another model will make the change, working from your report.',
+    'Report the specifics that matter: where things are (files, functions, records, URLs), how they work now, what would need to change and why, ' +
+      'what you tried that did not work, and open questions.',
+    '',
+    'Task:',
+    task.trim() || '(not given)',
+  ].join('\n');
+}
+
+/** What a child that stopped for a person asked: its question, or the calls it held for an approval. */
+export function whatChildAsked(child: Pick<AgentRun, 'steps'> | null | undefined): string | undefined {
+  const steps = Array.isArray(child?.steps) ? child!.steps : [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const out = (steps[i] as any)?.output;
+    if (!out || typeof out !== 'object') continue;
+    if (typeof out.question === 'string' && out.question.trim()) return out.question.trim();
+    if (Array.isArray(out.heldToolCalls) && out.heldToolCalls.length) {
+      return `approval for ${out.heldToolCalls.map((h: any) => h?.tool).filter(Boolean).join(', ')}`;
+    }
+    if (typeof out.reason === 'string' && out.reason.trim() && (out.status === 'waiting_input' || out.status === 'waiting_approval')) return out.reason.trim();
+  }
+  return undefined;
+}
 
 const asText = (value: unknown): string =>
   typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
@@ -219,7 +260,17 @@ export class AutonomousStrategyRunner {
   constructor(
     private readonly s: AgentRuntimeService,
     private readonly verifier: AgentVerifierHelper,
+    /** How a child run is waited on: the clock and the poll interval (tests set both). */
+    private readonly waiting: { sleep?: (ms: number) => Promise<void>; pollMs?: number } = {},
   ) {}
+
+  private get pollMs(): number {
+    return this.waiting.pollMs ?? CHILD_POLL_MS;
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return this.waiting.sleep ? this.waiting.sleep(ms) : new Promise((resolve) => setTimeout(resolve, ms));
+  }
 
   /**
    * One call by a model role, charged to the run and the role. Never
@@ -452,7 +503,9 @@ export class AutonomousStrategyRunner {
     const share = childBudget(run, limits, explorers.length);
     const found = await Promise.all(
       explorers.map(async (explorer) => {
-        const child = await this.runChild(run, explorer, agentId, task, limits, { actAs: explorer.key }, share);
+        // An explorer looks and reports: the brief says so, and its run holds
+        // only tools that read (read-only-run.ts). Only the patch phase writes.
+        const child = await this.runChild(run, explorer, agentId, explorerBrief(task), limits, { actAs: explorer.key, readOnly: true }, share);
         this.record(
           run,
           explorer,
@@ -539,6 +592,14 @@ export class AutonomousStrategyRunner {
    * role. The child may spend only what is left of this run's cap, in the
    * currencies this run has a limit for (childBudget); `budget` is a share
    * of that worked out by the caller.
+   *
+   * The child is driven here, step by step, until it ends (driveChild):
+   * through its sleeps too (a hosted machine waking), up to its time limit.
+   * One that stops for a person (input, an approval) is surfaced as
+   * `waiting_input` / `waiting_approval` with what it asked, and cancelled:
+   * it cannot go on without its parent's person, and it never outlives
+   * this call. Its events go on this run's stream while it runs
+   * (child-runs.ts).
    */
   private async runChild(
     run: AgentRun,
@@ -551,6 +612,8 @@ export class AutonomousStrategyRunner {
   ): Promise<ChildRunResult> {
     const startedAt = Date.now();
     let childRunId: string | undefined;
+    let stopForwarding: (() => void) | undefined;
+    let settled = false;
     try {
       // The child gets what is left of this run's time, and at most the
       // strategy's own ceiling, as its duration limit.
@@ -571,13 +634,32 @@ export class AutonomousStrategyRunner {
         ...(metadata ? { metadata } : {}),
       });
       childRunId = child.id;
-      // Every step either advances the run or ends it, and the child's own
-      // limits end it at the latest by maxSteps; the bound is a backstop.
-      let result: 'continue' | 'done' | 'waiting' | 'held' = 'continue';
-      for (let i = 0; result === 'continue' && i <= CHILD_RUN_MAX_STEPS + 1; i++) {
-        result = await this.s.processStep(child.id);
+      const tag = childTag(role as TeamRole & { model?: string }, child.id);
+      stopForwarding = this.s.forwardChildEvents?.(child.id, run.id, tag);
+      this.emit(run.id, 'child.started', { child: tag });
+
+      const driven = await this.driveChild(run, child.id, startedAt + maxDurationMs + CHILD_WAKE_GRACE_MS);
+      let done = driven.row;
+      let error: string | undefined;
+      let status = done?.status ?? 'unknown';
+      if (driven.why === 'person') {
+        // Surfaced to the parent, in words its model can act on.
+        const asked = whatChildAsked(done);
+        status = done!.status;
+        error = `${role.name} stopped to ${status === AgentRunStatus.WAITING_APPROVAL ? 'wait for an approval' : 'ask a question'}${asked ? `: ${asked}` : ''}. Ask the person yourself if it matters.`;
+        this.emit(run.id, 'child.waiting', { child: tag, status, ...(asked ? { question: asked } : {}) });
+        await this.s.endChildRun?.(child.id, `Stopped: it needed a person, and ${role.name} runs for another run, which was told instead.`);
+      } else if (driven.why === 'timeout') {
+        status = 'timeout';
+        error = `${role.name} did not finish within ${Math.round((Date.now() - startedAt) / 1000)}s.`;
+        await this.s.endChildRun?.(child.id, `Stopped: it did not finish in the time its parent run could wait.`);
+      } else if (driven.why === 'parent_ended') {
+        status = 'cancelled';
+        error = 'The run that started it ended first.';
+        await this.s.endChildRun?.(child.id, PARENT_ENDED_ERROR);
       }
-      const done = await this.s.runRepository.findOne({ where: { id: child.id } });
+      if (driven.why !== 'ended') done = (await this.s.runRepository.findOne({ where: { id: child.id } })) ?? done;
+      settled = true;
       // The child's own row is its spend, committed by its own steps; it
       // is added here once, to this run, in this step's commit.
       const costs = costsOf(done);
@@ -585,7 +667,8 @@ export class AutonomousStrategyRunner {
       addSpend(run, costs);
       run.totalTokens += tokens;
       chargeRole(run, role, costs, tokens);
-      const status = done?.status ?? 'unknown';
+      error = error ?? done?.error ?? undefined;
+      this.emit(run.id, 'child.ended', { child: tag, status, ...(error ? { error } : {}) });
       return {
         childRunId,
         status,
@@ -594,7 +677,7 @@ export class AutonomousStrategyRunner {
         costs,
         tokens,
         duration: Date.now() - startedAt,
-        ...(done?.error ? { error: done.error } : {}),
+        ...(error ? { error } : {}),
       };
     } catch (err: any) {
       chargeRole(run, role, 0, 0);
@@ -607,7 +690,62 @@ export class AutonomousStrategyRunner {
         duration: Date.now() - startedAt,
         error: err?.message ?? String(err),
       };
+    } finally {
+      stopForwarding?.();
+      // Whatever went wrong here, the child does not go on without us.
+      if (childRunId && !settled) {
+        await Promise.resolve(this.s.endChildRun?.(childRunId, PARENT_ENDED_ERROR)).catch(() => undefined);
+      }
     }
+  }
+
+  /**
+   * Step a child run until it ends, stops for a person, outlives
+   * `deadline`, or this run ends. A step that leaves the child asleep (the
+   * wait tool, a hosted machine still starting) or that another worker
+   * holds (its queued wake) is waited out: until its `nextWakeAt`, polled at
+   * most every CHILD_POLL_MS, and the parent is looked at each time.
+   */
+  private async driveChild(
+    run: AgentRun,
+    childRunId: string,
+    deadline: number,
+  ): Promise<{ why: 'ended' | 'person' | 'timeout' | 'parent_ended'; row: AgentRun | null }> {
+    // Every step either advances the run or ends it, and the child's own
+    // limits end it at the latest by maxSteps; the count is a backstop.
+    let advanced = 0;
+    for (;;) {
+      const outcome = await this.s.processStep(childRunId);
+      if (outcome === 'continue') {
+        if (++advanced <= CHILD_RUN_MAX_STEPS + 1) continue;
+      }
+      const row = await this.s.runRepository.findOne({ where: { id: childRunId } });
+      if (!row || CHILD_DONE.includes(row.status as AgentRunStatus)) return { why: 'ended', row };
+      // Past the backstop and still going: given up on like one out of time, and cancelled.
+      if (outcome === 'continue') return { why: 'timeout', row };
+      if (row.status === AgentRunStatus.WAITING_INPUT || row.status === AgentRunStatus.WAITING_APPROVAL) return { why: 'person', row };
+      const now = Date.now();
+      if (now >= deadline) return { why: 'timeout', row };
+      if (await this.parentEnded(run.id)) return { why: 'parent_ended', row };
+      const wakeAt = row.status === AgentRunStatus.SLEEPING && row.nextWakeAt ? new Date(row.nextWakeAt).getTime() : now + this.pollMs;
+      await this.sleep(Math.max(CHILD_MIN_WAIT_MS, Math.min(wakeAt - now, this.pollMs, deadline - now)));
+    }
+  }
+
+  /** An event on this run's stream about a child; a stream that cannot take it never fails the child. */
+  private emit(runId: string, type: string, data: Record<string, any>): void {
+    try {
+      this.s.emitEvent?.(runId, type, data);
+    } catch {
+      // The stream is for watching; the run goes on without it.
+    }
+  }
+
+  /** Whether this run ended (cancelled, failed by a limit) while it waited on a child. */
+  private async parentEnded(runId: string): Promise<boolean> {
+    if (!runId) return false;
+    const row = await this.s.runRepository.findOne({ where: { id: runId }, select: { id: true, status: true } as any });
+    return !!row && CHILD_DONE.includes(row.status as AgentRunStatus);
   }
 
   /** Append a step this role made. */

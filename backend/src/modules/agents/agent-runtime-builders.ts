@@ -290,8 +290,11 @@ export class AgentRuntimeBuilders {
 
     // Built-in tools
     defs.push(BUILT_IN_TOOLS.wait);
-    defs.push(BUILT_IN_TOOLS.ask_user);
-    defs.push(BUILT_IN_TOOLS.request_approval);
+    // A read-only run (an explorer's, read-only-run.ts) has no person to ask.
+    if (!agent.agentConfig?.readOnly) {
+      defs.push(BUILT_IN_TOOLS.ask_user);
+      defs.push(BUILT_IN_TOOLS.request_approval);
+    }
     if (agent.memoryConfig?.enabled) {
       defs.push({ ...BUILT_IN_TOOLS.store_memory, description: storeMemoryDescription(agent) });
       defs.push(BUILT_IN_TOOLS.recall_memory);

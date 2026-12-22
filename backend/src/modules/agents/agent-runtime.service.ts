@@ -1,11 +1,12 @@
-import { Injectable, Logger, NotFoundException, BadRequestException, Inject, Optional, forwardRef, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException, Inject, Optional, forwardRef, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { RunTracePrivacyService } from './run-trace-privacy.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Workspace } from '../../entities/workspace.entity';
 import { HostedModelCall } from '../../entities/hosted-model-call.entity';
 import { releaseRunWorkspaces } from '../workspace/run-end-release';
-import { notDone, writeRun } from './run-event-writer';
+import { notDone, onRunWritten, writeRun } from './run-event-writer';
+import { ChildTag, PARENT_ENDED_ERROR, cancelLiveChildren, runEndedBy } from './child-runs';
 import { serveRunFromLog, serveRunsFromLog } from './run-log-source';
 import { linkSubAgentSteps } from './sub-agent-steps';
 import type { StepOutcome } from './run-lease';
@@ -158,10 +159,22 @@ export const AGENT_RUN_LIST_COLUMNS = {
   updatedAt: true,
 } as const;
 @Injectable()
-export class AgentRuntimeService implements OnModuleInit {
+export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
   readonly logger = new Logger(AgentRuntimeService.name);
+  private stopWatchingRunEnds?: () => void;
+
+  onModuleDestroy(): void {
+    this.stopWatchingRunEnds?.();
+    this.stopWatchingRunEnds = undefined;
+  }
 
   onModuleInit(): void {
+    // A child never outlives its parent (child-runs.ts): a run that ends
+    // cancels its children still going, and each of those its own.
+    this.stopWatchingRunEnds = onRunWritten((written) => {
+      if (!runEndedBy(written)) return;
+      return this.cancelChildrenOf(written.after.id).then(() => undefined);
+    });
     // Wire the emitter cleanup hook so terminal events flush
     // collaboration-temp agents tied to the run.
     this.events.setCleanupHook((runId) => this.misc.cleanupTemporaryAgents(runId));
@@ -667,6 +680,41 @@ export class AgentRuntimeService implements OnModuleInit {
     // Specialists' steps of runs from before they named their run (sub-agent-steps.ts).
     const data = await linkSubAgentSteps(served, { runs: this.runRepository, agents: this.agentRepository });
     return { data, total, page: currentPage, limit: take, totalPages: Math.ceil(total / take) };
+  }
+
+  /**
+   * Cancel the children of a run still going (child-runs.ts). Called when
+   * the run ends; each child cancelled ends too, so its own children follow.
+   * Never throws: the parent's end stands whatever happens here.
+   */
+  async cancelChildrenOf(parentRunId: string, reason = PARENT_ENDED_ERROR): Promise<string[]> {
+    try {
+      return await cancelLiveChildren(this.runRepository, parentRunId, (id) => this.endChildRun(id, reason));
+    } catch (err: any) {
+      this.logger.warn(`Could not cancel the child runs of run ${parentRunId}: ${err?.message ?? err}`);
+      return [];
+    }
+  }
+
+  /**
+   * End a child run as cancelled, with `reason` as its error: a child whose
+   * parent ended, gave up waiting for it, or needs a person it cannot ask.
+   * Only a run still going; one that ended keeps its ending. Its
+   * workspaces and pending approvals are let go like any cancelled run's.
+   * Returns whether it was cancelled here.
+   */
+  async endChildRun(childRunId: string, reason: string): Promise<boolean> {
+    const ended = await writeRun(this.runRepository, { id: childRunId, status: notDone() }, { status: AgentRunStatus.CANCELLED, error: reason });
+    if (!ended) return false;
+    await releaseRunWorkspaces(this.workspaceRepository, childRunId, this.runRepository);
+    await this.closeApprovalsOfCancelledRun(childRunId, ended.organizationId);
+    this.emitEvent(childRunId, 'run.cancelled', { reason });
+    return true;
+  }
+
+  /** Forward a child run's events to its parent's stream until the returned function is called (child-runs.ts). */
+  forwardChildEvents(childRunId: string, parentRunId: string, tag: ChildTag): () => void {
+    return this.events.forwardChildEvents(childRunId, parentRunId, tag);
   }
 
   /**

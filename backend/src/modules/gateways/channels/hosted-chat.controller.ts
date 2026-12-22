@@ -444,6 +444,8 @@ export class HostedChatController {
         // The files the message came with, by reference (attached-files.ts).
         ...(sent.parts.length ? { attachments: sent.parts } : {}),
         metadata: {
+          // Where the run came from, for the run page's "Started from".
+          source: 'web_chat',
           // Whether this product lets visitor conversations feed shared
           // memory; the runtime's auto-save policy reads it off the run.
           visitorMemory: hostedChatConfigFrom(gateway.configuration).visitorMemory,

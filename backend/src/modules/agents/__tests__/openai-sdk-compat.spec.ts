@@ -99,8 +99,35 @@ describe('the official openai SDK against /v1', () => {
       }
     });
 
-    it('hands the agent the whole conversation, system instruction included, not just the last line', async () => {
+    it('hands the agent the whole conversation, not just the last line, and sets the client system prompt aside', async () => {
       await ask('ignored', {
+        messages: [
+          { role: 'system', content: 'You are an AI agent running in OpenCode. Tools: bash, edit...' },
+          { role: 'user', content: 'What is 2+2?' },
+          { role: 'assistant', content: 'Four.' },
+          { role: 'user', content: [{ type: 'text', text: 'And 3+3?' }] },
+        ],
+      });
+
+      const prompt = llm.calls[0].request.messages.find((msg: any) => msg.role === 'user').content;
+      expect(prompt).toBe('[user]\nWhat is 2+2?\n\n[assistant]\nFour.\n\n[user]\nAnd 3+3?');
+      expect(JSON.stringify(llm.calls[0].request)).not.toContain('running in OpenCode');
+    });
+
+    it('a single question under a harness system prompt reaches the agent as the question alone', async () => {
+      await ask('ignored', {
+        messages: [
+          { role: 'system', content: 'You are an AI agent running in OpenCode.' },
+          { role: 'user', content: 'What changed in v2?' },
+        ],
+      });
+      const prompt = llm.calls[0].request.messages.find((msg: any) => msg.role === 'user').content;
+      expect(prompt).toBe('What changed in v2?');
+    });
+
+    it('keeps the client system prompt with x-almyty-keep-client-system: 1', async () => {
+      await client('member', { defaultHeaders: { 'x-almyty-keep-client-system': '1' } }).chat.completions.create({
+        model: `agent:${ID.echo}`,
         messages: [
           { role: 'system', content: 'Answer in French.' },
           { role: 'user', content: 'What is 2+2?' },
@@ -532,6 +559,25 @@ describe('the official openai SDK against /v1', () => {
     it('does not ask a non-streaming run for the extra answer call', async () => {
       await ask('plan a trip', { model: `agent:${ID.auto}` });
       expect(runtime.started[0].options.metadata?.composeFinalAnswer).toBeUndefined();
+    });
+
+    it('records where the run came from: the protocol, the client and what became of its system prompt', async () => {
+      await client('member', { defaultHeaders: { 'User-Agent': 'opencode/1.0.120 ai-sdk/provider-utils/3.0' } }).chat.completions.create({
+        model: `agent:${ID.auto}`,
+        messages: [
+          { role: 'system', content: 'You are an AI agent running in OpenCode.' },
+          { role: 'user', content: 'plan a trip' },
+        ],
+      });
+      // The run's input is the question, not "[system] You are an AI agent running in OpenCode...".
+      expect(runtime.started[0].input).toBe('plan a trip');
+      expect(runtime.started[0].options.metadata).toMatchObject({
+        source: 'openai_compat',
+        client: { name: 'OpenCode', userAgent: expect.stringContaining('opencode/1.0.120') },
+        clientSystem: 'dropped',
+        clientSystemChars: 'You are an AI agent running in OpenCode.'.length,
+        question: 'plan a trip',
+      });
     });
   });
 });

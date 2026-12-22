@@ -15,7 +15,7 @@ describe('an amount reads in its own currency', () => {
   it('formats EUR and CHF with their own signs', () => {
     expect(formatCost(2.5, { currency: 'EUR' })).toBe('€2.50')
     expect(formatCost(2.5, { currency: 'CHF' })).toMatch(/^CHF\s?2\.50$/)
-    expect(formatCost(0.001, { currency: 'EUR' })).toBe('<€0.01')
+    expect(formatCost(0.001, { currency: 'EUR' })).toBe('€0.001')
     expect(formatCost(2.5)).toBe('$2.50')
   })
 

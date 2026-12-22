@@ -36,6 +36,8 @@ import { CompatRateLimiter } from './compat-rate-limit.helper';
 import {
   CLIENT_TOOLS_IGNORED_HEADER,
   clientToolsIgnored,
+  compatRunMetadata,
+  keepsClientSystem,
   renderConversation,
   unsupportedAnthropicField,
   withSamplingOverrides,
@@ -174,10 +176,10 @@ export class AgentAnthropicCompatController {
 
       await touchCompatKeyLastUsed(this.apiKeys, apiKey);
 
-      const input = this.toAgentInput(internal);
-      if (internal.stream) return this.stream(agent, input, apiKey, body.model, req, res, ignoredTools);
+      const { input, runMetadata } = this.toAgentInput(internal, req?.headers as any);
+      if (internal.stream) return this.stream(agent, input, apiKey, body.model, req, res, ignoredTools, runMetadata);
 
-      const outcome = await this.invoker.invoke(agent, input, apiKey, { protocol: 'anthropic_messages' });
+      const outcome = await this.invoker.invoke(agent, input, apiKey, { protocol: 'anthropic_messages', runMetadata });
       res.setHeader(USAGE_SPLIT_HEADER, outcome.split);
       if (!outcome.ok) {
         const failure = ANTHROPIC_FAILURE[outcome.failure];
@@ -214,7 +216,16 @@ export class AgentAnthropicCompatController {
    * and message_stop closes it. A run that fails after the headers went out
    * ends with an `error` event, which the SDK raises.
    */
-  private async stream(agent: Agent, input: Record<string, any>, apiKey: ApiKey, model: string, req: Request, res: Response, clientTools = 0) {
+  private async stream(
+    agent: Agent,
+    input: Record<string, any>,
+    apiKey: ApiKey,
+    model: string,
+    req: Request,
+    res: Response,
+    clientTools = 0,
+    runMetadata?: Record<string, any>,
+  ) {
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -256,6 +267,7 @@ export class AgentAnthropicCompatController {
       const outcome = await this.invoker.invoke(agent, input, apiKey, {
         protocol: 'anthropic_messages',
         signal: abort.signal,
+        runMetadata,
         onDelta: (text) => send('content_block_delta', { index: 0, delta: { type: 'text_delta', text } }),
       });
       if (!clientAlive) return;
@@ -298,18 +310,30 @@ export class AgentAnthropicCompatController {
    * `/v1/messages` is stateless: the `messages` array IS the conversation and
    * an Anthropic client resends it whole every turn. An `llm_call` node binds
    * `{{input.message}}`, so anything not in `message` reaches no model;
-   * renderConversation folds the turns and the `system` prompt into it. The
-   * structured fields stay alongside for a prompt that binds them deliberately.
+   * renderConversation folds the turns into it. The structured fields stay
+   * alongside for a prompt that binds them deliberately.
+   *
+   * The `system` field is set aside unless the request carries
+   * KEEP_CLIENT_SYSTEM_HEADER: Claude Code's system prompt describes Claude
+   * Code's tools, not the agent's, and costs thousands of tokens a call. The
+   * run's metadata says who called and what became of it (compatRunMetadata).
    */
-  private toAgentInput(internal: ReturnType<typeof fromAnthropicRequest>): Record<string, any> {
-    const conversation = renderConversation(internal.messages as any, internal.systemPrompt);
+  private toAgentInput(
+    internal: ReturnType<typeof fromAnthropicRequest>,
+    headers?: Record<string, unknown>,
+  ): { input: Record<string, any>; runMetadata: Record<string, any> } {
+    const dropSystem = !keepsClientSystem(headers);
+    const conversation = renderConversation(internal.messages as any, internal.systemPrompt, { dropSystem });
     return {
-      message: conversation.message,
-      latestMessage: conversation.latestMessage,
-      messages: internal.messages,
-      ...(conversation.systemPrompt ? { systemPrompt: conversation.systemPrompt } : {}),
-      ...(internal.maxTokens ? { maxTokens: internal.maxTokens } : {}),
-      ...(internal.temperature !== undefined ? { temperature: internal.temperature } : {}),
+      input: {
+        message: conversation.message,
+        latestMessage: conversation.latestMessage,
+        messages: internal.messages,
+        ...(conversation.systemPrompt ? { systemPrompt: conversation.systemPrompt } : {}),
+        ...(internal.maxTokens ? { maxTokens: internal.maxTokens } : {}),
+        ...(internal.temperature !== undefined ? { temperature: internal.temperature } : {}),
+      },
+      runMetadata: compatRunMetadata(headers, conversation),
     };
   }
 

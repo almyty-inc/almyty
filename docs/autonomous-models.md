@@ -105,13 +105,26 @@ added with **Add a judge**.
 Experimental, and not claimed to save money (see `docs/strategies.md`).
 
 - The run's first step is the exploration: every explorer is its own run
-  of this agent (`metadata.actAs`), on the explorer's model, with the
-  agent's tools, told to gather rather than answer, in parallel. Each
+  of this agent (`metadata.actAs`), on the explorer's model, in
+  parallel, briefed to explore and report and change nothing. An explorer
+  only reads (`metadata.readOnly`, `read-only-run.ts`): of the agent's
+  tools it holds those whose side-effect class is read, never a runner's
+  `shell.exec` (a runner has no read-only shell), and of the built-ins
+  only `wait`; no memory writes, no agents, no code mode. Only the main
+  role's own loop, the patch, holds tools that write. Each
   child run gets an equal share of the parent's remaining budget and at
   most five minutes, and is driven step by step by the worker running its
   parent (`startRun(..., { inline: true })`) rather than queued, so a
   parent never holds the only worker while its child waits behind it. The
   same goes for an agent panelist's or teammate's run.
+- A child that sleeps (a hosted machine waking) is waited out until its
+  wake time, up to its own time limit; one that stops for a person is
+  cancelled and what it asked goes back to the parent. A child never
+  outlives its parent: when a run ends, however it ends, its children still
+  going are cancelled, and theirs (`child-runs.ts`). A child's tool calls
+  and steps are forwarded to its parent's event stream tagged with the
+  role (`child`: run id, role, label such as "Explorer 1 · deepseek-chat");
+  tool events keep their names, the rest arrive as `child.<type>`.
 - The summariser compresses their findings into the `extract_context`
   brief (same instruction, same strict parse). A brief that does not
   validate fails the run with `EXTRACTED_CONTEXT_INVALID` rather than
