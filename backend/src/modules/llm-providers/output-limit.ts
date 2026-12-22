@@ -144,7 +144,7 @@ export function outputCapFromError(error: unknown): number | null {
     .slice(0, 4000);
   const patterns = [
     /max_(?:completion_|output_)?tokens[^.]{0,80}?too large[\s\S]{0,200}?at most ([\d,]+)\s*(?:completion |output )?tokens/i,
-    /max_(?:completion_|output_)?tokens\s*:?\s*[\d,]+\s*>\s*([\d,]+),?\s*which is the maximum allowed number of output tokens/i,
+    /max_(?:completion_|output_)?tokens:? ?[\d,]+ ?> ?([\d,]+),? which is the maximum allowed number of output tokens/i,
   ];
   for (const re of patterns) {
     const m = re.exec(text);

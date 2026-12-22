@@ -369,6 +369,9 @@ export function evidenceSources(evidence: string, now: Date): string {
   return `${evidence ?? ''}\n\nRUN DATE:\n${runDateLines(now)}`;
 }
 
+/** Quote marks a checker puts around what it quotes. */
+const QUOTES = '"\'“”‘’';
+
 /** Words that carry no fact of their own in an evidence piece. */
 const FILLER = new Set(['that', 'this', 'with', 'from', 'were', 'have', 'which', 'says', 'said', 'states', 'stated', 'shows', 'show', 'there', 'their', 'than', 'then', 'into', 'only', 'also']);
 
@@ -380,7 +383,10 @@ const FILLER = new Set(['that', 'this', 'with', 'from', 'were', 'have', 'which',
  * 2026"). A piece without a date must be copied.
  */
 function pieceIn(piece: string, sources: string): boolean {
-  const p = piece.replace(/^["'“‘\s]+|["'”’\s]+$/g, '');
+  let p = piece.trim();
+  // Quotes around a piece are the checker's, not the source's.
+  while (p && QUOTES.includes(p[0])) p = p.slice(1).trim();
+  while (p && QUOTES.includes(p[p.length - 1])) p = p.slice(0, -1).trim();
   if (loose(p).length < 3) return true;
   if (loose(sources).includes(loose(p)) || looseData(sources).includes(looseData(p))) return true;
   // "KB-150: full refund within 30 days": a label the sources hold, and a passage of them after it.
