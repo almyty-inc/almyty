@@ -243,7 +243,7 @@ if (!SKIP) useIsolatedSchema(SCHEMA);
       expect.any(String), // userId
       'Hello agent',
       // The run carries the API key owner as its principal (team scope).
-      { conversationId: undefined, principal: expect.objectContaining({ kind: 'user', source: 'api_key' }) },
+      { conversationId: undefined, principal: expect.objectContaining({ kind: 'user', source: 'api_key' }), metadata: { source: 'api' } },
     );
   });
 
@@ -267,7 +267,7 @@ if (!SKIP) useIsolatedSchema(SCHEMA);
       org.id,
       expect.any(String),
       'Follow-up',
-      { conversationId: 'conv-existing', principal: expect.objectContaining({ kind: 'user', source: 'api_key' }) },
+      { conversationId: 'conv-existing', principal: expect.objectContaining({ kind: 'user', source: 'api_key' }), metadata: { source: 'api' } },
     );
   });
 
