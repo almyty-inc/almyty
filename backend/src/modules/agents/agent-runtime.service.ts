@@ -495,10 +495,11 @@ export class AgentRuntimeService implements OnModuleInit {
     };
     // With the time zone it was asked in (the browser's, a schedule's, its
     // parent's): its steps are told the date on that clock (run-clock.ts).
-    const runMetadata = withAskedTimeZone({
-      ...(options?.metadata ?? {}),
+    const runMetadata = {
+      ...withAskedTimeZone(options?.metadata),
+      // The tools its caller runs (client-tools.ts), offered with the agent's own.
       ...(options?.clientTools?.length ? { clientTools: options.clientTools } : {}),
-    });
+    };
     const run = this.runRepository.create({
       agentId,
       organizationId,

@@ -763,6 +763,9 @@ export class AlmytyAcpAgent {
             await this.runClientTool(session, runId, data, handledCalls, announced, signal, say);
             continue;
           }
+          // An editor call's end was already shown, as the editor saw it (a
+          // failed command included); the run's own echo of it is not.
+          if (event.event === 'tool.result' && handledCalls.has(String(data.toolCallId ?? ''))) continue;
           if (event.event === 'tool.started' && data.tool === 'ask_user') {
             const q = (data.params ?? data.parameters ?? data.arguments)?.question;
             if (typeof q === 'string' && q) question = q;
