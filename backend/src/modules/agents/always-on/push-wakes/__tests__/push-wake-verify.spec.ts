@@ -156,3 +156,64 @@ describe('header checks and ignored pushes', () => {
     expect(ignored(spec, { headers: { 'x-goog-resource-state': 'exists' }, rawBody: '' }, t)).toBe(false);
   });
 });
+
+describe('body field checks', () => {
+  const spec = checkSpec({
+    verification: { method: 'hmac', headerName: 'X-Hub-Signature-256', algorithm: 'sha256', encoding: 'hex', prefix: 'sha256=', signedContent: '{{body}}' },
+    checks: [
+      { header: 'X-GitHub-Event', oneOf: ['issues'] },
+      { field: 'action', oneOf: ['opened', 'reopened'] },
+    ],
+    ignore: [{ field: 'sender.type', oneOf: ['Bot'] }],
+    summary: 'x',
+  });
+  const t = ctx('s').templateContext;
+  const push = (action: string | undefined, extra: Record<string, unknown> = {}) => ({
+    headers: { 'x-github-event': 'issues' },
+    rawBody: JSON.stringify({ ...(action ? { action } : {}), issue: { number: 3, state: 'open' }, sender: { login: 'ana', type: 'User' }, ...extra }),
+  });
+
+  it('keeps the field rule as written and lower-cases only headers', () => {
+    expect(spec.checks).toEqual([
+      { header: 'x-github-event', oneOf: ['issues'] },
+      { field: 'action', oneOf: ['opened', 'reopened'] },
+    ]);
+  });
+
+  it('passes opened and reopened, and fails labeled, edited and a body without the field', () => {
+    expect(failedRule(spec.checks, push('opened'), t)).toBeNull();
+    expect(failedRule(spec.checks, push('reopened'), t)).toBeNull();
+    expect(failedRule(spec.checks, push('labeled'), t)).toEqual({ field: 'action', oneOf: ['opened', 'reopened'] });
+    expect(failedRule(spec.checks, push('edited'), t)?.field).toBe('action');
+    expect(failedRule(spec.checks, push(undefined), t)?.field).toBe('action');
+    expect(failedRule(spec.checks, { headers: { 'x-github-event': 'issues' }, rawBody: 'not json' }, t)?.field).toBe('action');
+  });
+
+  it('reads nested fields, numbers and booleans as text, and a form-encoded payload', () => {
+    const nested = checkSpec({
+      verification: { method: 'shared_token', headerName: 'x-token', generated: true },
+      checks: [{ field: 'issue.number', oneOf: ['3'] }, { field: 'pull_request.merged', oneOf: ['true'] }],
+      summary: 'x',
+    });
+    const body = { issue: { number: 3 }, pull_request: { merged: true } };
+    expect(failedRule(nested.checks, { headers: {}, rawBody: JSON.stringify(body) }, t)).toBeNull();
+    const form = `payload=${encodeURIComponent(JSON.stringify(body))}`;
+    expect(failedRule(nested.checks, { headers: {}, rawBody: form }, t)).toBeNull();
+    // An object at the path is not a value.
+    const objectAt = checkSpec({ verification: { method: 'shared_token', headerName: 'x-token', generated: true }, checks: [{ field: 'issue', oneOf: ['[object Object]'] }], summary: 'x' });
+    expect(failedRule(objectAt.checks, { headers: {}, rawBody: JSON.stringify(body) }, t)).not.toBeNull();
+  });
+
+  it('ignores a push by a body field', () => {
+    expect(ignored(spec, push('opened', { sender: { login: 'the-bot', type: 'Bot' } }), t)).toBe(true);
+    expect(ignored(spec, push('opened'), t)).toBe(false);
+  });
+
+  it('refuses a rule with both or neither of header and field, or a field that is not a plain path', () => {
+    const base = { verification: { method: 'shared_token', headerName: 'x-token', generated: true }, summary: 'x' };
+    expect(() => checkSpec({ ...base, checks: [{ header: 'x-a', field: 'action', oneOf: ['a'] }] })).toThrow(/either a header or a body field/);
+    expect(() => checkSpec({ ...base, checks: [{ oneOf: ['a'] }] })).toThrow(/either a header or a body field/);
+    expect(() => checkSpec({ ...base, checks: [{ field: 'items[*].id', oneOf: ['a'] }] })).toThrow(/not a body field/);
+    expect(() => checkSpec({ ...base, checks: [{ field: 'action', oneOf: [] }] })).toThrow(/values it accepts/);
+  });
+});

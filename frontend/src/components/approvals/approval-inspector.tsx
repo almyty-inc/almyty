@@ -22,7 +22,7 @@ import { cn, formatDateTime, formatRelativeTime, pluralized } from '@/lib/utils'
 import { useNotifications } from '@/store/app'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { emailPreviewOf } from '@/lib/email-preview'
-import { actionDetailsOf, policyStepOf, withoutInternalFields } from '@/lib/approval-summary'
+import { actionDetailsOf, callTitle, isLongValue, policyStepOf, withoutInternalFields, type ActionDetail } from '@/lib/approval-summary'
 import { ChangeSetView } from '@/components/approvals/change-set-view'
 import type { ChangeSetEntry } from '@/types'
 
@@ -80,6 +80,53 @@ export function decisionMessage(row: Pick<ApprovalRequest, 'payload'>, intent: '
   return intent === 'approve'
     ? 'The run resumes where it paused, with this approval as the answer to its request.'
     : 'The run is cancelled for good; it cannot be resumed.'
+}
+
+/**
+ * One argument of the call. A short value (an id, a name, a date) sits
+ * compact on the right; text (a comment body, a message) reads below its
+ * label, left-aligned in the normal font with its line breaks kept; a list
+ * of objects is a numbered list, each item with its own fields.
+ */
+function DetailRow({ detail, nested = false }: { detail: ActionDetail; nested?: boolean }) {
+  if (detail.items) {
+    return (
+      <div className={cn('space-y-2', nested ? 'py-1.5' : 'py-2.5')} data-testid="approval-detail-list">
+        <dt className="text-muted-foreground">
+          {detail.label} <span className="text-xs">({detail.value})</span>
+        </dt>
+        <dd>
+          <ol className="space-y-2">
+            {detail.items.map((rows, i) => (
+              <li key={i} className="rounded-lg border bg-surround px-3 py-1" aria-label={`Item ${i + 1}`}>
+                <dl className="divide-y">
+                  {rows.map((r) => (
+                    <DetailRow key={r.label} detail={r} nested />
+                  ))}
+                </dl>
+              </li>
+            ))}
+          </ol>
+        </dd>
+      </div>
+    )
+  }
+  if (isLongValue(detail.value)) {
+    return (
+      <div className={cn('space-y-1', nested ? 'py-1.5' : 'py-2.5')}>
+        <dt className="text-muted-foreground">{detail.label}</dt>
+        <dd className="min-w-0 whitespace-pre-wrap break-words text-left text-sm" data-testid="approval-detail-text">
+          {detail.value}
+        </dd>
+      </div>
+    )
+  }
+  return (
+    <div className={cn('flex flex-wrap justify-between gap-x-4 gap-y-1', nested ? 'py-1.5' : 'py-2.5')}>
+      <dt className="text-muted-foreground">{detail.label}</dt>
+      <dd className="min-w-0 break-words text-right font-mono text-[0.8125rem]">{detail.value}</dd>
+    </div>
+  )
 }
 
 interface ApprovalInspectorProps {
@@ -161,7 +208,7 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
 
       <p className={cn('mt-4 text-foreground', compact ? 'text-sm' : 'text-base')}>{row.reason}</p>
       {row.payload?.tool && (row.agentId || compact) && (
-        <p className="mt-2 font-mono text-[0.8125rem] font-semibold text-selection-foreground [overflow-wrap:anywhere]">{row.payload.tool}</p>
+        <p className="mt-2 text-sm font-semibold text-selection-foreground [overflow-wrap:anywhere]" data-testid="approval-call-title">{callTitle(row.payload) ?? row.payload.tool}</p>
       )}
 
       <div className="mt-4 space-y-3 text-sm">
@@ -206,10 +253,7 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
               <p className="text-xs font-semibold text-muted-foreground">What it will do</p>
               <dl className="mt-1 divide-y border-y">
                 {details.map((d) => (
-                  <div key={d.label} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2.5">
-                    <dt className="text-muted-foreground">{d.label}</dt>
-                    <dd className="min-w-0 whitespace-pre-wrap break-words text-right font-mono text-[0.8125rem]">{d.value}</dd>
-                  </div>
+                  <DetailRow key={d.label} detail={d} />
                 ))}
               </dl>
             </div>

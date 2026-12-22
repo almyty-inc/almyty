@@ -89,3 +89,17 @@ describe('generated tools carry the display name; the machine name is untouched'
     expect(tool.metadata?.displayName).toBe('Get company by id');
   });
 });
+
+/**
+ * GitHub's operations have ids like `issues/get` and an always-on trial
+ * listed them as "Github issues issues get". The slash parts an area from
+ * the action, as a dot does.
+ */
+describe('tool names from slash-separated operationIds', () => {
+  it('reads issues/get, issues/create-comment, issues/add-labels and issues/list-for-repo', () => {
+    expect(toolDisplayName({ name: 'issues/get', operationId: 'issues/get', method: 'GET', endpoint: '/repos/{owner}/{repo}/issues/{issue_number}' })).toBe('Get issue');
+    expect(toolDisplayName({ name: 'issues/create-comment', operationId: 'issues/create-comment', method: 'POST' })).toBe('Create comment');
+    expect(toolDisplayName({ name: 'issues/add-labels', operationId: 'issues/add-labels', method: 'POST' })).toBe('Add labels');
+    expect(toolDisplayName({ name: 'issues/list-for-repo', operationId: 'issues/list-for-repo', method: 'GET' })).toBe('List issues for repo');
+  });
+});

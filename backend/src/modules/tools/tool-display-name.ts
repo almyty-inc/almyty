@@ -47,10 +47,12 @@ function isSummary(name: string, operationId?: string | null): boolean {
   return /\s/.test(name);
 }
 
-/** An operationId that reads as words once split: no path, no braces. */
+/** An operationId that reads as words once split: no path, no braces. One slash parts an area from the action (GitHub's `issues/get`). */
 function isWordlike(operationId: string): boolean {
-  return /^[A-Za-z][A-Za-z0-9_.\-]*$/.test(operationId);
+  return /^[A-Za-z][A-Za-z0-9_.\-]*$/.test(operationId) || /^[A-Za-z][A-Za-z0-9_]*(-[A-Za-z0-9_]+)*\/[A-Za-z][A-Za-z0-9_-]*$/.test(operationId);
 }
+
+const PREPOSITIONS = new Set(['for', 'by', 'in', 'on', 'from', 'with', 'of', 'to']);
 
 /** `v3`, `v1.0`, `api` and empty segments say nothing about the operation. */
 function isNoise(segment: string): boolean {
@@ -139,13 +141,18 @@ export function toolDisplayName(operation: OperationNaming): string | null {
   }
   const operationId = (operation.operationId ?? '').trim();
   if (operationId && isWordlike(operationId)) {
-    const parts = operationId.split('.').filter(Boolean);
+    const parts = operationId.split(/[./]/).filter(Boolean);
     let last = parts.pop() ?? '';
     while (/\d$/.test(last)) last = last.slice(0, -1);
     if (parts.length > 0) {
-      // Microsoft Graph's `drives.items.ListChildren`: the last part is the
-      // action ("List children"); the parts before it are its area.
-      if (words(last).split(' ').length >= 2) return sentence(words(last));
+      const action = words(last).split(' ');
+      // GitHub's `issues/list-for-repo`: a verb and how, with the resource
+      // the area names put between them, "List issues for repo".
+      if (action.length >= 2 && PREPOSITIONS.has(action[1])) return sentence([action[0], words(parts[parts.length - 1]), ...action.slice(1)].join(' '));
+      // Microsoft Graph's `drives.items.ListChildren`, GitHub's
+      // `issues/create-comment`: the last part is the action ("Create
+      // comment"); the parts before it are its area.
+      if (action.length >= 2) return sentence(words(last));
       // Google's `gmail.users.messages.send`: a verb after the resource it
       // acts on, "Send message". A list or a watch is of many: "Watch events".
       const verb = words(last);

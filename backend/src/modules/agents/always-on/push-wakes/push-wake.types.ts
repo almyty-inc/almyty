@@ -69,11 +69,23 @@ export interface OidcJwtVerification {
 
 export type PushVerification = SharedValueVerification | HmacVerification | OidcJwtVerification;
 
-/** A header that must hold one of these values (templates); otherwise the push is acknowledged and ignored. */
-export interface PushHeaderRule {
-  header: string;
+/**
+ * A rule a push must pass (checks) or that marks it as one to ignore
+ * (ignore): a header, or a field of the JSON body (a path like `action` or
+ * `issue.state`), that must hold one of these values (templates). One value
+ * is "equals". A push whose body is not JSON has no fields, so a field
+ * check fails and a field ignore never matches.
+ */
+export interface PushRule {
+  /** A header name (lower-cased when saved). Exactly one of header and field. */
+  header?: string;
+  /** A path into the JSON body, e.g. `action` or `pull_request.merged`. */
+  field?: string;
   oneOf: string[];
 }
+
+/** The older name: rules were headers only. */
+export type PushHeaderRule = PushRule;
 
 /** One call to a tool of the wake source's API, named by the operation id its description gives. */
 export interface PushToolCall {
@@ -132,9 +144,10 @@ export interface PushChangesStep extends PushPagedCall {
 /** Everything a push wake does, as data. */
 export interface PushWakeSpec {
   verification: PushVerification;
-  checks?: PushHeaderRule[];
+  /** Every rule must pass, or the push is acknowledged and not acted on (e.g. field action one of opened, reopened). */
+  checks?: PushRule[];
   /** Pushes that are acknowledged and never wake it (a "sync" hello, a heartbeat). */
-  ignore?: PushHeaderRule[];
+  ignore?: PushRule[];
   subscribe?: PushSubscribeStep | null;
   renew?: PushRenewStep | null;
   stop?: PushToolCall | null;
@@ -269,15 +282,22 @@ function paged(value: any, what: string): PushPagedCall {
   };
 }
 
-function headerRules(value: unknown, what: string): PushHeaderRule[] {
+function pushRules(value: unknown, what: string): PushRule[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.length > 10) refuse(`${what} has to be a short list.`);
   return (value as any[]).map((r) => {
-    if (!r || typeof r.header !== 'string' || !HEADER_RE.test(r.header)) refuse(`${what}: each rule needs a header name.`);
-    if (!Array.isArray(r.oneOf) || !r.oneOf.length || r.oneOf.some((v: unknown) => typeof v !== 'string' || v.length > 500)) {
+    if (!r || typeof r !== 'object') refuse(`${what}: each rule needs a header name or a body field.`);
+    const hasHeader = r.header !== undefined && r.header !== null && r.header !== '';
+    const hasField = r.field !== undefined && r.field !== null && r.field !== '';
+    if (hasHeader === hasField) refuse(`${what}: each rule checks either a header or a body field.`);
+    if (hasHeader && (typeof r.header !== 'string' || !HEADER_RE.test(r.header))) refuse(`${what}: "${String(r.header)}" is not a header name.`);
+    if (hasField && (typeof r.field !== 'string' || !PATH_RE.test(r.field) || /[*[\]=]/.test(r.field))) {
+      refuse(`${what}: "${String(r.field)}" is not a body field like action or issue.state.`);
+    }
+    if (!Array.isArray(r.oneOf) || !r.oneOf.length || r.oneOf.length > 20 || r.oneOf.some((v: unknown) => typeof v !== 'string' || v.length > 500)) {
       refuse(`${what}: each rule needs the values it accepts.`);
     }
-    return { header: r.header.toLowerCase(), oneOf: r.oneOf };
+    return hasHeader ? { header: r.header.toLowerCase(), oneOf: r.oneOf } : { field: r.field.trim(), oneOf: r.oneOf };
   });
 }
 
@@ -336,8 +356,8 @@ export function checkSpec(raw: unknown): PushWakeSpec {
   const v = raw as Record<string, any>;
   const spec: PushWakeSpec = {
     verification: verification(v.verification),
-    checks: headerRules(v.checks, 'Checks'),
-    ignore: headerRules(v.ignore, 'Ignored pushes'),
+    checks: pushRules(v.checks, 'Checks'),
+    ignore: pushRules(v.ignore, 'Ignored pushes'),
     subscribe: null,
     renew: null,
     stop: null,

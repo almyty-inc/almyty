@@ -1,3 +1,4 @@
+import { toolDisplayName } from './tool-display-name';
 /**
  * A tool's name for people, the way the dashboard shows it
  * (frontend/src/lib/tool-names.ts): the operation's own summary when the
@@ -9,7 +10,16 @@ export interface NamedTool {
   name: string;
   description?: string | null;
   api?: { name?: string | null } | null;
-  operation?: { name?: string | null; description?: string | null; api?: { name?: string | null } | null } | null;
+  operation?: {
+    name?: string | null;
+    description?: string | null;
+    operationId?: string | null;
+    method?: string | null;
+    endpoint?: string | null;
+    api?: { name?: string | null } | null;
+  } | null;
+  /** `displayName`: the name tool generation chose for people (tool-display-name.ts). */
+  metadata?: { displayName?: string | null; [key: string]: unknown } | null;
 }
 
 /** `value` without any leading or trailing `ch`, with no regex to backtrack. */
@@ -51,10 +61,19 @@ function shortSentence(description: string | null | undefined): string | null {
 }
 
 export function readableToolName(tool: NamedTool): string {
+  // The name tool generation chose for people, as the dashboard reads it first.
+  const chosen = typeof tool.metadata?.displayName === 'string' ? tool.metadata.displayName.trim() : '';
+  if (chosen) return chosen;
   // A summary is a name here, so a sentence's closing full stop goes.
   let summary = tool.operation?.name?.trim();
   while (summary && summary.endsWith('.')) summary = summary.slice(0, -1);
-  if (summary && !looksLikeMachineName(summary) && !/^[A-Z]+ \//.test(summary)) return summary;
+  if (summary && !looksLikeMachineName(summary) && !/^[A-Z]+ \//.test(summary) && !/^[\w-]+(\/[\w-]+)+$/.test(summary)) return summary;
+  // No summary: the operation's id or method and path in words ("Get issue"),
+  // before its description, whose first sentence is often generic text.
+  if (tool.operation && (tool.operation.operationId || tool.operation.endpoint)) {
+    const named = toolDisplayName({ name: tool.operation.name, operationId: tool.operation.operationId, method: tool.operation.method, endpoint: tool.operation.endpoint });
+    if (named && !looksLikeMachineName(named)) return named;
+  }
   // A spec without summaries (Google's, HubSpot's) still describes each
   // operation: "Lists the messages in the user's mailbox."
   const described = shortSentence(tool.operation?.description) ?? shortSentence(tool.description);

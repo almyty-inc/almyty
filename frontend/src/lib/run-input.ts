@@ -32,3 +32,40 @@ function inputText(input: unknown): string {
 export function runInputText(input: unknown): string {
   return inputText(input).trim()
 }
+
+const WAKE_PROMPT = 'You are always on, and something woke you.'
+const WAKE_LIST = 'What happened since you last worked (oldest first):'
+
+/**
+ * What woke an always-on run, for the Runs list and the top of the run
+ * view: "Woken by the timer (every 60 minutes)", "Woken by Webhook
+ * "GitHub": opened, "Refund never arrived"". Every wake run's input starts
+ * with the same prompt, so the list read "You are always on, and
+ * something…" on every row. The server says it (`metadata.wokenBy`); a run
+ * without that is read from the wake list in its input. Null for any other run.
+ */
+export function runWokenBy(run: { input?: unknown; metadata?: Record<string, any> | null }): string | null {
+  const said = run.metadata?.wokenBy
+  if (typeof said === 'string' && said.trim()) return said.trim()
+  const text = inputText(run.input)
+  if (!text.startsWith(WAKE_PROMPT)) return null
+  const at = text.indexOf(WAKE_LIST)
+  if (at < 0) return 'Woken'
+  const items: string[] = []
+  for (const line of text.slice(at + WAKE_LIST.length).split('\n')) {
+    if (line.startsWith('- ')) items.push(line.slice(2).replace(/^\d{2}:\d{2} UTC, /, '').trim())
+    else if (items.length && line.trim() && !line.startsWith(' ')) break
+  }
+  const first = items.find((i) => i && i !== 'nothing new')
+  if (!first) return 'Woken'
+  const what = /^your owner wrote: /.test(first) ? `your owner: ${first.replace(/^your owner wrote: /, '')}` : first
+  return `Woken by ${what}${items.length > 1 ? ` (and ${items.length - 1} more)` : ''}`
+}
+
+/** A run's line in a list: what woke it for an always-on run, else what it was asked. */
+export function runListLine(run: { input?: unknown; metadata?: Record<string, any> | null }, max = 120): string {
+  const woke = runWokenBy(run)
+  if (!woke) return runInputPreview(run.input, max)
+  const line = woke.replace(/\s+/g, ' ')
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}

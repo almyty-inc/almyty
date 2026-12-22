@@ -44,6 +44,38 @@ export function requestWindowNote(input: unknown, now: Date): string | null {
   return note ? `${note} Only an item whose own date is inside the window is new: list nothing dated before the window as new.` : null;
 }
 
+
+/**
+ * What the model is told about tools that ask a person first on their own
+ * (tool-approval-gate.service.ts, askFirstHit): the agent's ask-first list
+ * on every run, and in `propose` mode every tool that changes something on
+ * an always-on run. Without it the model called request_approval for a
+ * comment and then the comment tool asked again: two approvals for one
+ * action. Mirrors the gate's own rule; the gate still decides.
+ */
+export function askFirstNote(
+  agent: Pick<Agent, 'alwaysOn'>,
+  run: Pick<AgentRun, 'metadata'>,
+  tools: Array<Pick<Tool, 'id' | 'name'> & { sideEffect?: string | null }>,
+): string | null {
+  const config = (agent as any).alwaysOn as { actMode?: string; askFirstToolIds?: string[] } | null | undefined;
+  if (!config) return null;
+  const listed = new Set(Array.isArray(config.askFirstToolIds) ? config.askFirstToolIds : []);
+  const proposeHere = config.actMode !== 'act' && run.metadata?.triggerType === 'always_on';
+  if (!listed.size && !proposeHere) return null;
+  const names = tools
+    .filter((t) => listed.has(t.id) || (proposeHere && t.sideEffect !== 'read'))
+    .map((t) => t.name.replace(/[^a-zA-Z0-9_-]/g, '_'));
+  const lines: string[] = [];
+  if (proposeHere) lines.push('Every tool that changes something asks a person before it runs, on its own.');
+  if (names.length) lines.push(`These tools ask a person before they run, on their own: ${names.join(', ')}.`);
+  else if (!proposeHere) lines.push('Some of your tools ask a person before they run, on their own.');
+  lines.push(
+    'Call such a tool directly, with the exact arguments you mean: the run pauses until a person decides, and you get the result. ' +
+      'Do not call request_approval for the same action first; that asks the person twice for one action.',
+  );
+  return `[ASKING FIRST]\n${lines.join('\n')}`;
+}
 /**
  * How many recent messages a run rebuilds its thread from by default.
  * Overridable per agent via modelConfig.historyMessageLimit.
@@ -171,12 +203,14 @@ export class AgentRuntimeBuilders {
     }
     toolLines.push('- wait: Pause execution');
     toolLines.push('- ask_user: Ask user a question');
-    toolLines.push('- request_approval: Pause for human approval before continuing');
+    toolLines.push('- request_approval: Pause for human approval before continuing (not for a tool that already asks first)');
     if (agent.memoryConfig?.enabled) {
       toolLines.push(`- store_memory: ${storeMemoryDescription(agent)}`);
       toolLines.push('- recall_memory: Search your memory');
     }
     parts.push(`[AVAILABLE TOOLS]\nYou have access to these tools:\n${toolLines.join('\n')}`);
+    const askFirst = askFirstNote(agent, run, tools as any);
+    if (askFirst) parts.push(askFirst);
     if (options.discover) {
       parts.push(
         '[FINDING TOOLS]\nMore tools are available than are listed here. Use search_tools to find the ones that fit, ' +
