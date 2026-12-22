@@ -64,8 +64,9 @@ describe('security scanner: the command of a shell tool', () => {
   const plugin = new SecurityScannerPlugin();
 
   it('the shell tool declares its command as executable input', () => {
-    expect(executableInputs(SHELL_TOOL)).toEqual(['command']);
-    expect(executableInputs({ runnerConfig: { environmentId: 'e-1', method: 'shell.exec' } })).toEqual(['command']);
+    // The command it runs, and the text written to its stdin.
+    expect(executableInputs(SHELL_TOOL)).toEqual(['command', 'input']);
+    expect(executableInputs({ runnerConfig: { environmentId: 'e-1', method: 'shell.exec' } })).toEqual(['command', 'input']);
     expect(executableInputs({ runnerConfig: { runnerId: 'r-1', method: 'runner.info' } })).toEqual([]);
     expect(executableInputs(HTTP_TOOL)).toEqual([]);
   });

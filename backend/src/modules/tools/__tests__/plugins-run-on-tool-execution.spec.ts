@@ -29,7 +29,7 @@ describe('plugins actually run on the tool execution path', () => {
   });
 
   it('runs the hook after validation and sanitization, not before', () => {
-    const sanitize = executor.indexOf('sanitizeToolParameters(parameters, { executableInputs: execInputs })');
+    const sanitize = executor.indexOf('sanitizeToolParameters(parameters, { executableInputs: execInputs, pathInputs })');
     const hook = executor.indexOf('executeHook(PluginHookType.PRE_TOOL_EXECUTION');
     expect(sanitize).toBeGreaterThan(-1);
     expect(hook).toBeGreaterThan(sanitize);
@@ -46,7 +46,10 @@ describe('plugins actually run on the tool execution path', () => {
     // sent to runner.<name>.shell.exec as SQL and command injection and
     // refused it (tool-executable-inputs.ts).
     expect(executor).toContain('const execInputs = executableInputs(tool);');
-    expect(executor).toContain('tool: { id: tool.id, name: tool.name, executableInputs: execInputs }');
+    expect(executor).toContain('tool: { id: tool.id, name: tool.name, executableInputs: execInputs, pathInputs }');
+    // And holds a shell tool's cwd to its workspace root.
+    expect(executor).toContain('const pathInputs = workspacePathInputs(tool);');
+    expect(executor).toContain('escapesWorkspace(value)');
   });
 
   it('refuses the call when a plugin halts the chain', () => {

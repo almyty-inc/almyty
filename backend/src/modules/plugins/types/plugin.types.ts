@@ -142,8 +142,10 @@ export interface PluginContext {
       id: string;
       name: string;
       operation?: string;
-      /** Top-level inputs that are the command the tool runs (tools/tool-executable-inputs.ts). */
+      /** Top-level inputs that are the command the tool runs, or data handed to it as-is (tools/tool-executable-inputs.ts). */
       executableInputs?: string[];
+      /** Top-level inputs that are a path inside the tool's workspace; held to its root by the tool executor. */
+      pathInputs?: string[];
     };
     api?: {
       id: string;

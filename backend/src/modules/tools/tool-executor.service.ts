@@ -37,7 +37,8 @@ import { ToolExecution } from '../../entities/tool-execution.entity';
 import { GatewayTool } from '../../entities/gateway-tool.entity';
 import { User } from '../../entities/user.entity';
 import { sanitizeToolParameters } from '../../common/security/input-sanitizer';
-import { executableInputs } from './tool-executable-inputs';
+import { executableInputs, workspacePathInputs } from './tool-executable-inputs';
+import { escapesWorkspace } from '../runner/runner-capabilities';
 import { ToolApprovalGateService, hitDetail } from './tool-approval-gate.service';
 import { verifyToolIntegrity } from '../../common/security/tool-integrity';
 import { decideToolCaller } from '../../common/security/gateway-tool-permissions';
@@ -410,10 +411,19 @@ export class ToolExecutorService {
 
       // Parameter sanitization — catches prototype pollution / NoSQL
       // operator injection / obvious script payloads. A shell tool's
-      // command is exempt from the command-injection checks here and in
-      // the security scanner below (tool-executable-inputs.ts).
+      // command and its stdin are exempt from the command-injection and
+      // path-traversal patterns here and in the security scanner below, and
+      // its cwd from the path-traversal pattern; a cwd that leaves the
+      // workspace root is refused outright (tool-executable-inputs.ts).
       const execInputs = executableInputs(tool);
-      const sanitization = sanitizeToolParameters(parameters, { executableInputs: execInputs });
+      const pathInputs = workspacePathInputs(tool);
+      for (const key of pathInputs) {
+        const value = parameters?.[key];
+        if (typeof value === 'string' && escapesWorkspace(value)) {
+          throw new BadRequestException(`Parameter security violation: ${key} "${value}" leaves the workspace root`);
+        }
+      }
+      const sanitization = sanitizeToolParameters(parameters, { executableInputs: execInputs, pathInputs });
       if (!sanitization.safe) {
         this.logger.warn(
           `Blocked dangerous parameters for tool ${tool.name}: ${sanitization.warnings.join('; ')}`,
@@ -449,7 +459,7 @@ export class ToolExecutorService {
             timestamp: new Date().toISOString(),
             plugin: { id: '', name: '', version: '' },
             execution: { attempt: 1, timeout: 0, startTime },
-            tool: { id: tool.id, name: tool.name, executableInputs: execInputs },
+            tool: { id: tool.id, name: tool.name, executableInputs: execInputs, pathInputs },
           },
         });
         const halted = hooked.metadata.halted as

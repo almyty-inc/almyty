@@ -1,14 +1,16 @@
-import { runnerExecutableInputs } from '../runner/runner-capabilities';
+import { runnerDataInputs, runnerExecutableInputs, runnerWorkspacePathInputs } from '../runner/runner-capabilities';
 
 /**
- * The inputs of a tool that are the command or code the tool exists to
- * run -- `command` on a runner's or hosted environment's `shell.exec`.
+ * The inputs of a tool that pattern checks for command and SQL injection
+ * and for path traversal skip: `command` on a runner's or hosted
+ * environment's `shell.exec`, the command the tool exists to run, and
+ * `input`, the text written to its standard input, which no shell reads.
  *
- * Pattern checks for command and SQL injection (the input sanitizer's
- * shell-command check, the security-scanner plugin) skip these inputs and
- * keep scanning every other one. A command that chains with `&&`, pipes
- * into `wc` or quotes a string is what a shell tool is for; flagging it
- * refused every real command an agent sent. What guards these tools is
+ * The input sanitizer and the security-scanner plugin keep scanning every
+ * other input. A command that chains with `&&`, pipes into `wc`, quotes a
+ * string or reads `../README.md` is what a shell tool is for; a file
+ * written through stdin may hold backticks and `$(...)` as text. Flagging
+ * those refused real commands an agent sent. What guards these tools is
  * the runner's sandbox, its binary and deny policies, and ask-first
  * approvals.
  *
@@ -17,5 +19,16 @@ import { runnerExecutableInputs } from '../runner/runner-capabilities';
  * existed is covered too.
  */
 export function executableInputs(tool: { runnerConfig?: { method?: string | null; [key: string]: unknown } | null }): string[] {
-  return tool.runnerConfig ? runnerExecutableInputs(tool.runnerConfig.method) : [];
+  if (!tool.runnerConfig) return [];
+  const method = tool.runnerConfig.method;
+  return [...runnerExecutableInputs(method), ...runnerDataInputs(method)];
+}
+
+/**
+ * The inputs of a tool that are a path relative to its workspace root
+ * (`cwd` on `shell.exec`). The path-traversal pattern skips them; the tool
+ * executor refuses one that resolves outside the root (escapesWorkspace).
+ */
+export function workspacePathInputs(tool: { runnerConfig?: { method?: string | null; [key: string]: unknown } | null }): string[] {
+  return tool.runnerConfig ? runnerWorkspacePathInputs(tool.runnerConfig.method) : [];
 }
