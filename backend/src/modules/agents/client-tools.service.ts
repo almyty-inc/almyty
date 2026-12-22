@@ -144,6 +144,7 @@ export class ClientToolsService implements OnModuleInit, OnModuleDestroy {
       toolCallId,
       tool: call.toolName,
       success: !outcome.error,
+      status: outcome.error ? 'error' : 'ok',
       ranIn: 'editor',
       ...(outcome.error ? { error: outcome.error } : {}),
       executionTime: Math.max(0, now.getTime() - (Date.parse(call.requestedAt) || now.getTime())),

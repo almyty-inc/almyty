@@ -336,7 +336,12 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
     // failure carries its `error`.
     case 'tool.result': {
       const toolCallId = String(data.toolCallId ?? data.id ?? data.callId ?? '');
-      const failed = data.success === false || !!data.error;
+      // Not run yet: it waits on a machine starting or on an approval.
+      if (data.status === 'waiting') {
+        updates.push({ type: 'tool_call_update', toolCallId, status: 'pending' });
+        break;
+      }
+      const failed = data.success === false || data.status === 'error' || !!data.error;
       if (failed) {
         updates.push({
           type: 'tool_call_update',

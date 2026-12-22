@@ -22,6 +22,9 @@ const EVENTS = [
   ev('tool.result', { toolCallId: 't1', success: true, content: 'a\nb' }),
   ev('tool.result', { toolCallId: 't1', success: false, error: 'denied' }),
   ev('tool.error', { toolCallId: 't1', message: 'boom' }),
+  ev('tool.result', { toolCallId: 't1', status: 'waiting' }),
+  ev('tool.result', { toolCallId: 't1', status: 'ok', result: '{"rows":2}', truncated: false }),
+  ev('tool.started', { toolCallId: 't2', tool: 'get_orders', arguments: { id: 3 } }),
   ev('run.failed', { error: { message: 'Provider down' } }),
   { event: 'execution.completed', data: { output: { text: 'done' } } },
 ];
@@ -59,5 +62,18 @@ describe('ACP schema conformance', () => {
     const oldPlan = { sessionUpdate: 'plan', entries: [{ title: 'x', priority: 'high', status: 'todo' }] };
     expect(schemaErrors('SessionNotification', { sessionId: 's1', update: oldPlan })).not.toBeNull();
     expect(schemaErrors('PromptResponse', { stopReason: 'error' })).not.toBeNull();
+  });
+});
+
+describe('the run events as the backend sends them now', () => {
+  it('a call announced with its arguments, a result preview, an error status, and a call that waits', () => {
+    expect(mapStreamEvent(ev('tool.started', { toolCallId: 't1', tool: 'editor_read_file', arguments: { path: 'src/a.ts' } }) as any)).toEqual([
+      { type: 'tool_call', toolCallId: 't1', title: 'Read src/a.ts', kind: 'read', status: 'in_progress', rawInput: { path: 'src/a.ts' } },
+    ]);
+    expect(mapStreamEvent(ev('tool.result', { toolCallId: 't1', status: 'ok', result: 'hi' }) as any)).toEqual([
+      { type: 'tool_call_update', toolCallId: 't1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] },
+    ]);
+    expect(mapStreamEvent(ev('tool.result', { toolCallId: 't1', status: 'error', error: 'nope' }) as any)[0]).toMatchObject({ status: 'failed' });
+    expect(mapStreamEvent(ev('tool.result', { toolCallId: 't1', status: 'waiting' }) as any)).toEqual([{ type: 'tool_call_update', toolCallId: 't1', status: 'pending' }]);
   });
 });
