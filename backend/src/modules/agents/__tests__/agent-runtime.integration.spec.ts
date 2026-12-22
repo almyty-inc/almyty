@@ -1139,7 +1139,7 @@ describe('AgentRuntimeService (integration)', () => {
       // The step says why: the reply hit the output limit.
       const verify = stored.steps.filter(s => s.type === 'verify').pop()!;
       expect(verify.output.unavailable).toBe(true);
-      expect(verify.output.checkers[0].error).toMatch(/cut off at its output limit \(4096 tokens\)/);
+      expect(verify.output.checkers[0].error).toMatch(/cut off at its output limit before it gave a verdict/);
     });
 
     it('does not run the panel when verify is disabled', async () => {

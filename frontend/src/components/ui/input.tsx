@@ -6,7 +6,7 @@ export interface InputProps
   extends React.InputHTMLAttributes<HTMLInputElement> {}
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, ...props }, ref) => {
+  ({ className, type, onWheel, ...props }, ref) => {
     return (
       <input
         type={type}
@@ -15,6 +15,14 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           className
         )}
         ref={ref}
+        // A focused number field stepped its value with the mouse wheel while
+        // the page scrolled past it (an always-on timer's 60 became 56). The
+        // wheel takes the focus away instead, so it only ever scrolls the page.
+        // React's wheel listener is passive, so preventDefault cannot stop it.
+        onWheel={(e) => {
+          if (type === "number" && document.activeElement === e.currentTarget) e.currentTarget.blur()
+          onWheel?.(e)
+        }}
         {...props}
       />
     )

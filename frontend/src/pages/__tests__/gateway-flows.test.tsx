@@ -348,7 +348,8 @@ describe('a tool gateway, one protocol', () => {
     expect(within(setups).queryByRole('tab', { name: 'Skills' })).toBeNull()
     // Keys, scoping, usage and events are on the page, as on every gateway.
     expect(await screen.findByRole('tab', { name: 'Integrations' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: /^Tool scoping/ })).toBeInTheDocument()
+    // The count is the tools this gateway exposes, never "of" the org's whole catalogue.
+    expect(screen.getByRole('tab', { name: /^Tool scoping/ })).toHaveTextContent(/^Tool scoping \(\d+\)$/)
   })
 
   it('pauses and resumes with one switch', async () => {

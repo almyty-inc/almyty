@@ -85,6 +85,7 @@ import { stoppedAtOutputLimit } from '../llm-providers/output-limit';
 import { syncMachineSpend } from './machine-spend';
 import { stepMachine } from './step-machine';
 import { PendingClientToolCall, clientToolDefinitions, clientToolStep, isClientToolCall } from './client-tools';
+import { toolNotFoundMessage } from './closest-tool-names';
 
 /** How many of an agent's earlier answers a "skipped as already reported" claim is checked against, and from how many days back. */
 export const EARLIER_ANSWERS_MAX = 50;
@@ -1304,7 +1305,8 @@ export class AgentStepProcessor {
           );
 
           if (!matchingTool) {
-            toolCall.error = `Tool '${callName}' not found`;
+            // The closest real names in the error, so the model calls the right one next (closest-tool-names.ts).
+            toolCall.error = toolNotFoundMessage(callName, tools.map((t) => t.name.replace(/[^a-zA-Z0-9_-]/g, '_')));
             toolCall.executionTime = Date.now() - toolExecStart;
 
             this.s.emitEvent(runId, 'tool.result', {
@@ -1316,7 +1318,7 @@ export class AgentStepProcessor {
             });
 
             if (run.conversationId) {
-              const errMsg = Message.createToolResultMessage(run.conversationId, toolCall.id, `Error: Tool '${callName}' not found`, toolCall.error);
+              const errMsg = Message.createToolResultMessage(run.conversationId, toolCall.id, `Error: ${toolCall.error}`, toolCall.error);
               errMsg.runId = run.id;
               await this.s.messageRepository.save(errMsg);
             }
@@ -2596,7 +2598,7 @@ export class AgentStepProcessor {
     }
     const toolName = typeof params.name === 'string' ? params.name : '';
     const tool = toolName ? this.discovery.resolve(tools, toolName, nameOf) : null;
-    if (!tool) return { error: `Tool '${toolName}' not found. Use search_tools to find it.` };
+    if (!tool) return { error: toolNotFoundMessage(toolName, tools.map(nameOf), 'Use search_tools to find it.') };
     const detail = params.detail === 'name' || params.detail === 'description' ? params.detail : 'full';
     return { result: this.discovery.describe(await this.withApiNames(tools), tool, detail, nameOf) };
   }

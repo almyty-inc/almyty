@@ -18,8 +18,10 @@ import { gatewaysApi } from '@/lib/api'
 import {
   gatewaySlugOf,
   gatewaySnippets,
+  mcpAuthKind,
   mcpEndpointFor,
   skillsInstallCommand,
+  type McpAuthKind,
 } from '@/lib/gateway-connect'
 
 export interface IntegrationsSectionProps {
@@ -177,10 +179,8 @@ export function IntegrationsSection({ gatewayId, gateway, orgSlug }: Integration
                 </Button>
               </div>
             </div>
-            <div className="text-xs text-muted-foreground bg-muted p-3 rounded">
-              <strong>Auth:</strong> {gateway.authConfigs?.length > 0
-                ? <>Include <code className="font-mono">x-api-key: &lt;your-key&gt;</code> header. Generate keys in the Authentication section above.</>
-                : <>Include <code className="font-mono">Authorization: Bearer &lt;jwt&gt;</code> header.</>}
+            <div className="text-xs text-muted-foreground bg-muted p-3 rounded" data-testid="mcp-auth-line">
+              <strong>Auth:</strong> <McpAuthLine kind={mcpAuthKind(gateway)} />
             </div>
           </CardContent>
         </Card>
@@ -323,4 +323,16 @@ export function IntegrationsSection({ gatewayId, gateway, orgSlug }: Integration
       No integration instructions available for gateway type "{gatewayType}".
     </div>
   )
+}
+
+/** What an MCP client needs to be let in, by the gateway's access (mcpAuthKind). */
+function McpAuthLine({ kind }: { kind: McpAuthKind }) {
+  if (kind === 'oauth') {
+    return <>MCP clients sign in with almyty over OAuth: paste the URL into the client and it opens the almyty sign-in. No key needed.</>
+  }
+  if (kind === 'key') {
+    return <>Include <code className="font-mono">x-api-key: &lt;your-key&gt;</code> header. Generate keys in the Access section above.</>
+  }
+  if (kind === 'open') return <>None. Anyone with the URL can call this gateway.</>
+  return <>Use a sign-in method set up in the Access section above.</>
 }

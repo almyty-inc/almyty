@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 
 import { render } from '../../../test/setup'
 import { ApprovalInspector, type ApprovalRequest } from '../approval-inspector'
@@ -67,5 +68,28 @@ describe('the approval inspector, what it will do', () => {
     const owner = screen.getByText('almyty-inc')
     expect(owner.className).toContain('font-mono')
     expect(owner.className).toContain('text-right')
+  })
+})
+
+/**
+ * Staging 2026-12-22: on a 16:9 screen the Approve button, and then the
+ * confirming Approve, were below the fold. The buttons and the one confirm
+ * step sit in a bar that sticks to the bottom of the view.
+ */
+describe('the approval inspector, deciding', () => {
+  it('keeps Approve and its one confirm step in a bar stuck to the bottom of the view', async () => {
+    const user = userEvent.setup()
+    const { approvalsApi } = await import('../../../lib/api')
+    vi.mocked(approvalsApi.approve).mockResolvedValue({} as any)
+    render(<ApprovalInspector row={row({ tool: 'send_email', to: 'a@b.example', subject: 'Hi', body: 'x\n'.repeat(80) })} />)
+    const bar = screen.getByTestId('approval-actions')
+    expect(bar.className).toMatch(/sticky bottom-0/)
+    // A section that hides its overflow would be the box the bar sticks to, not the view.
+    expect(screen.getByRole('region', { name: 'Review the action' }).className).not.toMatch(/overflow-hidden/)
+    await user.click(within(bar).getByRole('button', { name: 'Approve' }))
+    // The confirm step is in the same bar: one more click, no scrolling.
+    const confirm = within(bar).getByRole('form', { name: 'Approve this action' })
+    await user.click(within(confirm).getByRole('button', { name: 'Approve' }))
+    expect(approvalsApi.approve).toHaveBeenCalledWith('ap-1', undefined)
   })
 })

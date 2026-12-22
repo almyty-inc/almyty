@@ -70,7 +70,13 @@ export function RunPanel({ agent, onClose }: RunPanelProps) {
         throw new Error(`Invalid JSON input${why}`)
       }
       // An autonomous run is answered while it is still going; wait for it.
-      return invokeAndSettle(agent.id, input)
+      return invokeAndSettle(agent.id, input, {
+        // Listed, and counted in the header, from the moment it starts.
+        onStarted: () => {
+          queryClient.invalidateQueries({ queryKey: ['agent-runs', agent.id] })
+          queryClient.invalidateQueries({ queryKey: ['agent', agent.id] })
+        },
+      })
     },
     // A run that finishes is not a run that worked. The endpoint answers
     // 200 with `status: 'failed'` and an `error` string in the body, and

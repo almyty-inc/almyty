@@ -99,21 +99,29 @@ const INJECTION_PATTERNS: Array<{ name: string; test: (value: string) => boolean
  * `executableInputs` names the top-level parameters that are the command
  * the tool runs (tools/tool-executable-inputs.ts); the command-injection
  * checks skip them and every other check still applies.
+ *
+ * `bodyInputs` names the top-level parameters an HTTP or API tool sends
+ * as its request body (httpBodyInputs): data for the API, never read by a
+ * shell. The command-injection checks skip them and everything nested in
+ * them; every other check still applies.
  */
 export function sanitizeToolParameters(
   parameters: Record<string, any>,
-  options?: { strict?: boolean; executableInputs?: string[]; pathInputs?: string[] },
+  options?: { strict?: boolean; executableInputs?: string[]; pathInputs?: string[]; bodyInputs?: string[] },
 ): SanitizationResult {
   const warnings: string[] = [];
   const sanitized = deepClone(parameters);
   let safe = true;
   const executable = new Set((options?.executableInputs ?? []).map((key) => `params.${key}`));
   const pathInputs = new Set((options?.pathInputs ?? []).map((key) => `params.${key}`));
+  const bodyInputs = (options?.bodyInputs ?? []).map((key) => `params.${key}`);
+  const inBody = (path: string) =>
+    bodyInputs.some((root) => path === root || path.startsWith(`${root}.`) || path.startsWith(`${root}[`));
 
   function scanValue(value: any, path: string): any {
     if (typeof value === 'string') {
       for (const { name, test, severity, command, path: pathCheck } of INJECTION_PATTERNS) {
-        if (command && executable.has(path)) continue;
+        if (command && (executable.has(path) || inBody(path))) continue;
         if (pathCheck && (executable.has(path) || pathInputs.has(path))) continue;
         if (test(value)) {
           const msg = `[${severity}] ${name} pattern detected in ${path}`;
