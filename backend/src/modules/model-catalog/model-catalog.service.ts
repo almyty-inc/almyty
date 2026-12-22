@@ -13,6 +13,7 @@ import { AuditLogService } from '../audit-log/audit-log.service';
 import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
 import { LlmChatRunnerHelper } from '../llm-providers/llm-chat-runner.helper';
 import { LlmModelsHelper } from '../llm-providers/llm-models.helper';
+import { cardOutputCap } from '../llm-providers/output-limit';
 import { PriceFeedService, withFeedInputs } from './pricing/price-feed.service';
 import { ModelRouterService } from './routing/model-router.service';
 import { isUniqueViolation } from '../../common/utils/unique-violation';
@@ -748,7 +749,9 @@ export class ModelCatalogService {
     card.pricingSource = quote.source;
     card.pricingFetchedAt = new Date();
     if (!card.contextLength && quote.contextLength) card.contextLength = quote.contextLength;
-    if (quote.maxOutputTokens) card.maxOutputTokens = quote.maxOutputTokens;
+    // Never the context window copied into the max output field (output-limit.ts cardOutputCap).
+    const cap = cardOutputCap(quote.maxOutputTokens, card.contextLength ?? quote.contextLength);
+    if (cap !== undefined) card.maxOutputTokens = cap;
     // Image and PDF input where the feed knows them (price-feed.service.ts withFeedInputs).
     const capabilities = withFeedInputs(card.capabilities, quote.inputs);
     if (capabilities) card.capabilities = capabilities;

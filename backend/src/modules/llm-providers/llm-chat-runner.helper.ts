@@ -47,7 +47,7 @@ import { LlmProviderSecretsHelper } from './llm-provider-secrets.helper';
 import { assertModelAllowed } from './allowed-models';
 import { connectFieldErrors, preferredBinding, providerProfile } from './provider-profile';
 import { MessageAttachmentResolver } from './message-attachments.resolver';
-import { OutputLimitResolver } from './output-limit';
+import { OutputLimitResolver, outputCapFromError, rememberOutputCap } from './output-limit';
 import { StarterModelService } from './starter-model.service';
 import { allowanceUsedMessage } from './starter-model.config';
 import { type ActingAs, type ExecutionPrincipal, asPrincipal, userPrincipal } from '../../common/authorization/execution-access.service';
@@ -250,6 +250,15 @@ export class LlmChatRunnerHelper {
   async resolveOutputLimit(organizationId: string | undefined, provider: LlmProvider, request: ChatRequest): Promise<ChatRequest> {
     return this.outputLimits ? this.outputLimits.resolve(organizationId, provider, request) : request;
   }
+  /**
+   * Remember the output limit a vendor stated when it refused ours: for
+   * this process, and on the model's cards (output-limit.ts).
+   */
+  async learnOutputCap(provider: LlmProvider, model: string, cap: number): Promise<void> {
+    if (this.outputLimits) await this.outputLimits.learn(provider, model, cap);
+    else rememberOutputCap(provider.id, model, cap);
+  }
+
 
   async callWithRetries(
     provider: LlmProvider,
@@ -282,6 +291,8 @@ export class LlmChatRunnerHelper {
     request = await this.resolveOutputLimit(session?.organizationId ?? provider.organizationId, provider, request);
     const maxRetries = 2;
     const backoffDelays = [1000, 3000]; // 1s, 3s exponential backoff
+    // Asked once more with the output limit the vendor states, when it refuses ours (below).
+    let cappedRetry = false;
     let lastError: any;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -320,6 +331,21 @@ export class LlmChatRunnerHelper {
         // catch in chat() now issues a single atomic failure bump
         // via bumpProviderStats, which is the right place for the
         // persistent record. Keep the per-attempt log above.
+
+        // A vendor that refuses the output limit says what it allows
+        // ("max_tokens is too large: 1048576. This model supports at most
+        // 262144 completion tokens", Mistral code 3058): asked once more
+        // with that, and remembered for the model, so the next call asks
+        // for no more. Not a retry of a transient error: it does not count.
+        const statedCap = !cappedRetry && (statusCode === 400 || statusCode === 422) ? outputCapFromError(error) : null;
+        if (statedCap && (request.maxTokens === undefined || statedCap < request.maxTokens)) {
+          cappedRetry = true;
+          if (request.model) await this.learnOutputCap(provider, request.model, statedCap);
+          this.logger.warn(`Retrying LLM call with the output limit the vendor states: ${statedCap} tokens`);
+          request = { ...request, maxTokens: statedCap };
+          attempt--;
+          continue;
+        }
 
         // A retired or mistyped model id is not transient: surface it as
         // a typed error the scheduler and UI can act on, forget any

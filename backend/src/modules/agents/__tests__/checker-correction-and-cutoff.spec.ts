@@ -50,7 +50,7 @@ describe('a checker that says the answer is wrong fails it', () => {
     const chat = jest.fn().mockResolvedValue({ message: { content: JSON.stringify(reply) } });
     const panel = await new AgentVerifierHelper({ chat } as any).runPanel({ target: answer, checkers: [{ name: 'Moonshot', providerId: 'p' }], evidence }, 'org-1');
     expect(panel.verdict).toBe('fail');
-    expect(panel.failures).toEqual([expect.objectContaining({ checker: 'Moonshot', claim: '1. Full refund: Yes', field: 'answer', rule: 'the answer says Yes, but the tool results show it must be No' })]);
+    expect(panel.failures).toEqual([expect.objectContaining({ checker: 'Moonshot', claim: '1. Full refund: Yes', field: 'answer', rule: 'the answer says Yes, but the evidence shows it must be No' })]);
     expect(panel.notes ?? []).toEqual([]);
   });
 
