@@ -62,10 +62,16 @@ export function runWokenBy(run: { input?: unknown; metadata?: Record<string, any
   return `Woken by ${what}${items.length > 1 ? ` (and ${items.length - 1} more)` : ''}`
 }
 
-/** A run's line in a list: what woke it for an always-on run, else what it was asked. */
+/**
+ * A run's line in a list: what woke it for an always-on run, else what it
+ * was asked. A run from an OpenAI- or Anthropic-compatible client carries
+ * the whole conversation as its input; the list shows its last question
+ * (`metadata.question`), not "[user] ... [assistant] ...".
+ */
 export function runListLine(run: { input?: unknown; metadata?: Record<string, any> | null }, max = 120): string {
   const woke = runWokenBy(run)
-  if (!woke) return runInputPreview(run.input, max)
+  const question = typeof run.metadata?.question === 'string' && run.metadata.question.trim() ? run.metadata.question : null
+  if (!woke) return runInputPreview(question ?? run.input, max)
   const line = woke.replace(/\s+/g, ' ')
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }

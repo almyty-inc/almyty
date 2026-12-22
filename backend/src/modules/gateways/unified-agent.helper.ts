@@ -30,6 +30,7 @@ import { ExecutionPrincipal, userPrincipal } from '../../common/authorization/ex
 import { hasEffectiveMembership } from '../../common/authorization/membership';
 import { User } from '../../entities/user.entity';
 import { keyUserIsMember } from '../agents/compat-auth.helper';
+import { requestRunMetadata } from '../agents/run-source';
 import { AuthSession } from '../../entities/auth-session.entity';
 import { isSessionLive } from '../auth/auth-session.service';
 import { isAccessTokenPayload } from '../auth/token-kinds';
@@ -113,7 +114,7 @@ export class UnifiedAgentHelper {
     }
 
     if (req.method === 'POST' && (!action || action === 'invoke')) {
-      return this.invokeAgent(agent, organization, body, res, apiKey);
+      return this.invokeAgent(agent, organization, body, res, apiKey, req);
     }
 
     if (req.method === 'POST' && action === 'stream') {
@@ -291,6 +292,7 @@ export class UnifiedAgentHelper {
     body: any,
     res: Response,
     apiKey: ApiKey,
+    req?: Request,
   ) {
     if (!agentIsInvokable(agent)) {
       const refusal = new AgentNotActive(String(agent.status));
@@ -315,7 +317,7 @@ export class UnifiedAgentHelper {
         organization.id,
         apiKey.userId ?? null,
         body.input || body,
-        { principal: unifiedPrincipal(apiKey) },
+        { principal: unifiedPrincipal(apiKey), metadata: requestRunMetadata(req?.headers as any, typeof body.metadata?.source === 'string' ? body.metadata.source.slice(0, 64) : 'api') },
       );
       return res.json({ success: true, data: run, message: 'Autonomous agent run started' });
     }
@@ -327,7 +329,7 @@ export class UnifiedAgentHelper {
       {
         input: body.input || body,
         variables: body.variables,
-        metadata: body.metadata,
+        metadata: { ...(body.metadata ?? {}), ...requestRunMetadata(req?.headers as any, typeof body.metadata?.source === 'string' ? body.metadata.source.slice(0, 64) : 'api') },
         principal: unifiedPrincipal(apiKey),
       },
     );
@@ -404,7 +406,7 @@ export class UnifiedAgentHelper {
       {
         input: body.input || body,
         variables: body.variables,
-        metadata: body.metadata,
+        metadata: { ...(body.metadata ?? {}), ...requestRunMetadata(res.req?.headers as any, typeof body.metadata?.source === 'string' ? body.metadata.source.slice(0, 64) : 'api') },
         signal: abort.signal,
         principal: unifiedPrincipal(apiKey),
       },
@@ -442,7 +444,7 @@ export class UnifiedAgentHelper {
         organization.id,
         userId,
         body.input,
-        { conversationId: body.conversationId, principal: unifiedPrincipal(apiKey) },
+        { conversationId: body.conversationId, principal: unifiedPrincipal(apiKey), metadata: requestRunMetadata(req.headers as any, 'api') },
       );
       return res.status(201).json({ success: true, data: run });
     }
