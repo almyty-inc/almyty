@@ -207,3 +207,14 @@ describe("a child's events reach the parent's stream", () => {
     expect(h.forwards[0].stopped).toBe(true);
   });
 });
+
+describe('a runtime without a stream', () => {
+  it("still adds the child's spend: the stream is for watching, never a reason to fail the child", async () => {
+    const h = harness({ children: [{ script: [complete('found it')], calls: 0 }] });
+    delete h.s.emitEvent;
+    delete h.s.forwardChildEvents;
+    const result = await (h.runner as any).runChild(h.run, explorer(1), 'a-1', 'look', limits);
+    expect(result).toMatchObject({ status: 'completed', output: 'found it', costs: { USD: 0.01 } });
+    expect(h.run.costs).toEqual({ USD: 0.01 });
+  });
+});

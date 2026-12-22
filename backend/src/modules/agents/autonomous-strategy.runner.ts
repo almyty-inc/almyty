@@ -636,7 +636,7 @@ export class AutonomousStrategyRunner {
       childRunId = child.id;
       const tag = childTag(role as TeamRole & { model?: string }, child.id);
       stopForwarding = this.s.forwardChildEvents?.(child.id, run.id, tag);
-      this.s.emitEvent(run.id, 'child.started', { child: tag });
+      this.emit(run.id, 'child.started', { child: tag });
 
       const driven = await this.driveChild(run, child.id, startedAt + maxDurationMs + CHILD_WAKE_GRACE_MS);
       let done = driven.row;
@@ -647,7 +647,7 @@ export class AutonomousStrategyRunner {
         const asked = whatChildAsked(done);
         status = done!.status;
         error = `${role.name} stopped to ${status === AgentRunStatus.WAITING_APPROVAL ? 'wait for an approval' : 'ask a question'}${asked ? `: ${asked}` : ''}. Ask the person yourself if it matters.`;
-        this.s.emitEvent(run.id, 'child.waiting', { child: tag, status, ...(asked ? { question: asked } : {}) });
+        this.emit(run.id, 'child.waiting', { child: tag, status, ...(asked ? { question: asked } : {}) });
         await this.s.endChildRun?.(child.id, `Stopped: it needed a person, and ${role.name} runs for another run, which was told instead.`);
       } else if (driven.why === 'timeout') {
         status = 'timeout';
@@ -668,7 +668,7 @@ export class AutonomousStrategyRunner {
       run.totalTokens += tokens;
       chargeRole(run, role, costs, tokens);
       error = error ?? done?.error ?? undefined;
-      this.s.emitEvent(run.id, 'child.ended', { child: tag, status, ...(error ? { error } : {}) });
+      this.emit(run.id, 'child.ended', { child: tag, status, ...(error ? { error } : {}) });
       return {
         childRunId,
         status,
@@ -729,6 +729,15 @@ export class AutonomousStrategyRunner {
       if (await this.parentEnded(run.id)) return { why: 'parent_ended', row };
       const wakeAt = row.status === AgentRunStatus.SLEEPING && row.nextWakeAt ? new Date(row.nextWakeAt).getTime() : now + this.pollMs;
       await this.sleep(Math.max(CHILD_MIN_WAIT_MS, Math.min(wakeAt - now, this.pollMs, deadline - now)));
+    }
+  }
+
+  /** An event on this run's stream about a child; a stream that cannot take it never fails the child. */
+  private emit(runId: string, type: string, data: Record<string, any>): void {
+    try {
+      this.s.emitEvent?.(runId, type, data);
+    } catch {
+      // The stream is for watching; the run goes on without it.
     }
   }
 
