@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import Spinner from 'ink-spinner';
 import type { AgentInfo } from '@almyty/client';
 
+import { linkSuffix, parseInline } from './markdown.js';
 import { columns, estimateLines as estimateMessageLines, selectWindow } from './viewport.js';
 
 // ── Types ───────────────────────────────────────────────────────
@@ -14,7 +15,16 @@ export interface Message {
 
 // ── Simple markdown rendering ───────────────────────────────────
 
-export function MarkdownText({ children, prefix, prefixColor }: { children: string; prefix?: string; prefixColor?: string }) {
+/**
+ * The colour the transcript's accents use: headings, bullets, the reply
+ * gutter, the spinner. A terminal app built for a channel provides its
+ * branding colour; the plain CLI keeps its own.
+ */
+export const DEFAULT_ACCENT = '#8b5cf6';
+export const AccentContext = createContext<string>(DEFAULT_ACCENT);
+
+export function MarkdownText({ children }: { children: string; prefix?: string; prefixColor?: string }) {
+  const accent = useContext(AccentContext);
   const lines = children.split('\n');
   const elements: React.ReactElement[] = [];
   let inCode = false;
@@ -43,21 +53,34 @@ export function MarkdownText({ children, prefix, prefixColor }: { children: stri
     if (inCode) { codeLines.push(line); continue; }
 
     // Headers
-    const hm = line.match(/^(#{1,3})\s+(.*)/);
+    const hm = line.match(/^(#{1,6})\s+(.*)/);
     if (hm) {
-      elements.push(<Text key={i} bold color="#8b5cf6">{hm[2]}</Text>);
+      elements.push(<Text key={i} bold color={accent}><InlineFormat text={hm[2]} /></Text>);
+      continue;
+    }
+
+    // A rule: a line of three or more dashes, stars or underscores.
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      elements.push(<Text key={i} dimColor>{'─'.repeat(24)}</Text>);
+      continue;
+    }
+
+    // Quote
+    const qm = line.match(/^\s*>\s?(.*)/);
+    if (qm) {
+      elements.push(<Text key={i}><Text dimColor>│ </Text><Text italic><InlineFormat text={qm[1]} /></Text></Text>);
       continue;
     }
 
     // Unordered list
-    const ulm = line.match(/^(\s*)[*-]\s+(.*)/);
+    const ulm = line.match(/^(\s*)[*+-]\s+(.*)/);
     if (ulm) {
-      elements.push(<Text key={i}>{ulm[1]}<Text color="#8b5cf6">•</Text> <InlineFormat text={ulm[2]} /></Text>);
+      elements.push(<Text key={i}>{ulm[1]}<Text color={accent}>•</Text> <InlineFormat text={ulm[2]} /></Text>);
       continue;
     }
 
     // Ordered list
-    const olm = line.match(/^(\s*)(\d+)\.\s+(.*)/);
+    const olm = line.match(/^(\s*)(\d+)[.)]\s+(.*)/);
     if (olm) {
       elements.push(<Text key={i}>{olm[1]}<Text dimColor>{olm[2]}.</Text> <InlineFormat text={olm[3]} /></Text>);
       continue;
@@ -75,46 +98,29 @@ export function MarkdownText({ children, prefix, prefixColor }: { children: stri
   return <Box flexDirection="column">{elements}</Box>;
 }
 
+/** One line's inline markdown (markdown.ts), styled: bold, italic, code, strikethrough and links. */
 export function InlineFormat({ text }: { text: string }) {
-  // Simple bold/code rendering via split
-  const parts: React.ReactElement[] = [];
-  let remaining = text;
-  let idx = 0;
-
-  while (remaining) {
-    // Inline code
-    const codeMatch = remaining.match(/^(.*?)`([^`]+)`(.*)/);
-    if (codeMatch) {
-      if (codeMatch[1]) parts.push(<Text key={idx++}>{boldify(codeMatch[1])}</Text>);
-      parts.push(<Text key={idx++} backgroundColor="#333" color="white">{` ${codeMatch[2]} `}</Text>);
-      remaining = codeMatch[3];
-      continue;
-    }
-    parts.push(<Text key={idx++}>{boldify(remaining)}</Text>);
-    break;
-  }
-
-  return <>{parts}</>;
+  return (
+    <>
+      {parseInline(text).map((span, idx) => {
+        if (span.code) {
+          return <Text key={idx} backgroundColor="#333" color="white">{` ${span.text} `}</Text>;
+        }
+        const suffix = linkSuffix(span);
+        return (
+          <Text key={idx} bold={span.bold} italic={span.italic} strikethrough={span.strike} underline={!!span.href}>
+            {span.text}
+            {suffix && <Text dimColor>{suffix}</Text>}
+          </Text>
+        );
+      })}
+    </>
+  );
 }
 
+/** Kept for callers of the old helper: the same spans, rendered without a wrapper. */
 export function boldify(text: string): React.ReactElement {
-  const parts: React.ReactElement[] = [];
-  let remaining = text;
-  let idx = 0;
-
-  while (remaining) {
-    const bm = remaining.match(/^(.*?)\*\*(.+?)\*\*(.*)/);
-    if (bm) {
-      if (bm[1]) parts.push(<Text key={idx++}>{bm[1]}</Text>);
-      parts.push(<Text key={idx++} bold>{bm[2]}</Text>);
-      remaining = bm[3];
-      continue;
-    }
-    parts.push(<Text key={idx++}>{remaining}</Text>);
-    break;
-  }
-
-  return <>{parts}</>;
+  return <InlineFormat text={text} />;
 }
 
 // ── Message window (bounded to the terminal) ────────────────────
@@ -182,6 +188,7 @@ export function Header({ agent, conversationId }: { agent: AgentInfo; conversati
 }
 
 export function MessageView({ msg }: { msg: Message }) {
+  const accent = useContext(AccentContext);
   switch (msg.role) {
     case 'user':
       return (
@@ -192,7 +199,7 @@ export function MessageView({ msg }: { msg: Message }) {
     case 'agent':
       return (
         <Box marginTop={1} paddingLeft={2} flexDirection="column">
-          <Text color="#8b5cf6">│</Text>
+          <Text color={accent}>│</Text>
           <Box paddingLeft={2}><MarkdownText>{msg.text}</MarkdownText></Box>
         </Box>
       );
@@ -233,9 +240,10 @@ export function MessageView({ msg }: { msg: Message }) {
 }
 
 export function LoadingIndicator({ label }: { label: string }) {
+  const accent = useContext(AccentContext);
   return (
     <Box marginTop={1} paddingLeft={2}>
-      <Text color="#8b5cf6"><Spinner type="dots" /></Text>
+      <Text color={accent}><Spinner type="dots" /></Text>
       <Text dimColor> {label}</Text>
     </Box>
   );

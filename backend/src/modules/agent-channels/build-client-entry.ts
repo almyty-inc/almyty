@@ -2,12 +2,11 @@ import { promises as fs } from 'fs';
 import { join } from 'path';
 
 /**
- * Where the API image drops @almyty/chat so bun can compile it.
- * Not a Node dependency of the backend: the processor only hands
- * this path to bun.
+ * Where the API image builds packages/chat-cli so bun can compile it
+ * (backend/Dockerfile, stage chat-client). Not a Node dependency of the
+ * backend: the processor only hands this path to bun.
  */
-export const IMAGE_CLIENT_ENTRY =
-  '/opt/almyty/node_modules/@almyty/chat/dist/index.js';
+export const IMAGE_CLIENT_ENTRY = '/opt/almyty/chat-cli/dist/index.js';
 
 /**
  * Where the terminal client lives on this host.

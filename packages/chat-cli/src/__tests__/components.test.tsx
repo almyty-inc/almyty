@@ -158,3 +158,16 @@ describe('Multiple messages do not merge', () => {
     expect(q2Line).toBeGreaterThan(a1Line);
   });
 });
+
+describe('answers in markdown', () => {
+  it('prints emphasis and links without their syntax', () => {
+    const { lastFrame } = render(
+      <MessageView msg={{ role: 'agent', text: '*Source: refund policy*\n- see [the docs](https://d.example)\n**Done**' }} />
+    );
+    const frame = lastFrame()!;
+    expect(frame).toContain('Source: refund policy');
+    expect(frame).not.toContain('*');
+    expect(frame).toContain('the docs (https://d.example)');
+    expect(frame).not.toContain('](');
+  });
+});

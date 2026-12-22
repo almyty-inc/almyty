@@ -12,7 +12,11 @@ import {
   BUN_TARGETS,
   ELECTRON_TARGETS,
   ProcessToolchainRunner,
+  BUN_BUILD_SCRIPT,
+  appEntrySources,
+  bunBuildScript,
   bunCompileArgs,
+  prepareBunEnv,
   electronBuilderArgs,
   electronBuilderCommand,
   electronVersionOf,
@@ -26,6 +30,7 @@ import { writeBrandingIcon } from './build-icon';
 import { FilesService } from '../files/files.service';
 import { resolveClientEntry } from './build-client-entry';
 import { buildVersionError, bundleIdError, defaultBundleId } from './channel-rules';
+import { terminalChatSlug } from './channel-publish';
 
 interface BuildJob {
   buildId: string;
@@ -74,6 +79,54 @@ export function operatorMessage(err: any): string {
   return firstLine
     .replace(/(?<![\w@.-])(?:[A-Za-z]:)?[\\/](?:[\w.@-]+[\\/])*[\w.@-]+/g, '<path>')
     .slice(0, 500);
+}
+
+/**
+ * The public address of this deployment's API, which a terminal app built
+ * here talks to: BASE_URL, as everything else that hands out an API link
+ * reads it. Null when unset, so the build fails with a sentence instead of
+ * shipping a binary that points at localhost.
+ */
+export function publicApiUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  const url = (env.BASE_URL || env.API_BASE_URL || '').trim();
+  return url ? url.replace(/\/+$/, '') : null;
+}
+
+/**
+ * What a terminal app knows about itself, baked in at build time.
+ *
+ * The agent it talks to, the API of the deployment that built it, the
+ * channel it is, the chat address it reaches the agent on as a visitor,
+ * and the channel's look. The app reads the live branding from that
+ * address when it starts; this copy is what it shows until then, or when
+ * the address cannot be reached. Nothing here is a secret: anyone with the
+ * binary can read it, and the address answers under the channel's visitor
+ * rules like the web chat does.
+ */
+export function terminalAppConfig(
+  channel: { id: string; agent: any },
+  apiUrl: string,
+  version: string | null,
+): Record<string, unknown> {
+  const agent = channel.agent;
+  const branding = effectiveBranding(agent, channel as any);
+  const orgSlug: string | undefined = agent.organization?.slug;
+  const agentSlug = String(agent.name ?? '').toLowerCase().trim().replace(/\s+/g, '-');
+  return {
+    v: 1,
+    apiUrl,
+    channelId: channel.id,
+    chatSlug: terminalChatSlug(channel.id),
+    agent: { id: agent.id, name: agent.name, ref: orgSlug ? `${orgSlug}/${agentSlug}` : agentSlug },
+    branding: {
+      appName: branding.appName || agent.name,
+      primaryColor: branding.primaryColor ?? null,
+      greeting: branding.greeting ?? null,
+      theme: branding.theme ?? 'auto',
+      aiDisclosure: branding.aiDisclosure ?? null,
+    },
+    version: version ?? null,
+  };
 }
 
 @Processor(APP_BUILD_QUEUE)
@@ -163,7 +216,7 @@ export class AppBuildProcessor implements OnApplicationBootstrap {
     let log = '';
 
     try {
-      await this.builds.markRunning(build.id);
+      await this.builds.markRunning(build);
       await fs.mkdir(workDir, { recursive: true });
 
       const bunTarget = BUN_TARGETS[build.platform];
@@ -188,10 +241,36 @@ export class AppBuildProcessor implements OnApplicationBootstrap {
           return;
         }
 
+        // Which agent, where, under which channel and name: baked into the
+        // binary, so whoever runs it talks to this agent as a visitor with
+        // no almyty account and nothing to type.
+        const channel = await this.builds.channelFor(build.channelId);
+        if (!channel?.agent) {
+          await this.builds.fail(build, 'That channel no longer exists.', log);
+          return;
+        }
+        const apiUrl = publicApiUrl();
+        if (!apiUrl) {
+          await this.builds.fail(
+            build,
+            'This deployment has no public API address (BASE_URL), so the app would not know where to reach the agent.',
+            log,
+          );
+          return;
+        }
+
+        const sources = appEntrySources(terminalAppConfig(channel, apiUrl, build.version), entry);
+        await fs.writeFile(join(workDir, 'app-config.mjs'), sources.config);
+        await fs.writeFile(join(workDir, 'entry.mjs'), sources.entry);
+        await fs.writeFile(join(workDir, BUN_BUILD_SCRIPT), bunBuildScript());
+
+        // Every directory bun writes to is a writable one: the API runs on
+        // a read-only root filesystem (build-toolchain prepareBunEnv).
+        const bun = await prepareBunEnv(bunTarget, workDir);
         const result = await this.toolchain.run(
           'bun',
-          bunCompileArgs(entry, bunTarget, outfile),
-          { cwd: workDir },
+          bunCompileArgs(join(workDir, BUN_BUILD_SCRIPT), join(workDir, 'entry.mjs'), bunTarget, outfile),
+          { cwd: workDir, env: bun.env },
         );
         log = result.output;
         if (!result.ok) {

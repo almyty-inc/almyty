@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -29,6 +29,8 @@ export interface StorageProvider {
    */
   downloadStream(key: string): Promise<Readable>;
   delete(key: string): Promise<void>;
+  /** Why nothing can be written here, or null when it can (only where a probe is cheap). */
+  writable?(): Promise<string | null>;
   /** A time-limited link that downloads the object (never renders it), saved as `downloadName`. */
   getSignedUrl(key: string, expiresInSeconds?: number, downloadName?: string): Promise<string>;
 }
@@ -61,6 +63,36 @@ function assertSafeStorageKey(key: string): void {
   if (normalized.startsWith('..') || normalized.includes('/../') || normalized.endsWith('/..')) {
     throw new BadRequestException('Storage key contains path traversal');
   }
+}
+
+/** Filesystem errors that mean "this storage cannot be written", not "this request was wrong". */
+const UNWRITABLE_CODES = new Set(['EROFS', 'EACCES', 'EPERM', 'ENOENT', 'ENOSPC', 'EDQUOT']);
+
+/**
+ * A failed local write, as a sentence an operator can act on.
+ *
+ * The raw error was `ENOENT: no such file or directory, mkdir './uploads/...'`:
+ * on a container with a read-only root filesystem and no STORAGE_* settings,
+ * storage falls back to ./uploads, and the first write fails there. That
+ * reads like a missing file rather than a deployment with nowhere to put
+ * one. No path in the message: it reaches build panels and API responses.
+ */
+export function storageWriteError(err: unknown): Error {
+  const code = (err as { code?: string } | null)?.code;
+  if (code && UNWRITABLE_CODES.has(code)) {
+    return new ServiceUnavailableException(
+      `File storage is not writable on this deployment (${code}). Configure object storage (STORAGE_TYPE=s3 with the STORAGE_S3_* settings), or point STORAGE_LOCAL_PATH at a writable volume shared by every API replica.`,
+    );
+  }
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+/** `staging`, `/staging/` and `staging/` all mean the folder `staging/`; empty means none. */
+export function normalizePrefix(prefix: string | null | undefined): string {
+  const trimmed = (prefix ?? '').trim().replace(/^\/+|\/+$/g, '');
+  if (!trimmed) return '';
+  assertSafeStorageKey(trimmed);
+  return `${trimmed}/`;
 }
 
 /**
@@ -101,19 +133,40 @@ class LocalStorageProvider implements StorageProvider {
 
   async upload(key: string, data: Buffer, _contentType: string): Promise<string> {
     const filePath = this.resolveSafe(key);
-    const dir = path.dirname(filePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    try {
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.promises.writeFile(filePath, data);
+    } catch (err) {
+      throw storageWriteError(err);
     }
-    fs.writeFileSync(filePath, data);
     return `${this.baseUrl}/files/${key}`;
   }
 
   async uploadFile(key: string, filePath: string, _contentType: string): Promise<string> {
     const target = this.resolveSafe(key);
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
-    await fs.promises.copyFile(filePath, target);
+    try {
+      await fs.promises.mkdir(path.dirname(target), { recursive: true });
+      await fs.promises.copyFile(filePath, target);
+    } catch (err) {
+      throw storageWriteError(err);
+    }
     return `${this.baseUrl}/files/${key}`;
+  }
+
+  /**
+   * Whether files can be written here, probed with a real write: a
+   * directory on a read-only filesystem looks fine until the first upload.
+   */
+  async writable(): Promise<string | null> {
+    const probe = path.join(this.resolvedBase, `.write-probe-${process.pid}-${Date.now()}`);
+    try {
+      await fs.promises.mkdir(this.resolvedBase, { recursive: true });
+      await fs.promises.writeFile(probe, '');
+      await fs.promises.rm(probe, { force: true });
+      return null;
+    } catch (err) {
+      return storageWriteError(err).message;
+    }
   }
 
   async download(key: string): Promise<Buffer> {
@@ -153,6 +206,7 @@ class S3StorageProvider implements StorageProvider {
   readonly canPresign = true;
   private s3Client: any;
   private bucket: string;
+  private prefix: string;
   private cdnUrl: string | null;
 
   constructor(config: {
@@ -162,9 +216,14 @@ class S3StorageProvider implements StorageProvider {
     secretAccessKey: string;
     bucket: string;
     cdnUrl?: string;
+    prefix?: string;
   }) {
     // Dynamic import to avoid requiring aws-sdk when not used
     this.bucket = config.bucket;
+    // One bucket can hold several deployments (staging and production)
+    // apart: every object key is placed under this prefix. Keys stored in
+    // the database stay unprefixed, so moving a deployment needs no rewrite.
+    this.prefix = normalizePrefix(config.prefix);
     this.cdnUrl = config.cdnUrl || null;
 
     // S3Client initialization is deferred — caller must have @aws-sdk/client-s3 installed
@@ -184,19 +243,24 @@ class S3StorageProvider implements StorageProvider {
     }
   }
 
+  /** Where a storage key lives in the bucket. */
+  private objectKey(key: string): string {
+    return `${this.prefix}${key}`;
+  }
+
   async upload(key: string, data: Buffer, contentType: string): Promise<string> {
     assertSafeStorageKey(key);
     const { PutObjectCommand } = require('@aws-sdk/client-s3');
     await this.s3Client.send(new PutObjectCommand({
       Bucket: this.bucket,
-      Key: key,
+      Key: this.objectKey(key),
       Body: data,
       ContentType: contentType,
       // So a CDN link to the object downloads it rather than rendering it.
       ContentDisposition: 'attachment',
       ACL: 'private',
     }));
-    return this.cdnUrl ? `${this.cdnUrl}/${key}` : key;
+    return this.cdnUrl ? `${this.cdnUrl}/${this.objectKey(key)}` : key;
   }
 
   async uploadFile(key: string, filePath: string, contentType: string): Promise<string> {
@@ -205,7 +269,7 @@ class S3StorageProvider implements StorageProvider {
     const { size } = await fs.promises.stat(filePath);
     await this.s3Client.send(new PutObjectCommand({
       Bucket: this.bucket,
-      Key: key,
+      Key: this.objectKey(key),
       Body: fs.createReadStream(filePath),
       ContentLength: size,
       ContentType: contentType,
@@ -213,7 +277,7 @@ class S3StorageProvider implements StorageProvider {
       ContentDisposition: 'attachment',
       ACL: 'private',
     }));
-    return this.cdnUrl ? `${this.cdnUrl}/${key}` : key;
+    return this.cdnUrl ? `${this.cdnUrl}/${this.objectKey(key)}` : key;
   }
 
   async download(key: string): Promise<Buffer> {
@@ -221,7 +285,7 @@ class S3StorageProvider implements StorageProvider {
     const { GetObjectCommand } = require('@aws-sdk/client-s3');
     const response = await this.s3Client.send(new GetObjectCommand({
       Bucket: this.bucket,
-      Key: key,
+      Key: this.objectKey(key),
     }));
     const chunks: Buffer[] = [];
     for await (const chunk of response.Body) {
@@ -235,7 +299,7 @@ class S3StorageProvider implements StorageProvider {
     const { GetObjectCommand } = require('@aws-sdk/client-s3');
     const response = await this.s3Client.send(new GetObjectCommand({
       Bucket: this.bucket,
-      Key: key,
+      Key: this.objectKey(key),
     }));
     // The SDK already hands back a stream; the old path only turned it
     // into a Buffer so the caller could re-send it.
@@ -247,7 +311,7 @@ class S3StorageProvider implements StorageProvider {
     const { DeleteObjectCommand } = require('@aws-sdk/client-s3');
     await this.s3Client.send(new DeleteObjectCommand({
       Bucket: this.bucket,
-      Key: key,
+      Key: this.objectKey(key),
     }));
   }
 
@@ -264,14 +328,14 @@ class S3StorageProvider implements StorageProvider {
       const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
       const command = new GetObjectCommand({
         Bucket: this.bucket,
-        Key: key,
+        Key: this.objectKey(key),
         ResponseContentDisposition: attachmentDisposition(downloadName || path.posix.basename(key)),
         ResponseContentType: 'application/octet-stream',
       });
       return getSignedUrl(this.s3Client, command, { expiresIn: expiresInSeconds });
     } catch {
       // Fallback if presigner not installed
-      return this.cdnUrl ? `${this.cdnUrl}/${key}` : key;
+      return this.cdnUrl ? `${this.cdnUrl}/${this.objectKey(key)}` : key;
     }
   }
 }
@@ -295,6 +359,7 @@ export class StorageService {
       const secretAccessKey = this.configService.get('STORAGE_S3_SECRET_KEY');
       const bucket = this.configService.get('STORAGE_S3_BUCKET');
       const cdnUrl = this.configService.get('STORAGE_S3_CDN_URL');
+      const prefix = this.configService.get('STORAGE_S3_PREFIX');
 
       if (!endpoint || !accessKeyId || !secretAccessKey || !bucket) {
         this.logger.warn('S3 config incomplete, falling back to local storage');
@@ -302,7 +367,7 @@ export class StorageService {
       }
 
       this.logger.log(`Using S3-compatible storage: ${endpoint}/${bucket}`);
-      return new S3StorageProvider({ endpoint, region, accessKeyId, secretAccessKey, bucket, cdnUrl });
+      return new S3StorageProvider({ endpoint, region, accessKeyId, secretAccessKey, bucket, cdnUrl, prefix });
     }
 
     return this.createLocalProvider();
@@ -338,6 +403,16 @@ export class StorageService {
 
   async getSignedUrl(key: string, expiresInSeconds?: number, downloadName?: string): Promise<string> {
     return this.provider.getSignedUrl(key, expiresInSeconds, downloadName);
+  }
+
+  /**
+   * Why files cannot be stored here, or null when they can. Asked before a
+   * build starts, so a deployment with nowhere to put an artifact says so
+   * up front rather than after compiling it. Object storage is taken at its
+   * word: a write probe there would be a billed request per page view.
+   */
+  async writable(): Promise<string | null> {
+    return this.provider.writable ? this.provider.writable() : null;
   }
 
   /** Whether getSignedUrl can produce a link, rather than throwing. */

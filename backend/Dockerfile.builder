@@ -49,13 +49,23 @@ RUN set -eux; \
     rm -rf /tmp/apple-codesign-*; \
     rcodesign --version
 
-# The terminal client bun compiles, same as the API image (#538). Without
-# an entry point, a terminal or binary build fails with nothing to build.
-RUN mkdir -p /opt/almyty \
- && cd /opt/almyty \
- && npm install --omit=dev @almyty/chat@1.2.0 \
- && test -f /opt/almyty/node_modules/@almyty/chat/dist/index.js
-ENV APP_BUILD_CLIENT_ENTRY=/opt/almyty/node_modules/@almyty/chat/dist/index.js
+# The terminal client bun compiles, same as the API image: built from the
+# repo's packages/chat-cli (copied from the builder stage, like the desktop
+# shell below), so the worker carries the client of the same commit.
+COPY --from=builder /app/packages/chat-cli /opt/almyty/chat-cli
+RUN cd /opt/almyty/chat-cli \
+ && rm -rf node_modules dist \
+ && npm ci --no-audit --no-fund && npm run build && npm prune --omit=dev \
+ && test -f /opt/almyty/chat-cli/dist/index.js
+ENV APP_BUILD_CLIENT_ENTRY=/opt/almyty/chat-cli/dist/index.js
+# The bun runtimes a cross-compiled terminal app embeds, fetched at image
+# build so no build downloads one (build-toolchain.ts, APP_BUILD_BUN_RUNTIMES).
+RUN set -eux; mkdir -p /opt/almyty/bun-runtimes /tmp/bun-prefetch; cd /tmp/bun-prefetch; \
+    echo 'console.log(1)' > probe.js; \
+    for target in bun-linux-x64 bun-linux-arm64 bun-windows-x64 bun-darwin-arm64 bun-darwin-x64; do \
+      BUN_INSTALL_CACHE_DIR=/opt/almyty/bun-runtimes bun build probe.js --compile --target=$target --outfile probe-$target; \
+    done; cd /; rm -rf /tmp/bun-prefetch; chmod -R a+rX /opt/almyty/bun-runtimes
+ENV APP_BUILD_BUN_RUNTIMES=/opt/almyty/bun-runtimes
 
 # The Electron shell a desktop build packages. Copied from the repo
 # because it is a private workspace package, not published to npm. This

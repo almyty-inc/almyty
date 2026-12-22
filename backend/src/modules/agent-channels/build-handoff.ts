@@ -67,6 +67,9 @@ export interface Handoff {
 const MACOS_QUARANTINE_NOTE =
   'Clearing the quarantine flag, which macOS sets on anything downloaded from a browser. Only run this on a file you know the origin of.';
 
+/** Why the executable-bit command is there. */
+const EXEC_BIT_NOTE =
+  'Browsers save downloads without permission to run. This marks the file as a program; it changes nothing else.';
 export function handoffFor(
   platformId: string,
   signed: boolean,
@@ -79,23 +82,37 @@ export function handoffFor(
     return { summary: 'Unknown platform.', command: null, commandNote: null };
   }
 
+  // What was produced, read off the file rather than the platform: a
+  // terminal app and a desktop app for the same platform are a bare
+  // executable and a bundle, and the platform table cannot tell them apart.
+  const isBundle = /\.(zip|dmg)$/i.test(filename);
+  const isWindows = platform.signing === 'authenticode';
+  // A browser never saves a download as executable, so a bare program (or
+  // an AppImage) needs its executable bit before it will start.
+  const needsExecBit = !isWindows && !isBundle;
+  const file = shellQuote(`./${filename}`);
+  const chmod = `chmod +x ${file}`;
+  const run = `Then start it with ./${filename}.`;
+
   if (platform.signing === 'none') {
     return {
-      summary: 'Nothing to do. Linux does not expect signed binaries, so this just runs.',
-      command: null,
-      commandNote: null,
+      summary: `Linux does not expect signed binaries, but a download is never executable. Recipients mark it executable once, in the folder they saved it to. ${run}`,
+      command: chmod,
+      commandNote: EXEC_BIT_NOTE,
     };
   }
 
   if (signed) {
-    return {
-      summary: `Signed as you, so ${appName} opens without a warning.`,
-      command: null,
-      commandNote: null,
-    };
+    return needsExecBit
+      ? {
+          summary: `Signed as you, so macOS lets ${appName} run. A download is never executable, so recipients mark it executable once. ${run}`,
+          command: chmod,
+          commandNote: EXEC_BIT_NOTE,
+        }
+      : { summary: `Signed as you, so ${appName} opens without a warning.`, command: null, commandNote: null };
   }
 
-  if (platform.signing === 'authenticode') {
+  if (isWindows) {
     return {
       summary:
         'Windows shows a SmartScreen warning the first time. Tell recipients to choose "More info", then "Run anyway". There is no command that skips this.',
@@ -108,20 +125,20 @@ export function handoffFor(
   // unsigned build is still ad-hoc signed, which is what Apple silicon
   // requires to execute at all. Gatekeeper's download check is the
   // whole of the barrier.
-  //
-  // Whether this is a bundle is read off what was actually produced,
-  // not off the platform: a terminal app and a desktop app for the same
-  // macOS platform are a bare executable and a zipped .app, and the
-  // platform table cannot tell them apart.
-  const isBundle = /\.(zip|dmg)$/i.test(filename);
+  if (isBundle) {
+    return {
+      summary:
+        'macOS refuses to open this on download. Recipients either right-click the app in Finder and choose Open, or run the command below once after moving it to Applications.',
+      command: `xattr -dr com.apple.quarantine ${shellQuote(`/Applications/${appName}.app`)}`,
+      commandNote: MACOS_QUARANTINE_NOTE,
+    };
+  }
 
+  // A terminal program: started from a shell, so there is nothing in
+  // Finder to right-click, and it needs its executable bit as well.
   return {
-    summary: isBundle
-      ? 'macOS refuses to open this on download. Recipients either right-click and choose Open, or run the command below once after moving it to Applications.'
-      : 'macOS refuses to run this on download. Recipients run the command below once, then it works normally.',
-    command: isBundle
-      ? `xattr -dr com.apple.quarantine ${shellQuote(`/Applications/${appName}.app`)}`
-      : `xattr -d com.apple.quarantine ${shellQuote(`./${filename}`)}`,
-    commandNote: MACOS_QUARANTINE_NOTE,
+    summary: `macOS blocks a downloaded program that is not notarised. Recipients run the command below once in Terminal, in the folder they saved it to. ${run} Without Terminal: run it once, choose Allow Anyway under System Settings > Privacy & Security, and run it again.`,
+    command: `${chmod} && xattr -d com.apple.quarantine ${file}`,
+    commandNote: `Marks it executable and clears the quarantine flag macOS sets on anything downloaded from a browser. Only run this on a file you know the origin of.`,
   };
 }
