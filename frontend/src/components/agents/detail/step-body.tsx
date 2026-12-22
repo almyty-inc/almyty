@@ -13,6 +13,7 @@ import { cn, pluralized } from '@/lib/utils'
 import type { AgentRunStep } from '@/types'
 import { RecalledMemories } from './recalled-memories'
 import { ShellOutput, StepMachineLine, shellResultOf } from './runner-step'
+import { ToolResultView, hasToolResultView } from './tool-result-view'
 
 type Step = Pick<AgentRunStep, 'type' | 'input' | 'output'> & Partial<Pick<AgentRunStep, 'machine'>>
 
@@ -359,7 +360,15 @@ export function StepBody({
           )}
           {/* A hosted machine's call: which machine ran it, and a command's answer as output, errors and exit code (runner-step.tsx). */}
           <StepMachineLine machine={step.machine} testId={`${id}-machine`} />
-          {!hideOutput && (shellResultOf(step.output) ? <ShellOutput result={shellResultOf(step.output)!} testId={`${id}-shell`} /> : <StepOutputValue output={step.output} testId={`${id}-output`} />)}
+          {/* A tool search, a tool's details or a base64 file read for a person (tool-result-view.tsx); the raw output stays under "Raw data". */}
+          {!hideOutput &&
+            (hasToolResultView(step) ? (
+              <ToolResultView step={step} testId={id} />
+            ) : shellResultOf(step.output) ? (
+              <ShellOutput result={shellResultOf(step.output)!} testId={`${id}-shell`} />
+            ) : (
+              <StepOutputValue output={step.output} testId={`${id}-output`} />
+            ))}
         </>
       )
     }
