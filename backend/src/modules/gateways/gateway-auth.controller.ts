@@ -26,6 +26,7 @@ import { PrivateGatewayGuard } from './private-gateway.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { GatewayAuthType } from '../../entities/gateway-auth.entity';
+import { gatewayAcceptsKeys } from './gateway-access';
 
 class CreateGatewayAuthBodyDto {
   @IsEnum(GatewayAuthType)
@@ -245,6 +246,23 @@ export class GatewayAuthController {
         throw new HttpException(
           { success: false, message: 'Gateway not found', error: 'GATEWAY_NOT_FOUND' },
           HttpStatus.NOT_FOUND,
+        );
+      }
+
+      // A key for a gateway that ignores keys would be a key that never
+      // works: members-only access admits signed-in members, open access
+      // admits everyone.
+      if (!gatewayAcceptsKeys(gateway as any)) {
+        const open = (gateway as any).accessScope === 'external_open';
+        throw new HttpException(
+          {
+            success: false,
+            message: open
+              ? 'This gateway is open to everyone, so it takes no keys. Set its access to "Outside, protected" to use keys.'
+              : 'This gateway admits signed-in members of your organization only, so it does not accept keys. Set its access to "Outside, protected" to use keys, or sign in to almyty from the client.',
+            error: 'GATEWAY_TAKES_NO_KEYS',
+          },
+          HttpStatus.BAD_REQUEST,
         );
       }
 

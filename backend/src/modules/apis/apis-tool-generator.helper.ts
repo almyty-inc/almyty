@@ -104,13 +104,31 @@ export class ApisToolGeneratorHelper {
     // built; writeToolBatch below re-checks the whole batch under the
     // organization's lock as it writes it.
     assertWithinPerSchemaCap(activeOperations.length, `API '${api.name}'`);
-    const plannedNames = [
-      ...new Set(activeOperations.map((op) => this.generateSemanticToolName(api.name, op))),
-    ];
+    // An operation that already has its tool keeps that tool's name. The
+    // name is derived from the API's name only when the tool is first
+    // made: agents, gateways and skills call a tool by its name, so a
+    // regeneration after the API was renamed (a re-import, a refresh)
+    // updates the same tools under the same names instead of making a
+    // second set under the new name.
+    const toolRepository = this.apiRepository.manager.getRepository(Tool);
+    const own = activeOperations.length
+      ? await toolRepository.find({
+          where: {
+            organizationId: api.organizationId,
+            apiId: api.id,
+            operationId: In(activeOperations.map((op) => op.id)),
+            status: Not(ToolStatus.DELETED),
+          },
+          select: { id: true, name: true, operationId: true },
+          order: { createdAt: 'ASC' },
+        })
+      : [];
+    const ownNames = new Map<string, string>();
+    for (const tool of own) if (tool.operationId && !ownNames.has(tool.operationId)) ownNames.set(tool.operationId, tool.name);
+    const nameFor = (op: Operation) => ownNames.get(op.id) ?? this.generateSemanticToolName(api.name, op);
+    const plannedNames = [...new Set(activeOperations.map(nameFor))];
     const alreadyThere = plannedNames.length
-      ? await this.apiRepository.manager
-          .getRepository(Tool)
-          .count({ where: { organizationId: api.organizationId, name: In(plannedNames), status: Not(ToolStatus.DELETED) } })
+      ? await toolRepository.count({ where: { organizationId: api.organizationId, name: In(plannedNames), status: Not(ToolStatus.DELETED) } })
       : 0;
     await precheckToolQuota(
       this.apiRepository.manager,
@@ -131,7 +149,7 @@ export class ApisToolGeneratorHelper {
       await Promise.all(
         batch.map(async (operation) => {
           const options = {
-            name: this.generateSemanticToolName(api.name, operation),
+            name: nameFor(operation),
             description: capGeneratedDescription(
               operation.description || `${(operation.method || 'GET').toUpperCase()} ${operation.endpoint || ''} operation`,
             ),
@@ -139,7 +157,16 @@ export class ApisToolGeneratorHelper {
             createdBy,
           };
           try {
-            const existingTool = await this.toolsService.findByName(options.name, api.organizationId);
+            let existingTool = await this.toolsService.findByName(options.name, api.organizationId);
+            // The name is another API's tool (two APIs once shared a name,
+            // or one took the other's after a rename): never taken over.
+            // Updated in place, it moved under this API and every agent,
+            // gateway and skill using it called this API instead. This
+            // operation's tool gets a name of its own.
+            if (existingTool && existingTool.apiId && existingTool.apiId !== api.id) {
+              options.name = this.distinctToolName(options.name, api.id);
+              existingTool = await this.toolsService.findByName(options.name, api.organizationId);
+            }
             if (existingTool) {
               updates.push(await this.toolsService.prepareUpdateFromOperation(existingTool, operation, options));
             } else {
@@ -262,6 +289,20 @@ export class ApisToolGeneratorHelper {
     );
     if (typeof (global as any).gc === 'function') (global as any).gc();
     await new Promise((r) => setTimeout(r, 250));
+  }
+
+  /**
+   * A tool name of this API's own, for an operation whose usual name is
+   * another API's tool: the name with a short mark of this API, within the
+   * 64-character limit, the same every time for the same API.
+   */
+  distinctToolName(name: string, apiId: string): string {
+    const mark = createHash('sha1').update(apiId).digest('hex').slice(0, 6);
+    const MAX = 64;
+    let base = name.length + 7 <= MAX ? name : name.substring(0, MAX - 7);
+    // A trailing underscore goes; a loop, not a regex that backtracks.
+    while (base.endsWith('_')) base = base.slice(0, -1);
+    return `${base}_${mark}`;
   }
 
   generateSemanticToolName(apiName: string, operation: any): string {

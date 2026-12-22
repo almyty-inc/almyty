@@ -10,6 +10,8 @@ export interface GatewayInfo {
   type: string;
   /** The gateway's address, e.g. /petstore; the install ref resolves by it first. */
   endpoint?: string;
+  /** The organization that owns it; its slug is the first part of the install ref. */
+  organizationId?: string;
 }
 
 /**
@@ -137,6 +139,38 @@ export class AlmytyClient {
       name: gw.name,
       type: gw.type,
       endpoint: gw.endpoint ?? undefined,
+      organizationId: gw.organizationId ?? undefined,
+    }));
+  }
+
+  /**
+   * The slug of each organization the caller belongs to, by id, from
+   * /auth/profile. Empty when the profile cannot be read: the caller then
+   * prints a placeholder rather than failing the listing.
+   */
+  async organizationSlugs(): Promise<Map<string, string>> {
+    const slugs = new Map<string, string>();
+    try {
+      const profile: any = await this.request('/auth/profile');
+      const memberships = profile?.data?.organizationMemberships ?? profile?.organizationMemberships ?? [];
+      for (const m of Array.isArray(memberships) ? memberships : []) {
+        if (m?.organization?.id && m?.organization?.slug) slugs.set(m.organization.id, m.organization.slug);
+      }
+    } catch {
+      // Listing gateways does not depend on it.
+    }
+    return slugs;
+  }
+
+  /** The agents the caller can see, for `install-agent`. */
+  async listAgents(): Promise<Array<{ id: string; name: string; description?: string; status?: string }>> {
+    const data: any = await this.request('/agents?limit=100');
+    const list = data?.data?.agents || data?.data?.data || data?.data || data || [];
+    return (Array.isArray(list) ? list : []).map((a: any) => ({
+      id: a.id,
+      name: a.name,
+      description: a.description ?? undefined,
+      status: a.status ?? undefined,
     }));
   }
 

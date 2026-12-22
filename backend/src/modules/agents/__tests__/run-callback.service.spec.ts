@@ -183,8 +183,28 @@ describe('starting a run with a callback URL', () => {
     expect(engine.execute).toHaveBeenCalledWith(workflow, 'org-1', 'u-1', expect.objectContaining({ callbackUrl: N8N }));
 
     agents.getAgent.mockResolvedValue(autonomous as any);
-    await new AgentExecutionController(agents as any, engine as any, runtime as any).invokeAgent('a-1', { input: {}, callbackUrl: N8N }, req);
-    expect(runtime.startRun).toHaveBeenCalledWith('a-1', 'org-1', 'u-1', {}, expect.objectContaining({ callbackUrl: N8N }));
+    await new AgentExecutionController(agents as any, engine as any, runtime as any).invokeAgent('a-1', { input: { message: 'hi' }, callbackUrl: N8N }, req);
+    expect(runtime.startRun).toHaveBeenCalledWith('a-1', 'org-1', 'u-1', { message: 'hi' }, expect.objectContaining({ callbackUrl: N8N }));
+  });
+
+  it('POST /agents/:id/invoke tells an autonomous caller what input it needs, and marks where the run came from', async () => {
+    const access = { assertCanExecute: jest.fn(async () => undefined) };
+    const runtime = { startRun: jest.fn(async () => ({ id: 'run-1' })), executionAccess: access };
+    const agents = { getAgent: jest.fn(async () => ({ id: 'a-1', status: 'active', mode: 'autonomous' })) };
+    const controller = new AgentExecutionController(agents as any, { execute: jest.fn() } as any, runtime as any);
+
+    for (const dto of [{}, { input: {} }]) {
+      await expect(controller.invokeAgent('a-1', dto as any, req)).rejects.toMatchObject({
+        status: 400,
+        response: { message: expect.stringContaining('"input": { "message"') },
+      });
+    }
+    expect(runtime.startRun).not.toHaveBeenCalled();
+
+    await controller.invokeAgent('a-1', { input: { message: 'hi' }, metadata: { source: 'mcp' } }, req);
+    expect(runtime.startRun).toHaveBeenCalledWith('a-1', 'org-1', 'u-1', { message: 'hi' }, expect.objectContaining({ metadata: { source: 'mcp' } }));
+    await controller.invokeAgent('a-1', { input: { message: 'hi' } }, req);
+    expect(runtime.startRun).toHaveBeenLastCalledWith('a-1', 'org-1', 'u-1', { message: 'hi' }, expect.objectContaining({ metadata: { source: 'api' } }));
   });
 });
 

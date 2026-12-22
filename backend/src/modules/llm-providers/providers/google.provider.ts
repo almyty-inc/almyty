@@ -9,6 +9,8 @@ import { contentAsText, toGeminiParts } from '../content-parts';
 import { requireModel } from '../model-errors';
 import { geminiResponseFormat } from '../structured-output';
 import { ANTHROPIC_UNCARDED_MAX_TOKENS } from './anthropic.provider';
+import { replyText } from '../reply-text';
+import { providerCallTimeout } from '../call-timeout';
 
 
 /**
@@ -54,7 +56,7 @@ export async function callGoogle(
       ...(apiKey ? { 'x-goog-api-key': apiKey } : {}),
     },
     data: googleRequest,
-    timeout: provider.configuration.timeout || 30000,
+    timeout: providerCallTimeout(provider, request),
     signal: request.signal,
   };
 
@@ -166,7 +168,7 @@ export async function callCustomProvider(
     url: customChatUrl(apiUrl, requestFormat),
     headers,
     data: requestData,
-    timeout: provider.configuration.timeout || 30000,
+    timeout: providerCallTimeout(provider, request),
     signal: request.signal,
   };
 
@@ -183,7 +185,7 @@ export async function callCustomProvider(
 
   if (response.data.choices && response.data.choices[0]) {
     // OpenAI format
-    content = response.data.choices[0].message?.content || response.data.choices[0].text || '';
+    content = replyText(response.data.choices[0].message?.content) || response.data.choices[0].text || '';
     if (response.data.usage) {
       usage = {
         inputTokens: response.data.usage.prompt_tokens || 0,

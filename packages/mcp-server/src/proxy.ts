@@ -78,11 +78,15 @@ export function isEraRefusal(status: number, body: any): boolean {
  * longer than discovery because the LLM may be invoking a long-running tool. */
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 15_000;
 const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
+/** Run states an autonomous run does not move on from by itself. */
+const RUN_SETTLED = new Set(['completed', 'failed', 'cancelled', 'timeout', 'waiting_input', 'waiting_approval']);
 
 interface ProxyOptions {
   /** Override for fetch timeouts. */
   discoveryTimeoutMs?: number;
   toolTimeoutMs?: number;
+  /** How often almyty_invoke_agent re-reads an autonomous run it follows. */
+  runPollMs?: number;
   /** Optional logger for non-fatal warnings (e.g. skills/list failure). */
   warn?: (msg: string) => void;
   /** Which protocol era to speak upstream (default: auto). */
@@ -106,6 +110,7 @@ export class AlmytyProxy {
   private readonly gatewayId?: string;
   private readonly discoveryTimeoutMs: number;
   private readonly toolTimeoutMs: number;
+  private readonly runPollMs: number;
   private readonly warn: (msg: string) => void;
   private readonly configuredEra: UpstreamEra;
   private readonly clientVersion: string;
@@ -119,6 +124,7 @@ export class AlmytyProxy {
     this.gatewayId = gatewayId;
     this.discoveryTimeoutMs = options.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS;
     this.toolTimeoutMs = options.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+    this.runPollMs = options.runPollMs ?? 1_000;
     // Default warning sink: stderr (stdout is reserved for the MCP protocol).
     this.warn = options.warn ?? ((m) => process.stderr.write(`[almyty mcp-server] ${m}\n`));
     this.configuredEra = options.era ?? 'auto';
@@ -358,7 +364,35 @@ export class AlmytyProxy {
   async assignToolToGateway(gatewayId: string, toolId: string): Promise<any> { return this.rest('POST', `/gateways/${gatewayId}/tools`, { toolId }); }
   async listAgents(): Promise<any> { return this.rest('GET', '/agents'); }
   async createAgent(data: object): Promise<any> { return this.rest('POST', '/agents', data); }
-  async invokeAgent(agentId: string, input: object): Promise<any> { return this.rest('POST', `/agents/${agentId}/invoke`, input); }
+  /**
+   * Run an agent and return its answer. POST /agents/:id/invoke takes
+   * `{ input }`; the input itself as the body was a request without one,
+   * which never ran. A workflow agent answers in that call; an autonomous
+   * agent's call starts a run, which is followed here until it finishes (or
+   * stops to wait on a person) within the tool timeout.
+   */
+  async invokeAgent(agentId: string, input: object): Promise<any> {
+    const started = await this.rest('POST', `/agents/${encodeURIComponent(agentId)}/invoke`, {
+      input,
+      metadata: { source: 'mcp' },
+    });
+    const run = started?.data;
+    if (!run?.id || run?.mode !== 'autonomous') return started;
+    const deadline = Date.now() + Math.max(this.toolTimeoutMs - 5_000, 1_000);
+    let current = run;
+    while (!RUN_SETTLED.has(current?.status) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, this.runPollMs));
+      const read = await this.rest('GET', `/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(run.id)}`);
+      current = read?.data ?? current;
+    }
+    return {
+      runId: run.id,
+      status: current?.status,
+      output: current?.output ?? null,
+      error: current?.error ?? null,
+      ...(RUN_SETTLED.has(current?.status) ? {} : { note: 'The run is still going; read it later in the almyty app.' }),
+    };
+  }
   async listProviders(): Promise<any> { return this.rest('GET', '/llm-providers'); }
   async addProvider(data: object): Promise<any> { return this.rest('POST', '/llm-providers', data); }
 }

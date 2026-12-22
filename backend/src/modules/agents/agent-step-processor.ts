@@ -1,3 +1,4 @@
+import { replyText } from '../llm-providers/reply-text';
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { Between, FindOptionsWhere, In, Not } from 'typeorm';
 
@@ -2270,7 +2271,7 @@ export class AgentStepProcessor {
         code: NO_ANSWER_CODES[kind],
         finishReason: llmResponse.message?.finishReason ?? null,
         retried: retry,
-        ...(llmResponse.message?.content ? { content: llmResponse.message.content.substring(0, 200) } : {}),
+        ...(llmResponse.message?.content ? { content: replyText(llmResponse.message.content).substring(0, 200) } : {}),
         ...answeredBy(llmResponse, acting),
       },
       cost: llmResponse.cost || 0,
@@ -2400,7 +2401,7 @@ export class AgentStepProcessor {
     run.totalTokens += spentTokens;
     chargeRole(run, acting, spent, spentTokens);
 
-    const content = response.message?.content || '';
+    const content = replyText(response.message?.content);
     if (!content.trim() && draft.trim()) return standIn('empty', undefined, spent);
     // Cut off at its output limit: not an answer; the whole draft stands in.
     if (stoppedAtOutputLimit(response.message?.finishReason) && draft.trim()) return standIn('output_limit', undefined, spent);

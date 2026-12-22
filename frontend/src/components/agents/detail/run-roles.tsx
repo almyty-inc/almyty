@@ -9,6 +9,7 @@
  */
 import { ArrowUpRight, Bot, Cpu } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 
 import { Badge } from '@/components/ui/badge'
 import { PURPOSE_LABELS, STRATEGY_LABELS } from '@/components/agents/builder/agent-models'
@@ -18,6 +19,8 @@ import type { RouteAttribution } from '@/types/models'
 import { RoutingAttribution } from './routing-attribution'
 import { pluralized } from '@/lib/utils'
 import { addCosts, costsOf, costsTitle, formatCosts } from '@/lib/format'
+import { llmProvidersQuery } from '@/lib/llm-providers-query'
+import { providerTypeLabels } from '@/components/llm-providers/provider-type-config'
 
 function purposeLabel(purpose: string): string {
   if (purpose === 'specialist') return 'Specialist'
@@ -176,7 +179,7 @@ function remainder(total: Record<string, number>, spent: Record<string, number>)
  * "Specialists" line: what the run cost beyond its roles.
  */
 /** A line of "Cost by role". A specialist's has no token count: its run's tokens are its own. */
-export type CostLine = Omit<RoleCost, 'tokens'> & { tokens?: RoleCost['tokens'] }
+export type CostLine = Omit<RoleCost, 'tokens'> & { tokens?: RoleCost['tokens']; /** The model a checker's line ran on. */ model?: string }
 
 export function specialistCosts(run: AgentRun, roles: Record<string, RoleCost>): Record<string, CostLine> {
   const steps = Array.isArray(run.steps) ? run.steps : []
@@ -264,14 +267,137 @@ function unchargedChecks(run: AgentRun, roleCosts: Record<string, RoleCost>): Ro
   }
 }
 
+/** One checker's verdict on a verify step and what it spent (the backend's checkerVerdicts). */
+export interface CheckerSpend {
+  checker?: string
+  verdict?: string
+  error?: string
+  note?: string
+  model?: string
+  providerId?: string
+  routing?: RouteAttribution
+  cost?: number
+  costs?: Record<string, number>
+  tokens?: { input?: number; output?: number }
+}
+
+/** The checkers of a verify step that say what they spent; none on steps recorded before they did. */
+export function checkersWithSpend(step: AgentRunStep): CheckerSpend[] {
+  const out = step?.output && typeof step.output === 'object' ? step.output : {}
+  const list: unknown[] = Array.isArray(out.checkers) ? out.checkers : []
+  return list.filter(
+    (c): c is CheckerSpend =>
+      !!c && typeof c === 'object' && (Object.keys(costsOf(c as CheckerSpend)).length > 0 || tokenCount((c as CheckerSpend).tokens as RoleCost['tokens']) > 0),
+  )
+}
+
+/** The model a checker ran on: the routed card when the router chose, else its own. */
+export function checkerModel(checker: CheckerSpend): string | undefined {
+  return checker.routing?.vendorModelId || checker.model || undefined
+}
+
+/** A provider connection's vendor name by id, when the run view knows it. */
+export type ProviderLabel = (providerId: string | undefined) => string | undefined
+
+const noLabel: ProviderLabel = () => undefined
+
+/** The organization's providers by vendor name ("DeepSeek", not the connection's free-text name), read only when needed. */
+export function useProviderLabel(enabled: boolean): ProviderLabel {
+  const { data } = useQuery({ ...llmProvidersQuery, enabled })
+  const providers: Array<{ id: string; type?: string; name?: string }> = Array.isArray(data) ? data : []
+  return (providerId) => {
+    if (!providerId) return undefined
+    const provider = providers.find((p) => p.id === providerId)
+    if (!provider) return undefined
+    return (provider.type && (providerTypeLabels as Record<string, string>)[provider.type]) || provider.name || undefined
+  }
+}
+
+/** Whether the answer check's steps are this line's: its own role, or none (runs before it had one). */
+function isAnswerCheck(step: AgentRunStep): boolean {
+  return step?.type === 'verify' && (!step.role || step.role.key === 'answer_check')
+}
+
+/**
+ * The answer check a line per checker: "Answer check · DeepSeek", on its
+ * model, with its calls, tokens and cost. `roleCosts.answer_check` is one
+ * sum for the whole panel, so a check by three checkers on three vendors
+ * read as a single row. Returns the lines and what they account for; the
+ * rest (steps recorded before checkers carried their spend) stays on the
+ * "Answer check" line, so the table still adds up to the run's cost.
+ */
+export function checkerCosts(
+  run: AgentRun,
+  providerLabel: ProviderLabel = noLabel,
+): { lines: Record<string, CostLine>; costs: Record<string, number>; tokens: number; steps: number } {
+  const lines: Record<string, CostLine> = {}
+  let costs: Record<string, number> = {}
+  let tokens = 0
+  let steps = 0
+  for (const step of Array.isArray(run.steps) ? run.steps : []) {
+    if (!isAnswerCheck(step)) continue
+    const checkers = checkersWithSpend(step)
+    if (checkers.length === 0) continue
+    steps++
+    for (const c of checkers) {
+      const model = checkerModel(c)
+      const key = `answer_check:${c.providerId ?? ''}:${model ?? c.checker ?? ''}`
+      const vendor = providerLabel(c.providerId) ?? c.checker
+      const line: CostLine = lines[key] ?? {
+        name: vendor ? `Answer check · ${vendor}` : 'Answer check',
+        purpose: 'checker',
+        calls: 0,
+        cost: 0,
+        costs: {},
+        tokens: 0,
+        ...(model ? { model } : {}),
+      }
+      const spent = costsOf(c)
+      const used = tokenCount(c.tokens as RoleCost['tokens'])
+      line.calls += 1
+      line.costs = addCosts(line.costs, spent)
+      line.cost = line.costs.USD ?? 0
+      line.tokens = tokenCount(line.tokens) + used
+      lines[key] = line
+      costs = addCosts(costs, spent)
+      tokens += used
+    }
+  }
+  return { lines, costs, tokens, steps }
+}
+
+/** The run's role lines with the answer check split per checker; what the checkers do not account for stays on "Answer check". */
+function splitAnswerCheck(run: AgentRun, own: Record<string, RoleCost>, providerLabel: ProviderLabel): Record<string, CostLine> {
+  const total = own.answer_check
+  const split = checkerCosts(run, providerLabel)
+  if (!total || Object.keys(split.lines).length === 0) return own
+  const { answer_check: _whole, ...rest } = own
+  const left = remainder(costsOf(total), split.costs)
+  const out: Record<string, CostLine> = { ...rest, ...split.lines }
+  if (Object.keys(left).length > 0) {
+    out.answer_check = {
+      ...total,
+      calls: Math.max(0, (total.calls ?? 0) - split.steps),
+      cost: left.USD ?? 0,
+      costs: left,
+      tokens: Math.max(0, tokenCount(total.tokens) - split.tokens),
+    }
+  }
+  return out
+}
+
 /** The run's cost split by role, from `run.metadata.roleCosts`, the answer check and specialists included. Nothing for runs without it. */
 export function RoleCostTable({ run }: { run: AgentRun }) {
   const roleCosts = run.metadata?.roleCosts as Record<string, RoleCost> | undefined
   const strategy = run.metadata?.strategy as AutonomousStrategyKey | undefined
+  // The providers are read only for a run whose checkers carry their own spend: a line names its vendor.
+  const perChecker = Array.isArray(run.steps) && run.steps.some((s) => isAnswerCheck(s) && checkersWithSpend(s).length > 0)
+  const providerLabel = useProviderLabel(perChecker)
   if (!roleCosts || typeof roleCosts !== 'object') return null
   const checks = unchargedChecks(run, roleCosts)
   const own: Record<string, RoleCost> = checks ? { ...roleCosts, answer_check: checks } : roleCosts
-  const rows = Object.entries<CostLine>({ ...own, ...specialistCosts(run, own) }).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
+  const lines = splitAnswerCheck(run, own, providerLabel)
+  const rows = Object.entries<CostLine>({ ...lines, ...specialistCosts(run, own) }).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
   if (rows.length === 0) return null
   return (
     <div data-testid="role-costs">
@@ -297,7 +423,10 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
           <tbody>
             {rows.map(([key, line]) => (
               <tr key={key} className="border-b last:border-0" data-testid={`role-cost-${key}`}>
-                <td className="px-2 py-1.5 font-medium">{line?.name || key}</td>
+                <td className="px-2 py-1.5 font-medium">
+                  {line?.name || key}
+                  {line?.model && <span className="ml-1.5 font-mono font-normal text-muted-foreground" data-testid="role-cost-model">{line.model}</span>}
+                </td>
                 <td className="px-2 py-1.5">{purposeBesideName(line?.purpose ?? '', line?.name || key)}</td>
                 <td className="px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
                 <td className="px-2 py-1.5 text-right">{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>

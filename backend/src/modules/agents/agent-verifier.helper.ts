@@ -1,3 +1,4 @@
+import { replyText } from '../llm-providers/reply-text';
 import { Injectable } from '@nestjs/common';
 import { Costs, addCosts, spentCosts } from '../../common/money';
 
@@ -14,6 +15,7 @@ import { answerCodeFindings, CODE_CHECKER, type WholeToolResult } from './answer
 import { verifiedRule, verifyCheckerFinding } from './checker-findings';
 import { screenNotes } from './checker-notes';
 import { isOutOfCredits, withNoCreditsReason } from '../llm-providers/model-errors';
+import { LLM_CALL_CEILING_MS } from '../llm-providers/call-timeout';
 
 /** Verdict-merge policy for a verify node's checker panel. */
 export type VerifyPolicy = 'all_pass' | 'majority' | 'any_fail_blocks';
@@ -116,6 +118,11 @@ export interface VerifyPanelResult {
     model?: string;
     providerId?: string;
     routing?: ChatResponse['routing'];
+    /** This checker's spend and tokens; the panel's `cost`/`tokens` are their sums. */
+    cost?: number;
+    costs?: Costs;
+    inputTokens?: number;
+    outputTokens?: number;
   }>;
   cost: number;
   /** The checkers' spend per currency (common/money.ts); `cost` is its USD entry. */
@@ -399,6 +406,20 @@ function specPrompt(rules: string, focus?: string): string {
   );
 }
 
+/** One checker's verdict as a verify step records it: what it found, who gave it, what it spent. */
+export interface CheckerVerdict {
+  checker: string;
+  verdict: 'pass' | 'fail' | 'error';
+  error?: string;
+  note?: string;
+  model?: string;
+  providerId?: string;
+  routing?: ChatResponse['routing'];
+  cost?: number;
+  costs?: Costs;
+  tokens?: { input: number; output: number };
+}
+
 /**
  * Each checker's verdict, for the verify step it is recorded on: why one
  * gave none ("the checker's reply was cut off at its output limit ...")
@@ -406,12 +427,19 @@ function specPrompt(rules: string, focus?: string): string {
  */
 export function checkerVerdicts(
   panel: Pick<VerifyPanelResult, 'checkers'>,
-): Array<{ checker: string; verdict: 'pass' | 'fail' | 'error'; error?: string; note?: string }> {
+): CheckerVerdict[] {
   return (panel.checkers ?? []).map((c) => ({
     checker: c.checker,
     verdict: c.verdict,
     ...(c.error ? { error: c.error } : {}),
     ...(c.note ? { note: c.note } : {}),
+    // Who gave the verdict and what it spent: one checker's line in the
+    // run view's "Cost by role" and on the verify step.
+    ...(c.model ? { model: c.model } : {}),
+    ...(c.providerId ? { providerId: c.providerId } : {}),
+    ...(c.routing ? { routing: c.routing } : {}),
+    ...(c.cost !== undefined || c.costs ? { cost: c.cost || 0, costs: c.costs ?? spentCosts(c) } : {}),
+    ...(c.inputTokens || c.outputTokens ? { tokens: { input: c.inputTokens || 0, output: c.outputTokens || 0 } } : {}),
   }));
 }
 
@@ -524,6 +552,10 @@ export class AgentVerifierHelper {
           ...(r.model ? { model: r.model } : {}),
           ...(r.providerId ? { providerId: r.providerId } : {}),
           ...(r.routing ? { routing: r.routing } : {}),
+          // What this checker spent, so the run view gives each checker its
+          // own line of "Cost by role" (the panel's totals stay below).
+          ...(r.cost !== undefined || r.costs ? { cost: r.cost || 0, costs: spentCosts(r) } : {}),
+          ...(r.inputTokens || r.outputTokens ? { inputTokens: r.inputTokens || 0, outputTokens: r.outputTokens || 0 } : {}),
         };
       }),
       cost: checkerResults.reduce((s, r) => s + (r.cost || 0), 0),
@@ -622,6 +654,11 @@ export class AgentVerifierHelper {
         // verdict listing a dozen items was cut off mid-JSON, read as no
         // verdict, and the answer was sent back for paid revisions.
         maxTokens,
+        // The whole verdict, not streamed, over the run's evidence: the
+        // provider's timeout (which bounds the silence between a streamed
+        // step's chunks) cut checkers off at 30s on a week of hourly
+        // forecasts. A checker waits as long as any call may (call-timeout.ts).
+        timeoutMs: LLM_CALL_CEILING_MS,
         signal,
       };
       // The verdict in its schema where the provider takes one
@@ -637,7 +674,8 @@ export class AgentVerifierHelper {
         response = await this.llmProvidersService.chat(checker.providerId ?? null, { ...request, currentTime: true }, organizationId, userId);
       }
 
-      const raw = response?.message?.content || '';
+      // A reply as a list of chunks (Mistral) is read as its text: raw.trim on a list threw.
+      const raw = replyText(response?.message?.content);
       const parsed = this.parseCheckerJson(raw);
       const cost = response?.cost || 0;
       const costs = spentCosts(response);

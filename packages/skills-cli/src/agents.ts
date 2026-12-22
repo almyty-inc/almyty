@@ -195,11 +195,34 @@ export function getAllTargets(projectDir: string): AgentTarget[] {
 }
 
 /**
- * Filter agents by name (case-insensitive partial match).
+ * The agents a list of names asks for: per name, the one findAgentConfig
+ * picks (exact, then prefix, then substring), so `pi` is Pi and not
+ * GitHub Copilot.
  */
 export function filterAgents(agents: AgentTarget[], filter: string[]): AgentTarget[] {
-  const normalized = filter.map(f => f.toLowerCase());
-  return agents.filter(a => normalized.some(f => a.name.toLowerCase().includes(f)));
+  const picked = new Set<AgentTarget>();
+  for (const f of filter) {
+    const agent = findAgentConfig(f, agents);
+    if (agent) picked.add(agent);
+  }
+  return agents.filter((a) => picked.has(a));
+}
+
+/**
+ * The known agent a `--agent` filter names: an exact (case-insensitive)
+ * name first, then a name it starts, then a name containing it. Substring
+ * alone sent `-a pi` to GitHub Copilot ("copilot" contains "pi").
+ * Spaces, dashes and parentheses are ignored: `claude-code`, `droid`.
+ */
+export function findAgentConfig<T extends { name: string }>(filter: string, configs: T[]): T | undefined {
+  const norm = (s: string) => s.toLowerCase().replace(/[\s\-()]/g, '');
+  const wanted = norm(filter);
+  if (!wanted) return undefined;
+  return (
+    configs.find((c) => norm(c.name) === wanted) ??
+    configs.find((c) => norm(c.name).startsWith(wanted)) ??
+    configs.find((c) => norm(c.name).includes(wanted))
+  );
 }
 
 /**
