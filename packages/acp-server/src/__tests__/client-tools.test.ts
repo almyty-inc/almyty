@@ -62,7 +62,8 @@ describe('editor tools: the run reads and changes local files through the editor
     const [, input, , extras] = calls.startRun[0];
     expect(extras.clientTools.map((t: any) => t.name)).toEqual(['editor_read_file', 'editor_write_file', 'editor_run_command']);
     // The model hears once where the user works.
-    expect(input.message).toContain(WS);
+    expect(input).toContain(WS);
+    expect(input).toContain('Fix the bug');
     expect(client.violations).toEqual([]);
   });
 
@@ -71,7 +72,7 @@ describe('editor tools: the run reads and changes local files through the editor
     const client = new FakeAcpClient({ proxy, capabilities: {} });
     await prompt(client);
     expect(calls.startRun[0][3].clientTools).toEqual([]);
-    expect(calls.startRun[0][1].message).toBe('Fix the bug');
+    expect(calls.startRun[0][1]).toBe('Fix the bug');
     expect(clientToolSpecs({ fs: { readTextFile: true } }).map((t) => t.name)).toEqual(['editor_read_file']);
   });
 

@@ -729,14 +729,14 @@ export class AlmytyAcpAgent {
     try {
       if (session.activeRunId) {
         // Continue an existing run that is waiting for input
-        run = await this.call((p) => p.sendRunInput(session.agentId, session.activeRunId!, { message: input }));
+        run = await this.call((p) => p.sendRunInput(session.agentId, session.activeRunId!, { input }));
         run = { ...run, id: run?.id ?? session.activeRunId };
       } else {
         // Start a new run, reusing the session's conversation for history.
         // The editor tools go with it when the client can run them.
         const clientTools = clientToolSpecs(this.clientCapabilities);
         const message = clientTools.length && !session.conversationId ? withWorkspaceNote(input, session.cwd) : input;
-        run = await this.call((p) => p.startRun(session.agentId, { message }, session.conversationId, { clientTools }));
+        run = await this.call((p) => p.startRun(session.agentId, message, session.conversationId, { clientTools }));
         this.sessions.update(session.id, {
           activeRunId: run.id,
           conversationId: run.conversationId || session.conversationId,
@@ -823,6 +823,7 @@ export class AlmytyAcpAgent {
 
       if (signal.aborted) {
         await this.call((p) => p.cancelRun(session.agentId, runId)).catch(() => undefined);
+        this.sessions.update(session.id, { activeRunId: undefined });
         return { stopReason: 'cancelled' };
       }
 
@@ -850,6 +851,12 @@ export class AlmytyAcpAgent {
         else if (said.length === 0) say('The agent is waiting for your reply.');
       } else {
         this.sessions.update(session.id, { activeRunId: undefined });
+        // The stream ended while the run still waits on something this turn could not settle.
+        if (finalRun.status === 'waiting_client_tool' || finalRun.status === 'waiting_approval') {
+          say(
+            `${said.length ? '\n\n' : ''}The run is still waiting ${finalRun.status === 'waiting_approval' ? 'for an approval' : 'for your editor'} in almyty (run ${runId}).`,
+          );
+        }
       }
 
       if (finalRun.status === 'cancelled') {
@@ -859,6 +866,7 @@ export class AlmytyAcpAgent {
     } catch (err) {
       if (signal.aborted) {
         if (run?.id) await this.call((p) => p.cancelRun(session.agentId, run!.id)).catch(() => undefined);
+        this.sessions.update(session.id, { activeRunId: undefined });
         return { stopReason: 'cancelled' };
       }
       // Never swallowed: the user sees why the turn ended.

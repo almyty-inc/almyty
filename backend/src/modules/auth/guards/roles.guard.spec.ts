@@ -1,6 +1,6 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { RolesGuard, ROLES_KEY, PERMISSIONS_KEY } from './roles.guard';
+import { RolesGuard, ROLES_KEY, PERMISSIONS_KEY, ORGANIZATION_CONTEXT_REQUIRED } from './roles.guard';
 import { OrganizationRole } from '../../../entities/user-organization.entity';
 
 describe('RolesGuard', () => {
@@ -79,7 +79,7 @@ describe('RolesGuard', () => {
         });
 
         expect(() => guard.canActivate(mockContext)).toThrow(
-          new ForbiddenException('Organization context required')
+          new ForbiddenException(ORGANIZATION_CONTEXT_REQUIRED)
         );
       });
 

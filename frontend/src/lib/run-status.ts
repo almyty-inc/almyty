@@ -30,6 +30,12 @@ const runPresentation = {
     "icon": "pause-circle",
     "terminal": false
   },
+  "waiting_client_tool": {
+    "label": "Waiting for your editor",
+    "tone": "warning",
+    "icon": "pause-circle",
+    "terminal": false
+  },
   "sleeping": {
     "label": "Sleeping",
     "tone": "neutral",

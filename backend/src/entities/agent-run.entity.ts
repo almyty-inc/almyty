@@ -18,6 +18,12 @@ export enum AgentRunStatus {
   TIMEOUT = 'timeout',
   /** Run paused on a HITL approval gate. Resumes on approve, terminates on reject. */
   WAITING_APPROVAL = 'waiting_approval',
+  /**
+   * Run paused on a client tool call (an editor tool the caller runs, see
+   * agents/client-tools.ts). Resumes when the caller posts the outcome, or
+   * when the call times out.
+   */
+  WAITING_CLIENT_TOOL = 'waiting_client_tool',
 }
 
 export enum AgentMode {

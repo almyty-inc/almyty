@@ -42,6 +42,7 @@ import { BudgetsService } from '../budgets/budgets.service';
 import { conversationTitle } from './conversation-title';
 import { runForViewers, runLogView } from './run-log-privacy';
 import { withAskedTimeZone } from './run-clock';
+import type { ClientToolSpec } from './client-tools';
 import {
   ExecutionAccessService,
   ExecutionPrincipal,
@@ -311,6 +312,12 @@ export class AgentRuntimeService implements OnModuleInit {
        * already accepted by acceptCallbackUrl. Only an API caller gives one.
        */
       callbackUrl?: string;
+      /**
+       * Tools the caller runs itself (client-tools.ts), already checked by
+       * normalizeClientTools. Kept on the run's metadata and offered to the
+       * model with the agent's own; only an API caller declares them.
+       */
+      clientTools?: ClientToolSpec[];
     },
 
   ): Promise<AgentRun> {
@@ -488,7 +495,10 @@ export class AgentRuntimeService implements OnModuleInit {
     };
     // With the time zone it was asked in (the browser's, a schedule's, its
     // parent's): its steps are told the date on that clock (run-clock.ts).
-    const runMetadata = withAskedTimeZone(options?.metadata);
+    const runMetadata = withAskedTimeZone({
+      ...(options?.metadata ?? {}),
+      ...(options?.clientTools?.length ? { clientTools: options.clientTools } : {}),
+    });
     const run = this.runRepository.create({
       agentId,
       organizationId,

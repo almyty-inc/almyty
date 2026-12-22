@@ -1,0 +1,112 @@
+import { BadRequestException } from '@nestjs/common';
+import type { AgentRun } from '../../entities/agent-run.entity';
+
+/**
+ * Client tools: tools a run is started with that its caller runs, not the
+ * server. The ACP server (packages/acp-server) declares the editor's file
+ * and terminal tools this way, so an agent works on the files on the
+ * user's machine through their editor.
+ *
+ * The caller declares them on POST /agents/:id/runs (`clientTools`); they
+ * are kept on the run (`metadata.clientTools`) and offered to the model
+ * with the agent's own tools. When the model calls one, the step records
+ * the call, the run waits (`waiting_client_tool`) with the call on
+ * `workingMemory.pendingClientToolCalls`, and `client_tool.requested` goes
+ * out on the run's stream. The caller runs it and posts the outcome to
+ * POST /agents/:id/runs/:runId/client-tool-results (ClientToolsService),
+ * which writes it as the call's result and resumes the run once no call
+ * is left. A call nobody answers within CLIENT_TOOL_TIMEOUT_MS fails with
+ * a message the model reads, and the run goes on.
+ */
+
+/** A tool the caller runs, as declared on the run. */
+export interface ClientToolSpec {
+  name: string;
+  description: string;
+  parameters: Record<string, any>;
+}
+
+/** A client tool call the run waits on. */
+export interface PendingClientToolCall {
+  toolCallId: string;
+  toolName: string;
+  parameters: Record<string, any>;
+  /** ISO 8601: when the run started waiting on it. */
+  requestedAt: string;
+}
+
+/** Client tool names: a namespace of their own, so none can stand in for a built-in or one of the agent's tools. */
+export const CLIENT_TOOL_NAME = /^editor_[a-z][a-z0-9_]{0,40}$/;
+/** At most this many client tools per run. */
+export const MAX_CLIENT_TOOLS = 16;
+const MAX_DESCRIPTION = 2_000;
+const MAX_SCHEMA_CHARS = 8_000;
+
+/** How long a client tool call may wait for its outcome: CLIENT_TOOL_TIMEOUT_MS, default 15 minutes. */
+export function clientToolTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.CLIENT_TOOL_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? n : 15 * 60_000;
+}
+
+/**
+ * The client tools a run-start request declares, checked: a list of
+ * `{ name, description, parameters }` with names in the `editor_` space
+ * and an object JSON schema each. Nothing declared: an empty list. A
+ * malformed declaration is refused (400), never half taken.
+ */
+export function normalizeClientTools(raw: unknown): ClientToolSpec[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new BadRequestException('clientTools must be a list of { name, description, parameters }');
+  if (raw.length > MAX_CLIENT_TOOLS) throw new BadRequestException(`At most ${MAX_CLIENT_TOOLS} clientTools per run`);
+  const seen = new Set<string>();
+  return raw.map((t: any, i: number) => {
+    const where = `clientTools[${i}]`;
+    if (!t || typeof t !== 'object') throw new BadRequestException(`${where} must be an object`);
+    if (typeof t.name !== 'string' || !CLIENT_TOOL_NAME.test(t.name)) {
+      throw new BadRequestException(`${where}.name must match ${CLIENT_TOOL_NAME.source} (for example editor_read_file)`);
+    }
+    if (seen.has(t.name)) throw new BadRequestException(`${where}.name ${t.name} is declared twice`);
+    seen.add(t.name);
+    if (typeof t.description !== 'string' || !t.description.trim()) throw new BadRequestException(`${where}.description is required`);
+    const parameters = t.parameters ?? { type: 'object', properties: {} };
+    if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) || parameters.type !== 'object') {
+      throw new BadRequestException(`${where}.parameters must be a JSON schema of type object`);
+    }
+    if (JSON.stringify(parameters).length > MAX_SCHEMA_CHARS) throw new BadRequestException(`${where}.parameters is too large`);
+    return { name: t.name, description: t.description.trim().slice(0, MAX_DESCRIPTION), parameters };
+  });
+}
+
+/** The client tools declared on a run. */
+export function clientToolsOf(run: Pick<AgentRun, 'metadata'>): ClientToolSpec[] {
+  const tools = run.metadata?.clientTools;
+  return Array.isArray(tools) ? tools.filter((t: any) => t && typeof t.name === 'string') : [];
+}
+
+/** Whether a tool call names one of the run's client tools. */
+export function isClientToolCall(run: Pick<AgentRun, 'metadata'>, name: string): boolean {
+  return clientToolsOf(run).some((t) => t.name === name);
+}
+
+/** The model's definitions of the run's client tools, beside the agent's own. */
+export function clientToolDefinitions(run: Pick<AgentRun, 'metadata'>): Array<{ name: string; description: string; parameters: Record<string, any> }> {
+  return clientToolsOf(run).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
+}
+
+/** The client tool calls a run waits on. */
+export function pendingClientToolCalls(run: Pick<AgentRun, 'workingMemory'>): PendingClientToolCall[] {
+  const calls = run.workingMemory?.pendingClientToolCalls;
+  return Array.isArray(calls) ? calls : [];
+}
+
+/** A client tool call as the run's steps record it: run in the caller's editor. */
+export function clientToolStep(call: PendingClientToolCall, outcome: { result?: string; error?: string }, now = new Date()) {
+  return {
+    type: 'tool_call',
+    input: { tool: call.toolName, parameters: call.parameters, ranIn: 'editor' as const },
+    output: outcome.error ? undefined : outcome.result ?? '',
+    duration: Math.max(0, now.getTime() - (Date.parse(call.requestedAt) || now.getTime())),
+    timestamp: now.toISOString(),
+    ...(outcome.error ? { error: outcome.error } : {}),
+  };
+}

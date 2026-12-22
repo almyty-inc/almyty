@@ -84,6 +84,7 @@ import { NO_ANSWER_CODES, NO_ANSWER_REASONS, NO_ANSWER_RETRIES, type NoAnswerKin
 import { stoppedAtOutputLimit } from '../llm-providers/output-limit';
 import { syncMachineSpend } from './machine-spend';
 import { stepMachine } from './step-machine';
+import { PendingClientToolCall, clientToolDefinitions, clientToolStep, isClientToolCall } from './client-tools';
 
 /** How many of an agent's earlier answers a "skipped as already reported" claim is checked against, and from how many days back. */
 export const EARLIER_ANSWERS_MAX = 50;
@@ -766,7 +767,8 @@ export class AgentStepProcessor {
         }
       }
 
-      const allToolDefs = [...llmTools, ...subAgentDefs, ...teammateDefs];
+      // The editor tools the run's caller declared (client-tools.ts), beside the agent's own.
+      const allToolDefs = [...llmTools, ...subAgentDefs, ...teammateDefs, ...clientToolDefinitions(run)];
       // What the step records as the tools it was given: the agent's own
       // (its tools, the agents it may call, its teammates). The built-ins
       // every agent gets (wait, ask_user, request_approval, the memory
@@ -940,6 +942,8 @@ export class AgentStepProcessor {
 
         // Calls an approval policy's amount rule held for a person.
         const gated: GatedToolCall[] = [];
+        // Editor tool calls the run's caller makes (client-tools.ts).
+        const clientCalls: PendingClientToolCall[] = [];
         // Scripts' change sets waiting for a person (code mode).
         const changeSets: PendingChangeSet[] = [];
         // A hosted workspace that was starting when a call needed it.
@@ -953,7 +957,7 @@ export class AgentStepProcessor {
         // The call under way: on the log as started, and as finished once the
         // next one begins or the loop ends (closeCall), with what it did.
         let open: OpenCall | null = null;
-        const callLocals = () => ({ gated, changeSets, waking, unknown, wakeRetryMs, machineFailure });
+        const callLocals = () => ({ gated, changeSets, waking, unknown, wakeRetryMs, machineFailure, clientCalls });
         // Execute each tool call
         for (const toolCall of responseMessage.toolCalls) {
           if (open && !(await this.closeCall(journal, run, open, callLocals()))) {
@@ -973,6 +977,7 @@ export class AgentStepProcessor {
             unknown.push(...(local.unknown ?? []));
             if ('wakeRetryMs' in local) wakeRetryMs = local.wakeRetryMs;
             if ('machineFailure' in local) machineFailure = local.machineFailure;
+            clientCalls.push(...(local.clientCalls ?? []));
             continue;
           }
           // The tool-call budget, spent per call rather than per step.
@@ -1013,6 +1018,14 @@ export class AgentStepProcessor {
 
           // Check for built-in tools first
           this.s.emitEvent(runId, 'tool.started', { step: run.currentStep, toolCallId: toolCall.id, tool: toolCall.name });
+
+          // An editor tool (client-tools.ts): the run's caller makes it, once
+          // this step has committed and the run waits for it.
+          if (isClientToolCall(run, toolCall.name)) {
+            clientCalls.push({ toolCallId: toolCall.id, toolName: toolCall.name, parameters: toolCall.parameters || {}, requestedAt: new Date().toISOString() });
+            toolCall.executionTime = 0;
+            continue;
+          }
 
           // Memory tools go through the agent's memory settings (whose
           // memory, which account, the never-save rules); offered, and so
@@ -1496,6 +1509,58 @@ export class AgentStepProcessor {
         if (open && !(await this.closeCall(journal, run, open, callLocals()))) {
           await this.abandonIfTerminal(run, expectedStep);
           return 'done';
+        }
+
+        // Editor tool calls (client tools, client-tools.ts): the caller runs
+        // them and posts their outcomes (ClientToolsService), and the run
+        // waits for them. Beside a call that holds the run for something
+        // else they are not made, and the model is told so.
+        if (clientCalls.length > 0) {
+          if (machineFailure || wakeRetryMs !== null || gated.length > 0 || changeSets.length > 0 || unknown.length > 0) {
+            for (const call of clientCalls) {
+              const error = 'Not run: the run had to wait on another call first. Call it again if it is still needed.';
+              if (run.conversationId) {
+                const msg = Message.createToolResultMessage(run.conversationId, call.toolCallId, error, error);
+                msg.runId = run.id;
+                await this.s.messageRepository.save(msg);
+              }
+              run.steps.push(clientToolStep(call, { error }));
+            }
+          } else {
+            const stepDuration = Date.now() - stepStart;
+            run.steps.push({
+              type: 'llm_call',
+              role: stampOf(acting),
+              input: { messageCount, toolCount: ownToolCount },
+              output: {
+                status: 'waiting_client_tool',
+                clientToolCalls: clientCalls.map((c) => ({ tool: c.toolName, toolCallId: c.toolCallId })),
+                ...answeredBy(llmResponse, acting),
+              },
+              cost: stepCost,
+              costs: stepCosts,
+              tokens: { input: stepInputTokens, output: stepOutputTokens },
+              duration: stepDuration,
+              timestamp: new Date().toISOString(),
+            });
+            run.workingMemory = { ...(run.workingMemory || {}), pendingClientToolCalls: clientCalls };
+            run.status = AgentRunStatus.WAITING_CLIENT_TOOL;
+            run.currentStep++;
+            run.executionTime += stepDuration;
+            if (!(await this.commitStep(run, expectedStep))) return 'done';
+            // After the commit: an outcome posted for a call is taken only
+            // from a run that already waits on it.
+            for (const call of clientCalls) {
+              this.s.emitEvent(runId, 'client_tool.requested', {
+                step: run.currentStep,
+                toolCallId: call.toolCallId,
+                tool: call.toolName,
+                arguments: call.parameters,
+              });
+            }
+            this.s.emitEvent(runId, 'step.completed', { step: run.currentStep, status: 'waiting_client_tool' });
+            return 'waiting';
+          }
         }
 
         // A call's hosted machine failed to start or wake: nothing more can

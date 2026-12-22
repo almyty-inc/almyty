@@ -190,7 +190,8 @@ export class AlmytyProxy {
 
   async startRun(
     id: string,
-    input: Record<string, unknown>,
+    /** The message: text, as the run's first user message. */
+    input: string | Record<string, unknown>,
     conversationId?: string,
     extras: { clientTools?: unknown[] } = {},
   ): Promise<AgentRun> {

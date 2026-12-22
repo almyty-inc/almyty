@@ -37,6 +37,8 @@ import { resumeSeqOf, streamPosOf } from './run-stream-position';
 import { writeRunStream } from './run-stream-writer';
 import { openEventStream } from '../../common/utils/event-stream';
 import { callbackUrlOf } from './run-callback.service';
+import { ClientToolsService } from './client-tools.service';
+import { normalizeClientTools } from './client-tools';
 
 @Controller('agents')
 @ApiTags('Agents')
@@ -58,6 +60,8 @@ export class AgentRunsController {
     @Optional() private readonly codeMode?: CodeModeService,
     // Optional for the same reason: "Delete run".
     @Optional() private readonly runDeletion?: AgentRunDeletionService,
+    // Optional for the same reason: editor (client) tool results.
+    @Optional() private readonly clientTools?: ClientToolsService,
   ) {}
 
   /**
@@ -117,10 +121,12 @@ export class AgentRunsController {
   @ApiResponse({ status: 201, description: 'Run started, returns runId' })
   async startRun(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { input: any; maxSteps?: number; maxCostCents?: number; maxDurationMs?: number; conversationId?: string; callbackUrl?: string },
+    @Body() body: { input: any; maxSteps?: number; maxCostCents?: number; maxDurationMs?: number; conversationId?: string; callbackUrl?: string; clientTools?: unknown },
     @Request() req: any,
   ) {
     const callbackUrl = callbackUrlOf(body);
+    // Checked before anything is started: a malformed declaration is a 400.
+    const clientTools = normalizeClientTools(body?.clientTools);
     try {
       const organizationId = req.user.currentOrganizationId;
       if (!organizationId) {
@@ -137,6 +143,8 @@ export class AgentRunsController {
         maxDurationMs: body.maxDurationMs,
         conversationId: body.conversationId,
         ...(callbackUrl ? { callbackUrl } : {}),
+        // Tools the caller runs itself (the ACP server's editor tools).
+        ...(clientTools.length ? { clientTools } : {}),
         principal: userPrincipal(userId),
       });
 
@@ -399,6 +407,54 @@ export class AgentRunsController {
     } catch (error) {
       throw new HttpException(
         { success: false, message: error.message, error: 'RUN_INPUT_FAILED' },
+        error.status || HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
+  /**
+   * The outcome of a client tool call the run waits on (client-tools.ts):
+   * `{ toolCallId, result }` or `{ toolCallId, error }`. Only from the
+   * person who started the run; the run resumes once it waits on no other
+   * call. 400 when the run does not wait on that call.
+   */
+  @Post(':id/runs/:runId/client-tool-results')
+  @Roles('member', 'admin', 'owner')
+  @RbacAction(RBAC_PERMISSIONS.AGENTS_EXECUTE)
+  @ApiOperation({ summary: 'Hand back the outcome of an editor (client) tool call; resumes the run' })
+  @ApiResponse({ status: 201, description: 'Outcome recorded' })
+  @ApiResponse({ status: 400, description: 'The run is not waiting on that call' })
+  @ApiResponse({ status: 403, description: 'Not the person who started the run' })
+  async submitClientToolResult(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('runId', ParseUUIDPipe) runId: string,
+    @Body() body: { toolCallId: string; result?: string; error?: string },
+    @Request() req: any,
+  ) {
+    try {
+      const organizationId = req.user.currentOrganizationId;
+      if (!organizationId) {
+        throw new HttpException(
+          { success: false, message: 'No organization found', error: 'NO_ORGANIZATION' },
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      if (!this.clientTools) {
+        throw new HttpException('Client tools are not available here', HttpStatus.SERVICE_UNAVAILABLE);
+      }
+      const run = await this.clientTools.submit({
+        agentId: id,
+        runId,
+        organizationId,
+        userId: req.user.sub || req.user.id,
+        toolCallId: body?.toolCallId,
+        result: body?.result,
+        error: body?.error,
+      });
+      return { success: true, data: { id: run.id, status: run.status }, message: 'Tool result recorded' };
+    } catch (error) {
+      throw new HttpException(
+        { success: false, message: error.message, error: 'CLIENT_TOOL_RESULT_FAILED' },
         error.status || HttpStatus.BAD_REQUEST,
       );
     }
