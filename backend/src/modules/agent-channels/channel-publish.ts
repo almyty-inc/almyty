@@ -34,8 +34,14 @@ export const GATEWAY_TYPE_FOR_CHANNEL: Record<string, GatewayType | null> = Obje
   [ChannelType.IRC]: GatewayType.IRC,
   [ChannelType.WIDGET]: GatewayType.CHAT_WIDGET,
   [ChannelType.A2A]: GatewayType.A2A,
-  // These produce a file someone downloads. Nothing to stand up.
-  [ChannelType.TUI]: null,
+  // A terminal app is a file someone downloads, and it talks to the agent
+  // as a visitor through the same public chat API the web chat uses: its
+  // own hosted-chat gateway, so the channel's visitor rules, rate limits and
+  // spend caps apply, and its runs are stamped with this channel. Stood up
+  // when the app is built (it has no Publish button), on an address only
+  // the app knows (terminalChatSlug).
+  [ChannelType.TUI]: GatewayType.HOSTED_CHAT,
+  // A file someone downloads that opens the agent's web chat. Nothing to stand up.
   [ChannelType.DESKTOP]: null,
 });
 
@@ -125,6 +131,8 @@ export const PUBLISH_REFUSALS = Object.freeze({
     'The website widget has no sign-in, so it only goes on a channel anyone can use. Set who can use it to anyone with the link, or use the web chat, which asks people to sign in.',
   DESKTOP_NEEDS_WEB_CHAT:
     'A desktop app opens the agent’s web chat. Add a web chat channel to this agent first.',
+  TERMINAL_SIGN_IN_UNSUPPORTED:
+    'A terminal app can ask people for an email code, but it has no browser to sign them in with OAuth or SSO. Set who can use it to anyone with the link or to email verification.',
 });
 
 export type PublishRefusalCode = keyof typeof PUBLISH_REFUSALS;
@@ -164,6 +172,20 @@ export function endpointFor(channel: { id: string }): string {
   return `/channels/${channel.id}`;
 }
 
+/**
+ * The chat address a terminal app talks to: `app-` and the channel id.
+ *
+ * Not the channel's slug, which only a web chat keeps unique across every
+ * organization (it is a public subdomain). Derived from the id instead, so
+ * it cannot collide with any web chat or another app and needs no
+ * reservation, and nobody guesses it from the agent's name. The build
+ * bakes it into the binary. It is an address in the same public API as
+ * the web chat, under the same visitor rules.
+ */
+export function terminalChatSlug(channelId: string): string {
+  return `app-${channelId}`.toLowerCase();
+}
+
 /** What the gateway is called in a list of gateways. */
 export function gatewayNameFor(agentName: string, channelName: string): string {
   return `${agentName} (${channelName})`;
@@ -193,7 +215,7 @@ export function rateLimitFor(limits: VisitorLimits, type: ChannelType | string =
   // internet, and the ceiling is the spend bound while the sender is still
   // unverified. A2A callers are machines holding a key, so they get the
   // surface ceiling too.
-  if (type !== ChannelType.WEB && type !== ChannelType.WIDGET) {
+  if (type !== ChannelType.WEB && type !== ChannelType.WIDGET && type !== ChannelType.TUI) {
     const perHour = Math.max(perUser, perIp);
     return {
       enabled: true,
@@ -213,8 +235,8 @@ export function rateLimitFor(limits: VisitorLimits, type: ChannelType | string =
  * agent, overridden per channel) and the hosted chat and widget read it
  * from there on every request, so there is no second copy to drift.
  *
- * The web chat needs its address block too: it is looked up by
- * `configuration -> 'hostedChat' ->> 'slug'`.
+ * The web chat and the terminal app need their address block too: a
+ * hosted chat is looked up by `configuration -> 'hostedChat' ->> 'slug'`.
  */
 export function gatewayConfigurationFor(
   channel: { id: string; type: ChannelType | string; slug?: string | null; configuration?: Record<string, any> | null },
@@ -240,11 +262,12 @@ export function gatewayConfigurationFor(
   if (MESSAGING_CHANNEL_TYPES.includes(channel.type as ChannelType)) {
     base.aiDisclosure = disclosure === false ? false : disclosure.trim() || true;
   }
-  if (channel.type !== ChannelType.WEB) return base;
+  if (channel.type !== ChannelType.WEB && channel.type !== ChannelType.TUI) return base;
+  const slug = channel.type === ChannelType.TUI ? terminalChatSlug(channel.id) : channel.slug;
   return {
     ...base,
     hostedChat: {
-      slug: channel.slug,
+      slug,
       // Mirrored so a reader without the channel in hand (the custom-domain
       // and sign-in URL builders) still sees the rule. The public page
       // itself reads the channel's.

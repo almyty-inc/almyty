@@ -105,13 +105,26 @@ added with **Add a judge**.
 Experimental, and not claimed to save money (see `docs/strategies.md`).
 
 - The run's first step is the exploration: every explorer is its own run
-  of this agent (`metadata.actAs`), on the explorer's model, with the
-  agent's tools, told to gather rather than answer, in parallel. Each
+  of this agent (`metadata.actAs`), on the explorer's model, in
+  parallel, briefed to explore and report and change nothing. An explorer
+  only reads (`metadata.readOnly`, `read-only-run.ts`): of the agent's
+  tools it holds those whose side-effect class is read, never a runner's
+  `shell.exec` (a runner has no read-only shell), and of the built-ins
+  only `wait`; no memory writes, no agents, no code mode. Only the main
+  role's own loop, the patch, holds tools that write. Each
   child run gets an equal share of the parent's remaining budget and at
   most five minutes, and is driven step by step by the worker running its
   parent (`startRun(..., { inline: true })`) rather than queued, so a
   parent never holds the only worker while its child waits behind it. The
   same goes for an agent panelist's or teammate's run.
+- A child that sleeps (a hosted machine waking) is waited out until its
+  wake time, up to its own time limit; one that stops for a person is
+  cancelled and what it asked goes back to the parent. A child never
+  outlives its parent: when a run ends, however it ends, its children still
+  going are cancelled, and theirs (`child-runs.ts`). A child's tool calls
+  and steps are forwarded to its parent's event stream tagged with the
+  role (`child`: run id, role, label such as "Explorer 1 · deepseek-chat");
+  tool events keep their names, the rest arrive as `child.<type>`.
 - The summariser compresses their findings into the `extract_context`
   brief (same instruction, same strict parse). A brief that does not
   validate fails the run with `EXTRACTED_CONTEXT_INVALID` rather than
@@ -252,11 +265,12 @@ These rules hold for the verify gate and the strategy checks alike
 - When the request names a window ("look back 7 days", "since
   2026-11-01"), the checker is given its first and last day, and told to
   count the days between dates rather than estimate them.
-- A checker call asks for 8,192 output tokens where its model card says
-  the model may write that much (the card's most output comes from the
-  price feed), the model's own most where that is less, and 4,096 when
-  the card does not say, unless the checker sets its own. A reply cut
-  off mid-way is read up to its last complete item.
+- A checker call asks for as much output as its model card says the
+  model may write; when the card does not say, it names no limit of its
+  own and the provider path gives the model its most (`output-limit.ts`),
+  unless the checker sets its own. Checkers are asked for a concise
+  verdict. A reply cut off mid-way is read up to its last complete item;
+  one that could not be read at all says it was cut off.
 
 ### What decides the verdict
 
@@ -302,16 +316,34 @@ newer than 4.17.21") or false day arithmetic is not confirmed. A
 confirmed finding is written in the platform's words, naming the item
 and the field.
 
+A checker that says the answer, or part of it, is wrong ("the answer to
+(1) must be No, not Yes") fails it: it is told to put that in `failures`,
+never in `notes`, and such a correction is confirmed when its claim is in
+the answer and gives the value it calls wrong, and its evidence is in any
+of the sources the answer was written from: the user's message, the tool
+results (and the articles they hold), or the date the run's models were
+told. A refund past its window is day arithmetic over a delivery date in
+the request and today's date, neither of them a tool result. Evidence is
+compared loosely (case, whitespace and markdown aside; a date matches in
+any of the usual spellings). A note that states such a correction and
+quotes one of those sources counts the same way.
+
+**An answer that contradicts itself.** An answer that answers the same
+question both Yes and No ("(1) Full refund: Yes" and, after a "Revised
+Decision", "(1) Full refund: No") fails on its own, as a code check: "the
+answer contradicts itself". Whichever is right, it is not a reply to send.
+
 **Checker notes.** Everything else a checker says is a checker note:
 whether an item meets the agent's rules, which items it picked or left
 out, relevance, wording, style, and every failure the code could not
 confirm. Notes are shown on the run's `verify` step under "Checker
 notes" and nowhere else: never on the answer, never in a visitor
-channel. They never change the verdict and never count against "No errors
-found". In six rounds of runs on staging the platform's own checks were
-right every time, and a checker's rule and selection judgements were
-not; this is why only the first two kinds decide.
-
+channel. They do not change the verdict, but a check that passed while
+a checker's note says the answer is wrong is shown amber ("Possible
+issue — check the notes"), not green. In six rounds of runs on staging
+the platform's own checks were right every time, and a checker's rule
+and selection judgements were not; this is why only the first two kinds
+decide.
 The reply format is `VERDICT_SCHEMA`: `failures`, `notes`, and in
 `confirmed` only the ids, numbers, names or versions of what the checker
 found right (sent as a JSON schema to OpenAI, Azure OpenAI and Gemini,
@@ -322,11 +354,12 @@ note.
 A workflow's `verify` step and a mid-run review have no tool results to
 check against; there a checker's failure counts as it gives it, unless
 it states a false version order or false day arithmetic.
-- A checker call asks for 8,192 output tokens where its model card says
-  the model may write that much (the card's most output comes from the
-  price feed), the model's own most where that is less, and 4,096 when
-  the card does not say, unless the checker sets its own. A reply cut
-  off mid-way is read up to its last complete item.
+- A checker call asks for as much output as its model card says the
+  model may write; when the card does not say, it names no limit of its
+  own and the provider path gives the model its most (`output-limit.ts`),
+  unless the checker sets its own. Checkers are asked for a concise
+  verdict. A reply cut off mid-way is read up to its last complete item;
+  one that could not be read at all says it was cut off.
 - When no checker gives a verdict, the answer is not sent back for
   revision, even with revising on. The run completes, the `verify` step
   says why each checker gave none, and the answer is marked "Note: this

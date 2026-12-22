@@ -12,11 +12,27 @@ export interface CapabilityDef {
   parameters: Record<string, unknown>;
   /**
    * Inputs that ARE the command or code the method runs. The pattern checks
-   * for command and SQL injection skip them (tools/tool-executable-inputs.ts):
-   * running a command is the method's purpose, and what guards it is the
-   * runner's sandbox, its binary and deny policies, and ask-first approvals.
+   * for command and SQL injection and for path traversal skip them
+   * (tools/tool-executable-inputs.ts): running a command is the method's
+   * purpose, a `../` inside one is not a path the backend resolves (the
+   * shell could `cd ..` as easily), and what guards it is the runner's
+   * sandbox, its binary and deny policies, and ask-first approvals.
    */
   executableInputs?: string[];
+  /**
+   * Inputs handed to what runs as data, never interpreted by a shell: a
+   * command's standard input. Skipped by the same checks as executable
+   * inputs; a file written through stdin may hold backticks, `$(...)` or
+   * `../` as text.
+   */
+  dataInputs?: string[];
+  /**
+   * Inputs that are a path relative to the workspace root. The generic
+   * path-traversal pattern skips them; instead the tool executor refuses a
+   * value that resolves outside the root (`../..`), which is the traversal
+   * that matters. `repo/../docs` stays inside and passes.
+   */
+  workspacePathInputs?: string[];
 }
 
 export const RUNNER_CAPABILITIES: CapabilityDef[] = [
@@ -45,6 +61,8 @@ export const RUNNER_CAPABILITIES: CapabilityDef[] = [
     description: 'Execute a one-shot shell command on the runner host. Captures stdout/stderr and exit code. Workspace-scoped.',
     requiresWorkspace: true,
     executableInputs: ['command'],
+    dataInputs: ['input'],
+    workspacePathInputs: ['cwd'],
     parameters: {
       type: 'object',
       properties: {
@@ -80,6 +98,33 @@ export const RUNNER_CAPABILITIES: CapabilityDef[] = [
 /** The inputs of a runner method that are the command it runs (none for an unknown method). */
 export function runnerExecutableInputs(method: string | null | undefined): string[] {
   return RUNNER_CAPABILITIES.find((cap) => cap.method === method)?.executableInputs ?? [];
+}
+
+/** The inputs of a runner method that are data handed to what runs (stdin). */
+export function runnerDataInputs(method: string | null | undefined): string[] {
+  return RUNNER_CAPABILITIES.find((cap) => cap.method === method)?.dataInputs ?? [];
+}
+
+/** The inputs of a runner method that are a path relative to the workspace root. */
+export function runnerWorkspacePathInputs(method: string | null | undefined): string[] {
+  return RUNNER_CAPABILITIES.find((cap) => cap.method === method)?.workspacePathInputs ?? [];
+}
+
+/**
+ * Whether a path relative to the workspace root resolves outside it:
+ * `..`, `../x`, `a/../../x`, and the same with backslashes. An absolute
+ * path is left to the runner, which holds it to its allowedCwdRoots.
+ */
+export function escapesWorkspace(path: string): boolean {
+  const parts = path.replace(/\\/g, '/').split('/');
+  if (parts[0] === '') return false;
+  let depth = 0;
+  for (const part of parts) {
+    if (part === '..') depth--;
+    else if (part !== '' && part !== '.') depth++;
+    if (depth < 0) return true;
+  }
+  return false;
 }
 
 /** The longest a single runner call is waited for: a command's own timeoutMs is honoured up to this. */

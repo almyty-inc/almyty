@@ -192,8 +192,71 @@ export async function callLlmProviderHttpStream<T = any>(
   config: AxiosRequestConfig,
   opts?: LlmCallOptions,
 ): Promise<AxiosResponse<T>> {
-  return axios({
-    ...gatedConfig(config, opts),
-    responseType: 'stream',
+  try {
+    return await axios({
+      ...gatedConfig(config, opts),
+      responseType: 'stream',
+    });
+  } catch (error: any) {
+    await readStreamedErrorBody(error);
+    throw error;
+  }
+}
+
+/** The most of a refused stream's body that is read: a vendor's error is a few hundred bytes. */
+const ERROR_BODY_LIMIT = 64 * 1024;
+const ERROR_BODY_WAIT_MS = 5_000;
+
+/**
+ * A refused streaming call carries its body as a stream, so every reader of
+ * `error.response.data` (the logs, `extractUpstreamErrorMessage`, the
+ * provider's lastError, the run's error) saw a stream object and the vendor's
+ * reason was lost: a Mistral 400 read only "Request failed with status code
+ * 400". Read the body, parse it when it is JSON, put it back on the error,
+ * and add the vendor's message to the error's own.
+ */
+export async function readStreamedErrorBody(error: any): Promise<void> {
+  const response = error?.response;
+  const data = response?.data;
+  if (!data || typeof data.on !== 'function') return;
+  const text = await new Promise<string>((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const done = () => {
+      clearTimeout(timer);
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    };
+    const timer = setTimeout(() => {
+      data.destroy?.();
+      done();
+    }, ERROR_BODY_WAIT_MS);
+    data.on('data', (chunk: Buffer | string) => {
+      if (size >= ERROR_BODY_LIMIT) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      chunks.push(buf.subarray(0, ERROR_BODY_LIMIT - size));
+      size += buf.length;
+    });
+    data.on('end', done);
+    data.on('error', done);
   });
+  let parsed: unknown = text;
+  try {
+    parsed = text ? JSON.parse(text) : text;
+  } catch {
+    // Not JSON: the text is the body.
+  }
+  response.data = parsed;
+  const reason = vendorReason(parsed);
+  if (reason && typeof error.message === 'string' && !error.message.includes(reason)) {
+    error.message = `${error.message}: ${reason}`;
+  }
+}
+
+/** The vendor's own words in an error body: `{ error: { message } }`, `{ message }`, `{ error: '...' }` or plain text. */
+function vendorReason(body: unknown): string | null {
+  const b = body as any;
+  const candidate = [b?.error?.message, b?.message, typeof b?.error === 'string' ? b.error : undefined, typeof b === 'string' ? b : undefined]
+    .find((c) => typeof c === 'string' && c.trim().length > 0);
+  // A key a vendor echoes back never reaches a log or a run's error.
+  return candidate ? String(candidate).replace(/(sk-[a-zA-Z0-9_-]{20,}|ey[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._-]+)/g, '[REDACTED]').trim().slice(0, 500) : null;
 }

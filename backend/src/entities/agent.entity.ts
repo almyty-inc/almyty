@@ -229,6 +229,12 @@ export class Agent {
     /** Temporary agents of its runs that may exist at once. */
     maxTemporaryAgentsAlive?: number;
     /**
+     * Never stored: set on the copy of the agent an explorer's read-only
+     * run works with (read-only-run.ts), so its tool definitions leave out
+     * the built-ins that ask a person.
+     */
+    readOnly?: boolean;
+    /**
      * Label requirements for the machine the agent's runner-backed tools
      * run on (`{ gpu: 'yes' }`). Each such call goes to an online runner
      * the run's principal may use whose labels include all of them

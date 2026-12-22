@@ -82,7 +82,8 @@ describe('ACP: an autonomous answer streams as it is written', () => {
     expect(h.log).toContain('agent_thought_chunk|Looking up the order');
     expect(answerChunks.join('')).not.toContain('Looking up');
     // The prompt answers with the answer, once.
-    expect(reply.result.content).toEqual([{ type: 'text', text: 'Your order ships Monday.' }]);
+    expect(reply.result).toEqual({ stopReason: 'end_turn' });
+    expect(answerChunks.map((l) => l.slice('agent_message_chunk|'.length)).join('')).toBe('Your order ships Monday.');
   });
 
   it('a step the provider never classifies goes out whole when its response lands', () => {
@@ -128,20 +129,20 @@ describe('ACP: an autonomous answer streams as it is written', () => {
       'agent_message_chunk|Your order',
       'agent_message_chunk| ships Monday.',
     ]);
-    expect(reply.result.content).toEqual([{ type: 'text', text: 'Your order ships Monday.' }]);
+    expect(reply.result).toEqual({ stopReason: 'end_turn' });
   });
 });
 
 describe('ACP: an autonomous run’s tool calls reach the editor', () => {
   it('reads each event’s own fields from under `data`, as the run stream sends them', () => {
     expect(mapStreamEvent(ev('tool.started', { step: 0, toolCallId: 't1', tool: 'search_orders' }))).toEqual([
-      { type: 'tool_call', toolCallId: 't1', title: 'search_orders', kind: 'search', status: 'running', rawInput: undefined },
+      { type: 'tool_call', toolCallId: 't1', title: 'Search orders', kind: 'search', status: 'in_progress' },
     ]);
     expect(mapStreamEvent(ev('tool.result', { step: 0, toolCallId: 't1', tool: 'search_orders', success: true, executionTime: 40 }))).toEqual([
-      { type: 'tool_call_update', toolCallId: 't1', status: 'completed', content: undefined },
+      { type: 'tool_call_update', toolCallId: 't1', status: 'completed' },
     ]);
     expect(mapStreamEvent(ev('tool.result', { step: 0, toolCallId: 't2', tool: 'refund', success: false, error: 'Card declined' }))).toEqual([
-      { type: 'tool_call_update', toolCallId: 't2', status: 'error', error: 'Card declined' },
+      { type: 'tool_call_update', toolCallId: 't2', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'Card declined' } }] },
     ]);
   });
 
@@ -154,7 +155,7 @@ describe('ACP: an autonomous run’s tool calls reach the editor', () => {
   it('an event with no envelope (a workflow stream) is read as it is', () => {
     const plain: StreamEvent = { event: 'node.started', data: { nodeId: 'n1', nodeType: 'llm_call', label: 'Draft', data: { nested: true } } };
     expect(mapStreamEvent(plain)).toEqual([
-      { type: 'tool_call', toolCallId: 'n1', title: 'Draft', kind: 'think', status: 'running', rawInput: undefined },
+      { type: 'tool_call', toolCallId: 'n1', title: 'Draft', kind: 'think', status: 'in_progress' },
     ]);
   });
 
@@ -168,7 +169,7 @@ describe('ACP: an autonomous run’s tool calls reach the editor', () => {
     const session = await h.call(2, 'session/new', { cwd: '/tmp' });
     await h.call(3, 'session/prompt', { sessionId: session.result.sessionId, prompt: [{ type: 'text', text: 'Where is my order?' }] });
     const updates = h.sent.map((m) => m?.params?.update).filter(Boolean);
-    expect(updates).toContainEqual(expect.objectContaining({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'search_orders', status: 'running' }));
+    expect(updates).toContainEqual(expect.objectContaining({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Search orders', status: 'in_progress' }));
     expect(updates).toContainEqual(expect.objectContaining({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' }));
   });
 });

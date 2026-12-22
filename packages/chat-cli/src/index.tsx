@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { render, Box, Text } from 'ink';
-import { AlmytyClient, resolveCredentials, defaultOrganization } from '@almyty/client';
+import { resolveCredentials, defaultOrganization } from '@almyty/client';
 import type { AgentInfo, RunLimits } from '@almyty/client';
 
 import { AgentSelector } from './components.js';
@@ -12,6 +12,9 @@ import { explainError, DEFAULT_APP_URL, type ErrorContext } from './errors.js';
 import { EXIT, exitCodeForError } from './exit-codes.js';
 import { readStdin, runHeadless } from './headless.js';
 import { VERSION } from './version.js';
+import { readAppConfig } from './app-config.js';
+import { runApp } from './visitor-app.js';
+import { SourcedClient } from './sourced-client.js';
 
 export { VERSION };
 
@@ -32,6 +35,14 @@ async function main(): Promise<void> {
     console.error(args.error);
     process.exit(EXIT.USAGE);
   }
+
+  // Built as a channel's terminal app: that one agent, as a visitor, with
+  // no almyty login (app-config.ts, visitor-app.tsx).
+  const app = readAppConfig();
+  if (app) {
+    await runApp(app, args);
+    return;
+  }
   if (args.version) {
     console.log(VERSION);
     return;
@@ -49,7 +60,8 @@ async function main(): Promise<void> {
     console.error('  export ALMYTY_TOKEN=<your-token>');
     process.exit(EXIT.AUTH);
   }
-  const client = new AlmytyClient(creds.url, creds.token);
+  // Says it is almyty chat on every request, so its runs are recorded as such.
+  const client = new SourcedClient(creds.url, creds.token);
   const appUrl = process.env.ALMYTY_APP_URL || creds.frontendUrl || DEFAULT_APP_URL;
   const headless = isNonInteractive(args, {
     stdinTty: process.stdin.isTTY === true,

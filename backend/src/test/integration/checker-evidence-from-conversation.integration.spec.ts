@@ -113,6 +113,7 @@ describeIfDb('the checker reads the run conversation (real Postgres)', () => {
     expect(prepared.evidence).not.toContain('OTHER-RUN');
     expect(prepared.evidence).toContain('END-9');
     expect(prepared.rules).toBe('Name the first author.');
-    expect(prepared.checkers[0].maxTokens).toBe(8_192);
+    // The card's most output, not a number of our own.
+    expect(prepared.checkers[0].maxTokens).toBe(64_000);
   });
 });

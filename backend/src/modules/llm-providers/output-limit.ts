@@ -60,8 +60,25 @@ export class OutputLimitResolver {
 
   async resolve(organizationId: string | undefined, provider: LlmProvider, request: ChatRequest): Promise<ChatRequest> {
     const card = await this.cardLimit(organizationId ?? provider.organizationId, provider, request.model);
-    const maxTokens = outputLimitFor(request, provider, card);
+    const learned = learnedOutputCap(provider.id, request.model);
+    const cap = learned !== undefined && (card == null || learned < card) ? learned : card;
+    const maxTokens = outputLimitFor(request, provider, cap);
     return maxTokens === request.maxTokens || maxTokens === undefined ? request : { ...request, maxTokens };
+  }
+
+  /**
+   * What the vendor said the model writes at most (outputCapFromError):
+   * kept for this process, and on the model's cards, so the next call asks
+   * for no more. Never throws: a failed save leaves the in-process value.
+   */
+  async learn(provider: Pick<LlmProvider, 'id'>, model: string | undefined, cap: number): Promise<void> {
+    if (!model || !(cap > 0)) return;
+    rememberOutputCap(provider.id, model, cap);
+    try {
+      await this.models.update({ providerId: provider.id, vendorModelId: model }, { maxOutputTokens: Math.floor(cap) });
+    } catch (err: any) {
+      this.logger.warn(`could not save the output limit the vendor gave for ${model}: ${err?.message ?? err}`);
+    }
   }
 
   private async cardLimit(organizationId: string | undefined, provider: LlmProvider, model: string | undefined): Promise<number | null> {
@@ -69,12 +86,71 @@ export class OutputLimitResolver {
     try {
       const card = await this.models.findOne({
         where: { organizationId, providerId: provider.id, vendorModelId: model },
-        select: { id: true, maxOutputTokens: true },
+        select: { id: true, maxOutputTokens: true, contextLength: true },
       });
-      return card?.maxOutputTokens ?? null;
+      return cardOutputCap(card?.maxOutputTokens, card?.contextLength) ?? null;
     } catch (err: any) {
       this.logger.warn(`model card lookup failed, no output limit from it: ${err?.message ?? err}`);
       return null;
     }
   }
+}
+
+/**
+ * The most a model writes, from its card: its max output, distinct from its
+ * context window. A max output as large as the context window or larger is
+ * the context window copied into the field (the price feed lists Mistral's
+ * mistral-large-4 at 1,048,576 for both, and Mistral refuses anything above
+ * 262,144), so it says nothing about the output and is not used.
+ */
+export function cardOutputCap(maxOutputTokens: number | null | undefined, contextLength: number | null | undefined): number | undefined {
+  const max = positive(maxOutputTokens);
+  if (max === undefined) return undefined;
+  const context = positive(contextLength);
+  return context !== undefined && max >= context ? undefined : max;
+}
+
+/** Output limits vendors have stated in a refusal, by provider and model, for this process. */
+const learnedCaps = new Map<string, number>();
+
+const capKey = (providerId: string, model: string) => `${providerId}\u0000${model}`;
+
+export function rememberOutputCap(providerId: string, model: string, cap: number): void {
+  if (providerId && model && cap > 0) learnedCaps.set(capKey(providerId, model), Math.floor(cap));
+}
+
+export function learnedOutputCap(providerId: string | undefined, model: string | undefined): number | undefined {
+  return providerId && model ? learnedCaps.get(capKey(providerId, model)) : undefined;
+}
+
+/** For tests: forget what vendors stated. */
+export function forgetOutputCaps(): void {
+  learnedCaps.clear();
+}
+
+/**
+ * The output limit a vendor states when it refuses a call for asking too
+ * much: Mistral (code 3058) and OpenAI "max_tokens is too large: 1048576.
+ * This model supports at most 262144 completion tokens", Anthropic
+ * "max_tokens: 100000 > 64000, which is the maximum allowed number of
+ * output tokens". Null when the error states none.
+ */
+export function outputCapFromError(error: unknown): number | null {
+  const e = error as any;
+  const parts: unknown[] = [e?.response?.data, e?.response?.body, e?.message];
+  const text = parts
+    .map((p) => (typeof p === 'string' ? p : p ? JSON.stringify(p) : ''))
+    .join(' ')
+    .slice(0, 4000);
+  const patterns = [
+    /max_(?:completion_|output_)?tokens[^.]{0,80}?too large[\s\S]{0,200}?at most ([\d,]+)\s*(?:completion |output )?tokens/i,
+    /max_(?:completion_|output_)?tokens:? ?[\d,]+ ?> ?([\d,]+),? which is the maximum allowed number of output tokens/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(text);
+    if (!m) continue;
+    const n = Number(m[1].replace(/,/g, ''));
+    if (Number.isFinite(n) && n > 0) return Math.floor(n);
+  }
+  return null;
 }

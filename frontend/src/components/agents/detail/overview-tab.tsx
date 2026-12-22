@@ -254,7 +254,13 @@ export function OverviewTab({
       // agent that starts with "invoices" is given {invoices}, not {message}).
       const input = messageInput(agent.mode === 'autonomous' ? undefined : inputSchemaOf(agent.pipeline?.nodes as any), message)
       // An autonomous run is answered while it is still going; wait for it.
-      settled = invokeAndSettle(agent.id, input)
+      settled = invokeAndSettle(agent.id, input, {
+        // Listed, and counted in the header, from the moment it starts.
+        onStarted: () => {
+          queryClient.invalidateQueries({ queryKey: ['agent-runs', agent.id] })
+          queryClient.invalidateQueries({ queryKey: ['agent', agent.id] })
+        },
+      })
     }
     settled
       .then(showSettled)

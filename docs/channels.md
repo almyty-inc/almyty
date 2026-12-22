@@ -196,7 +196,17 @@ Everything knowable up front is checked before queueing rather than inside the j
 | `desktop` | `electron-builder` | `.AppImage` | NSIS `.exe` | `.app` in a `.zip` |
 
 Everything cross-compiles. A Linux x64 ELF and a macOS arm64 Mach-O both build on a macOS host, and vice versa. The one exception is a macOS `.dmg`, which needs Apple tooling; the desktop app ships a zipped `.app` instead, which any Mac opens.
+The extension depends on the channel type as well as the platform, which the platform table alone cannot express (`artifactExtension`, and `platformFor(target, platform)` for what the build panel lists). This is not cosmetic: a Mach-O executable named `.zip` does not open when double-clicked and browsers try to expand it.
 
+### The terminal app
+
+A terminal app is that agent, for people with no almyty account, under the channel's name. The build compiles `packages/chat-cli` with a configuration baked in (`terminalAppConfig` in `app-build.processor.ts`): the agent (id, name, `<org>/<agent>` reference), the API of the deployment that built it (`BASE_URL`; the build fails without one), the channel id, the chat address it talks to (`terminalChatSlug`: `app-` and the channel id) and the channel's branding. The compile goes through a small Bun.build script (`bunBuildScript`) whose entry imports the configuration module, then the client, so the client sees `globalThis.__ALMYTY_APP__` from its first line. That script stubs `react-devtools-core` (ink imports it from a devtools module it only loads with `DEV=true`; left external, the binary died on launch) and turns off `.env` and bunfig autoloading, so a `.env` wherever someone starts the program cannot configure it.
+
+On launch the client finds that configuration and runs as the app (`visitor-app.tsx`): no login, one agent, a header with the branded name and colour (read live from the chat address, the baked copy as fallback), `/new` and `/quit`. It talks to the agent through the same public chat API the web chat page uses (`/public/chat/:slug/...`): the first request makes an anonymous visitor and returns the session cookie, which the app keeps in `<config dir>/almyty/apps/<channel id>.json` (mode 600). So everything the web chat enforces applies: the sign-in rule (an email code is asked for in the terminal; OAuth and SSO need a browser and are refused for this channel, `TERMINAL_SIGN_IN_UNSUPPORTED`), per-visitor and per-IP limits, the per-run cost cap and the spend caps, and every run carries the channel id and the visitor (`endUserId`), as web chat runs do. `-m` and `--stdin` answer once without the UI.
+
+The chat address is a hosted-chat gateway of the terminal channel's own (`GATEWAY_TYPE_FOR_CHANNEL[tui]`), stood up through `upsertForChannel` like every channel gateway. A terminal channel has no Publish button: building it publishes it (the build route calls `publish`, idempotent, with its checks), so a build is refused while the channel lacks what a public channel needs. The address also answers in a browser at its subdomain; that exposes nothing the binary does not already carry, and the same visitor rules apply.
+
+What recipients need is in the build's handoff: `chmod +x` (a browser never saves a download as executable), and on macOS for an unsigned build either `xattr -d com.apple.quarantine` on it or, after a first refused run, Allow Anyway under System Settings > Privacy & Security.
 The extension depends on the channel type as well as the platform, which the platform table alone cannot express (`artifactExtension`). This is not cosmetic: a Mach-O executable named `.zip` does not open when double-clicked and browsers try to expand it.
 
 ### The icon
@@ -280,10 +290,12 @@ Desktop builds download the pinned Electron release, so the host needs outbound 
 
 The API image should remain lean. The recommended production layout is a dedicated build worker image, with an eventual option to isolate each build in an ephemeral Kubernetes Job. The trade-offs, security boundary, and rollout are in [Builder image topology](./builder-image-topology.md).
 
-Two settings point at what the build packages, both falling back to the monorepo layout:
+Settings that point at what the build packages and where it puts it:
 
-- `APP_BUILD_CLIENT_ENTRY`: the built terminal client. The API image installs `@almyty/chat` at `/opt/almyty` and points this at it.
+- `APP_BUILD_CLIENT_ENTRY`: the built terminal client. The API image builds this commit's `packages/chat-cli` at `/opt/almyty/chat-cli` (CI passes it as the named build context `chat-client-src`) and points this at it; without it, the monorepo layout.
+- `APP_BUILD_BUN_RUNTIMES`: the bun runtimes a cross-compiled terminal app embeds, prefetched into the image (`/opt/almyty/bun-runtimes`). The API runs on a read-only root filesystem, where bun's own download into `$HOME/.bun` failed every macOS build; a build runs bun with HOME, its caches and its temp directory all pointed at writable paths (`prepareBunEnv`), and falls back to a cache under the temp directory for a runtime that was not prefetched. The capabilities check refuses to build when that cache is not writable either.
 - `APP_BUILD_DESKTOP_SHELL`: the Electron shell directory.
+- Storage: artifacts go through `StorageService`. Local storage only works on a writable volume every API replica shares, so a multi-replica deployment needs `STORAGE_TYPE=s3` with `STORAGE_S3_ENDPOINT`, `STORAGE_S3_REGION`, `STORAGE_S3_BUCKET`, `STORAGE_S3_ACCESS_KEY`, `STORAGE_S3_SECRET_KEY` and optionally `STORAGE_S3_PREFIX` (one bucket, several deployments). A storage that cannot be written fails with a sentence saying so, and the capabilities check probes it before a build is queued (`StorageService.writable`).
 
 ### A build is not interactive
 

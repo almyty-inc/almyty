@@ -9,7 +9,10 @@ import { AgentRun } from '../../entities/agent-run.entity';
 import { AgentRunEvent } from '../../entities/agent-run-event.entity';
 import { RunWritten, onRunWritten } from './run-event-writer';
 import { RunLogView, runLogView } from './run-log-privacy';
+import { ChildTag, forwardedEvent } from './child-runs';
 
+/** How many levels of child runs an event is forwarded up (run nesting is capped well below this). */
+const MAX_FORWARD_DEPTH = 16;
 const RUNTIME_EMITTER_SWEEP_INTERVAL_MS = 5 * 60 * 1000; // 5 min
 const TERMINAL_EVENT_TYPES = ['run.completed', 'run.failed', 'run.cancelled'];
 const TERMINAL_RUN_STATES = ['completed', 'failed', 'cancelled', 'timeout'];
@@ -67,6 +70,8 @@ export interface RunRuntimeEvent {
 export class AgentRuntimeEventsHelper implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AgentRuntimeEventsHelper.name);
   private readonly runEmitters = new Map<string, EventEmitter>();
+  /** Child runs whose events go on to their parent's stream too (child-runs.ts, forwardedEvent). */
+  private readonly childForwards = new Map<string, { parentRunId: string; tag: ChildTag }>();
   private emitterSweepTimer?: NodeJS.Timeout;
   private cleanupHook?: (runId: string) => Promise<void>;
   /** Until the runtime service sets its own (setRunLogView), every argument is hidden. */
@@ -143,7 +148,35 @@ export class AgentRuntimeEventsHelper implements OnModuleInit, OnModuleDestroy {
     return this.runEmitters.has(runId);
   }
 
+  /**
+   * Forward a child run's events to its parent's stream, tagged with the
+   * role it runs for, until the returned function is called. A strategy
+   * drives its children inline in this process (AutonomousStrategyRunner),
+   * so their events are emitted here; a grandchild's go up through its
+   * parent's own forwarding.
+   */
+  forwardChildEvents(childRunId: string, parentRunId: string, tag: ChildTag): () => void {
+    if (childRunId === parentRunId) return () => undefined;
+    this.childForwards.set(childRunId, { parentRunId, tag });
+    return () => {
+      if (this.childForwards.get(childRunId)?.parentRunId === parentRunId) this.childForwards.delete(childRunId);
+    };
+  }
+
   emitEvent(runId: string, type: string, data: any): void {
+    // Up the chain of forwards, at most as deep as runs nest (a cycle stops there).
+    let at: string = runId;
+    let next: { type: string; data: any } | null = { type, data };
+    for (let depth = 0; next && depth <= MAX_FORWARD_DEPTH; depth++) {
+      this.emitOwnEvent(at, next.type, next.data);
+      const forward = this.childForwards.get(at);
+      if (!forward) return;
+      next = forwardedEvent(next.type, next.data, forward.tag);
+      at = forward.parentRunId;
+    }
+  }
+
+  private emitOwnEvent(runId: string, type: string, data: any): void {
     const event = { type, data, timestamp: new Date().toISOString() };
 
     const emitter = this.runEmitters.get(runId);

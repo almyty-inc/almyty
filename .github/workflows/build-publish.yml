@@ -122,6 +122,9 @@ jobs:
           context: ./backend
           file: ./backend/Dockerfile
           target: production
+          # The terminal client a Terminal app channel compiles, from this
+          # commit's packages/chat-cli (backend/Dockerfile, stage chat-client).
+          build-contexts: chat-client-src=./packages/chat-cli
           platforms: linux/${{ matrix.platform }}
           outputs: type=image,name=almyty/api,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=api-${{ matrix.platform }}

@@ -84,8 +84,24 @@ describe('the official anthropic SDK against /v1/messages', () => {
       expect(response.status).toBe(200);
     });
 
-    it('hands the agent the system prompt and the whole conversation', async () => {
+    it('hands the agent the whole conversation and sets the client system prompt aside', async () => {
       await ask('ignored', {
+        system: [{ type: 'text', text: 'You are Claude Code, an interactive CLI tool. Tools: Bash, Edit...' }],
+        messages: [
+          { role: 'user', content: 'What is 2+2?' },
+          { role: 'assistant', content: 'Four.' },
+          { role: 'user', content: [{ type: 'text', text: 'And 3+3?' }] },
+        ],
+      });
+      const prompt = llm.calls[0].request.messages.find((m: any) => m.role === 'user').content;
+      expect(prompt).toBe('[user]\nWhat is 2+2?\n\n[assistant]\nFour.\n\n[user]\nAnd 3+3?');
+      expect(JSON.stringify(llm.calls[0].request)).not.toContain('Claude Code');
+    });
+
+    it('keeps the system prompt with x-almyty-keep-client-system: 1', async () => {
+      await client('member', { defaultHeaders: { 'x-almyty-keep-client-system': '1' } }).messages.create({
+        model: `agent:${ID.echo}`,
+        max_tokens: 256,
         system: 'Answer in French.',
         messages: [
           { role: 'user', content: 'What is 2+2?' },
@@ -95,6 +111,22 @@ describe('the official anthropic SDK against /v1/messages', () => {
       });
       const prompt = llm.calls[0].request.messages.find((m: any) => m.role === 'user').content;
       expect(prompt).toBe('[system]\nAnswer in French.\n\n[user]\nWhat is 2+2?\n\n[assistant]\nFour.\n\n[user]\nAnd 3+3?');
+    });
+
+    it('records Claude Code as the client of an autonomous run, with the question as its input', async () => {
+      await client('member', { defaultHeaders: { 'User-Agent': 'claude-cli/2.1.3 (external, cli)' } }).messages.create({
+        model: `agent:${ID.auto}`,
+        max_tokens: 256,
+        system: 'You are Claude Code.',
+        messages: [{ role: 'user', content: 'plan a trip' }],
+      });
+      expect(runtime.started[0].input).toBe('plan a trip');
+      expect(runtime.started[0].options.metadata).toMatchObject({
+        source: 'anthropic_messages',
+        client: { name: 'Claude Code' },
+        clientSystem: 'dropped',
+        question: 'plan a trip',
+      });
     });
 
     it('applies max_tokens and temperature to the model call', async () => {

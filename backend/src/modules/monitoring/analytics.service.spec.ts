@@ -372,7 +372,7 @@ describe('AnalyticsService — request_logs org scope is index-shaped', () => {
 });
 
 describe('AnalyticsService - what the request log and tool usage name', () => {
-  const build = async (opts: { logs?: any[]; toolRows?: any[] }) => {
+  const build = async (opts: { logs?: any[]; toolRows?: any[]; earlier?: any[] }) => {
     const joins: any[] = [];
     const selects: string[] = [];
     const qb = (raw: any[], many: any[]) => {
@@ -397,6 +397,7 @@ describe('AnalyticsService - what the request log and tool usage name', () => {
         take: () => q,
         getRawMany: async () => raw,
         getManyAndCount: async () => [many, many.length],
+        getMany: async () => opts.earlier ?? [],
       };
       return q;
     };
@@ -456,6 +457,26 @@ describe('AnalyticsService - what the request log and tool usage name', () => {
     const { data } = await service.getRequestLogs({ organizationId: 'org-1', page: 1, limit: 25, callerId: 'u1' });
 
     expect(data.map((d: any) => d.client)).toEqual(['claude-ai 0.1.0', 'python-httpx/0.27', 'inspector', null]);
+  });
+
+  // Staging 2026-12-22: after initialize the Client column said "node" for the rest of the session.
+  it("names a legacy session's later requests by the client its initialize named, not the User-Agent", async () => {
+    const { service } = await build({
+      logs: [
+        { id: 'l3', method: 'POST', path: '/p', statusCode: 200, userAgent: 'node', timestamp: new Date('2026-12-22T10:02:00Z'), metadata: { mcp: { method: 'tools/call', clientName: 'unknown', clientVersion: null, sessionId: 's-1' } } },
+        { id: 'l2', method: 'POST', path: '/p', statusCode: 200, userAgent: 'node', timestamp: new Date('2026-12-22T10:01:00Z'), metadata: { mcp: { method: 'tools/list', clientName: 'unknown', clientVersion: null, sessionId: 's-1' } } },
+        { id: 'l1', method: 'POST', path: '/p', statusCode: 200, userAgent: 'node', timestamp: new Date('2026-12-22T10:00:00Z'), metadata: { mcp: { method: 'initialize', clientName: 'claude-code', clientVersion: '2.1.0', sessionId: 's-1' } } },
+        // Another session whose initialize is not on the page: read once.
+        { id: 'l4', method: 'POST', path: '/p', statusCode: 200, userAgent: 'node', timestamp: new Date('2026-12-22T09:00:00Z'), metadata: { mcp: { method: 'tools/list', clientName: 'unknown', clientVersion: null, sessionId: 's-2' } } },
+        // No session: the User-Agent, as before.
+        { id: 'l5', method: 'POST', path: '/p', statusCode: 200, userAgent: 'node', metadata: { mcp: { method: 'tools/list', clientName: 'unknown', clientVersion: null } } },
+      ],
+      earlier: [{ id: 'l0', metadata: { mcp: { method: 'initialize', clientName: 'cursor', clientVersion: '1.7', sessionId: 's-2' } } }],
+    });
+
+    const { data } = await service.getRequestLogs({ organizationId: 'org-1', page: 1, limit: 25, callerId: 'u1' });
+
+    expect(data.map((d: any) => d.client)).toEqual(['claude-code 2.1.0', 'claude-code 2.1.0', 'claude-code 2.1.0', 'cursor 1.7', 'node']);
   });
 
   it('names each tool in tool usage, and null for a tool that is gone', async () => {

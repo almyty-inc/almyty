@@ -80,6 +80,10 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           target: ${{ matrix.target }}
+          # The api image compiles terminal apps from this commit's chat
+          # client (backend/Dockerfile, stage chat-client); other images
+          # have no such stage and get nothing.
+          build-contexts: ${{ matrix.image == 'api' && 'chat-client-src=./packages/chat-cli' || '' }}
           platforms: linux/${{ matrix.platform }}
           provenance: true
           sbom: true

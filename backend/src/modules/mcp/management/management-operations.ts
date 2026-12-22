@@ -774,6 +774,9 @@ exclude('Runner daemon channel: called by the runner on its own machine with its
   'WorkerStreamController.hostedPost',
   'WorkerStreamController.hostedOpen',
 ]);
+exclude('The client side of a client tool call (agents/client-tools.ts): posted by the program that declared the tool when it starts a run (the ACP server, running a call in the user\'s editor), with the outcome of a call only it made. An MCP client declares no client tools, so there is no call of its own to answer.', [
+  'AgentRunsController.submitClientToolResult',
+]);
 exclude('A live event stream (server-sent events). An MCP tool call returns once; the same state is read with the matching get operation (get_run, check_import_status, runners.get_coding_session) or the run is followed as an MCP task.', [
   'AgentExecutionController.streamAgent',
   'AgentRunsController.streamRun',

@@ -343,7 +343,7 @@ export async function runAgent(opts: {
     messageRepository,
     organizationRepository: fakeRepository([{ id: 'org-1', settings: {} }]),
     toolRepository: fakeRepository([
-      { id: 'tool-crm', organizationId: 'org-1', name: 'crm_lookup', description: 'Look up an order', parameters: { type: 'object', properties: { account: { type: 'string' } } } },
+      { id: 'tool-crm', organizationId: 'org-1', name: 'crm_lookup', description: 'Look up an order', httpConfig: { method: 'GET' }, parameters: { type: 'object', properties: { account: { type: 'string' } } } },
       ...(opts.tools ?? []),
     // Active unless a case says otherwise: only active tools are offered (agent-tool-scope.ts).
     ].map((t: any) => ({ status: 'active', ...t }))),
@@ -484,6 +484,8 @@ export async function runAgent(opts: {
     tokens,
     leftover: Object.fromEntries(Object.entries(queues).filter(([, q]) => q.length > 0)),
     runRepository,
+    /** The conversation's messages (tool results a case hands back go here). */
+    messageRepository,
     /** Drive the run again, after the case decided what it was waiting for (an approval). */
     drive: () => drive('run-1'),
     /** agent_run_events, as the commits wrote it (durable runs step 1). */

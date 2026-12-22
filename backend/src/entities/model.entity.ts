@@ -78,6 +78,14 @@ export interface ModelPricing {
   inPerMTok: number;
   outPerMTok: number;
   currency: string;
+  /**
+   * Input read from the vendor's prompt cache, per million tokens, when the
+   * price feed has it (Anthropic: about a tenth of the input price).
+   * Absent: cache reads are priced as input.
+   */
+  cacheReadPerMTok?: number;
+  /** Input written to the prompt cache, per million tokens (Anthropic: about 1.25x input). Absent: priced as input. */
+  cacheWritePerMTok?: number;
 }
 
 export interface ModelLatency {

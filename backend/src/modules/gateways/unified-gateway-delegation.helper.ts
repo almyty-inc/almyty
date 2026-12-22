@@ -37,6 +37,7 @@ import {
   mcpOriginRefusal,
   mcpOutcomeOf,
   recordMcpRequest,
+  recordMcpSession,
   resolveMcpRequestVersion,
 } from '../mcp/core/mcp-http-binding';
 import { McpCallContext } from '../mcp/core/mcp-protocol-core';
@@ -424,14 +425,17 @@ export class UnifiedGatewayDelegation {
     if (result === null) {
       return res.status(202).end();
     }
-
     // A legacy `initialize` gets an Mcp-Session-Id so clients that insist
-    // on one are satisfied. Nothing stores or reads it, and a client's own
+    // on one are satisfied. Its request log row keeps the id beside the
+    // client's name, so the session's later requests, which name no
+    // client, are shown with it (recordMcpSession). A client's own
     // Mcp-Session-Id is never echoed: modern requests carry no session at
     // all (2026-07-28: "do not mint or echo session IDs").
     const single = Array.isArray(result) ? null : result;
     if (ctx.era !== 'modern' && body?.method === 'initialize' && single?.result) {
-      res.setHeader('Mcp-Session-Id', crypto.randomUUID());
+      const sessionId = crypto.randomUUID();
+      res.setHeader('Mcp-Session-Id', sessionId);
+      recordMcpSession(req, sessionId);
     }
 
     // A modern request for a method this server does not serve is a 404

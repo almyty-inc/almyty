@@ -18,6 +18,12 @@ export enum AgentRunStatus {
   TIMEOUT = 'timeout',
   /** Run paused on a HITL approval gate. Resumes on approve, terminates on reject. */
   WAITING_APPROVAL = 'waiting_approval',
+  /**
+   * Run paused on a client tool call (an editor tool the caller runs, see
+   * agents/client-tools.ts). Resumes when the caller posts the outcome, or
+   * when the call times out.
+   */
+  WAITING_CLIENT_TOOL = 'waiting_client_tool',
 }
 
 export enum AgentMode {
@@ -25,6 +31,16 @@ export enum AgentMode {
   AUTONOMOUS = 'autonomous',
 }
 
+/** Which hosted machine ran a step's tool call, and how long it took to start when it had to. */
+export interface StepMachine {
+  environmentId: string;
+  /** The environment's name, when the tool is one of its own (`env.<name>.*`). */
+  environment: string | null;
+  hostedRunnerId: string;
+  workspaceId: string;
+  /** From the first "the machine is starting" answer to the call that ran; absent when it was up. */
+  coldStartMs?: number;
+}
 @Entity('agent_runs')
 @Index(['agentId', 'createdAt'])
 @Index(['organizationId', 'createdAt'])
@@ -109,6 +125,8 @@ export class AgentRun {
     duration?: number;
     timestamp: string;
     error?: string;
+    /** The hosted machine a tool call ran on (agents/step-machine.ts). */
+    machine?: StepMachine;
   }>;
 
   @Column({ default: 0 })

@@ -12,8 +12,10 @@ import { Button } from '@/components/ui/button'
 import { cn, pluralized } from '@/lib/utils'
 import type { AgentRunStep } from '@/types'
 import { RecalledMemories } from './recalled-memories'
+import { ShellOutput, StepMachineLine, shellResultOf } from './runner-step'
+import { ToolResultView, hasToolResultView } from './tool-result-view'
 
-type Step = Pick<AgentRunStep, 'type' | 'input' | 'output'>
+type Step = Pick<AgentRunStep, 'type' | 'input' | 'output'> & Partial<Pick<AgentRunStep, 'machine'>>
 
 function obj(v: unknown): Record<string, any> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {}
@@ -116,6 +118,10 @@ export function modelCallReply(step: Step): string | null {
     }
     case 'waiting_for_machine':
       return 'Waiting for the machine to start'
+    case 'waiting_client_tool': {
+      const calls = Array.isArray(out.clientToolCalls) ? out.clientToolCalls.map((c: any) => c?.tool).filter(Boolean) : []
+      return calls.length ? `Waiting for your editor to run ${calls.join(', ')}` : 'Waiting for your editor'
+    }
     default:
       return null
   }
@@ -356,7 +362,21 @@ export function StepBody({
               )}
             </>
           )}
-          {!hideOutput && <StepOutputValue output={step.output} testId={`${id}-output`} />}
+          {/* A hosted machine's call: which machine ran it, and a command's answer as output, errors and exit code (runner-step.tsx). */}
+          <StepMachineLine machine={step.machine} testId={`${id}-machine`} />
+          {/* An editor tool (ACP): the call ran on the user's machine, through their editor. */}
+          {obj(step.input).ranIn === 'editor' && (
+            <div className="text-xs text-muted-foreground" data-testid={`${id}-ran-in-editor`}>Ran in your editor</div>
+          )}
+          {/* A tool search, a tool's details or a base64 file read for a person (tool-result-view.tsx); the raw output stays under "Raw data". */}
+          {!hideOutput &&
+            (hasToolResultView(step) ? (
+              <ToolResultView step={step} testId={id} />
+            ) : shellResultOf(step.output) ? (
+              <ShellOutput result={shellResultOf(step.output)!} testId={`${id}-shell`} />
+            ) : (
+              <StepOutputValue output={step.output} testId={`${id}-output`} />
+            ))}
         </>
       )
     }

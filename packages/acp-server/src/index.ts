@@ -14,12 +14,14 @@
  * Environment:
  *   ALMYTY_URL     Base URL of the almyty backend (default: https://api.almyty.com)
  *   ALMYTY_TOKEN   API key (auto-read from ~/.almyty/credentials.json)
+ *   ALMYTY_ORG     Organization slug or id (default: the key's own, or <org> of <org>/<agent>)
  */
 
 import * as readline from 'node:readline';
 import { resolveCredentials } from './auth.js';
-import { AlmytyProxy } from './proxy.js';
-import { AlmytyAcpAgent, LOGIN_FLAG, type JsonRpcResponse, type JsonRpcNotification } from './agent.js';
+import { AlmytyProxy, organizationHint } from './proxy.js';
+import { AlmytyAcpAgent, LOGIN_FLAG } from './agent.js';
+import { SessionStore } from './session.js';
 import { createLineHandler } from './dispatch.js';
 import { runLogin } from './login.js';
 import { VERSION } from './version.js';
@@ -61,6 +63,8 @@ Options:
 Environment:
   ALMYTY_URL    Backend URL (default: https://api.almyty.com)
   ALMYTY_TOKEN  API key (or auto-read from ~/.almyty/credentials.json)
+  ALMYTY_ORG    Organization slug or id to work in (default: the key's own,
+                or the org of <org>/<agent>)
 
 Docs: https://docs.almyty.com/cli/acp-server
 `;
@@ -77,14 +81,16 @@ Docs: https://docs.almyty.com/cli/acp-server
 // ── Main ─────────────────────────────────────────────────────────
 
 /** A backend client from the credentials on hand; read again on every call until there are some. */
-function connect(): AlmytyProxy | null {
-  const creds = resolveCredentials();
-  return creds ? new AlmytyProxy(creds.url, creds.token) : null;
+function connectFor(agentRef: string | undefined): () => AlmytyProxy | null {
+  return () => {
+    const creds = resolveCredentials();
+    return creds ? new AlmytyProxy(creds.url, creds.token, organizationHint(agentRef, creds.organizationId)) : null;
+  };
 }
 
 async function main(agentRef: string | undefined): Promise<void> {
   // Send function: write ndjson to stdout
-  const send = (msg: JsonRpcResponse | JsonRpcNotification): void => {
+  const send = (msg: object): void => {
     try {
       process.stdout.write(JSON.stringify(msg) + '\n');
     } catch (err) {
@@ -96,7 +102,7 @@ async function main(agentRef: string | undefined): Promise<void> {
   // ready for JSON-RPC as soon as it spawns. Credentials and the agent are
   // looked up when a request needs them, so `initialize` answers without
   // either.
-  const agent = new AlmytyAcpAgent({ connect, agentRef, send });
+  const agent = new AlmytyAcpAgent({ connect: connectFor(agentRef), agentRef, send, sessionStore: new SessionStore() });
   const handleLine = createLineHandler({ resolveAgent: async () => agent, send });
 
   const rl = readline.createInterface({ input: process.stdin, terminal: false });

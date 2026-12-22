@@ -10,6 +10,7 @@ import { AuditAction, AuditResource } from '../../../entities/audit-log.entity';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { callLlmProviderHttp } from '../../llm-providers/providers/safe-request';
 import { ollamaCloudPrice, providerProfile, vendorListPrice } from '../../llm-providers/provider-profile';
+import { cardOutputCap } from '../../llm-providers/output-limit';
 
 /**
  * Automatic model prices for the catalog.
@@ -51,6 +52,9 @@ export interface FeedPrice {
   outPerMTok: number;
   currency: 'USD';
   source: PriceFeedSource;
+  /** Prompt-cache prices, where the feed has them (ModelPricing). */
+  cacheReadPerMTok?: number;
+  cacheWritePerMTok?: number;
   contextLength?: number;
   /** The most tokens one reply may hold. */
   maxOutputTokens?: number;
@@ -71,6 +75,8 @@ export interface PriceQuote {
    * list on its provider profile, for a vendor neither feed carries.
    */
   source: PriceFeedSource | 'native' | 'vendor_list';
+  cacheReadPerMTok?: number;
+  cacheWritePerMTok?: number;
   contextLength?: number;
   maxOutputTokens?: number;
   inputs?: FeedInputs;
@@ -290,6 +296,14 @@ function perTokenToPerMTok(value: unknown): number | null {
   return Math.round(n * MICRO * MICRO) / MICRO;
 }
 
+/** A feed's prompt-cache prices (per token) onto a price, where it has them. */
+function withCachePrices(price: FeedPrice, readPerToken: unknown, writePerToken: unknown): void {
+  const read = readPerToken == null ? null : perTokenToPerMTok(readPerToken);
+  const write = writePerToken == null ? null : perTokenToPerMTok(writePerToken);
+  if (read !== null) price.cacheReadPerMTok = read;
+  if (write !== null) price.cacheWritePerMTok = write;
+}
+
 function relativeGap(reference: number, other: number): number {
   if (reference === 0 && other === 0) return 0;
   if (reference === 0) return Infinity;
@@ -486,15 +500,28 @@ export class PriceFeedService implements OnModuleInit {
           inPerMTok: quote.inPerMTok,
           outPerMTok: quote.outPerMTok,
           currency: quote.currency,
+          // Prompt-cache prices, when the feed has them: a pod's cached input
+          // is priced at these (model-pass-through.service.ts).
+          ...(quote.cacheReadPerMTok !== undefined ? { cacheReadPerMTok: quote.cacheReadPerMTok } : {}),
+          ...(quote.cacheWritePerMTok !== undefined ? { cacheWritePerMTok: quote.cacheWritePerMTok } : {}),
         };
         next.pricingSource = quote.source;
         next.pricingFetchedAt = quote.fetchedAt;
         if (row.contextLength == null && quote.contextLength) {
           next.contextLength = quote.contextLength;
         }
-        // The most a reply may hold: an answer checker asks for that much room (checkerOutputLimit).
-        if (quote.maxOutputTokens && row.maxOutputTokens !== quote.maxOutputTokens) {
-          next.maxOutputTokens = quote.maxOutputTokens;
+        // The most a reply may hold, distinct from the context window: the
+        // output limit of every call on the model (output-limit.ts). The
+        // feed listed mistral-large-4 at 1,048,576 for both, and the card
+        // took it, so every checker call on it was refused (Mistral allows
+        // 262,144). A stored value as large as the card's context window
+        // is that copy, and is cleared when the feed gives no real one.
+        const context = row.contextLength ?? quote.contextLength;
+        const feedCap = cardOutputCap(quote.maxOutputTokens, context);
+        if (feedCap !== undefined) {
+          if (row.maxOutputTokens !== feedCap) next.maxOutputTokens = feedCap;
+        } else if (row.maxOutputTokens != null && cardOutputCap(row.maxOutputTokens, context) === undefined) {
+          next.maxOutputTokens = null;
         }
         // The inputs the feed says the model takes (image, PDF), onto keys
         // the card does not set yet: an operator's explicit value stays.
@@ -565,7 +592,8 @@ export class PriceFeedService implements OnModuleInit {
   private cardChanged(row: Model, next: Partial<Model>): boolean {
     const samePricing = (a: ModelPricing | null, b: ModelPricing | null) =>
       (a == null && b == null) ||
-      (!!a && !!b && a.inPerMTok === b.inPerMTok && a.outPerMTok === b.outPerMTok && a.currency === b.currency);
+      (!!a && !!b && a.inPerMTok === b.inPerMTok && a.outPerMTok === b.outPerMTok && a.currency === b.currency &&
+        a.cacheReadPerMTok === b.cacheReadPerMTok && a.cacheWritePerMTok === b.cacheWritePerMTok);
     if (row.pricingSource !== next.pricingSource) return true;
     if (!samePricing(row.pricing, next.pricing ?? null)) return true;
     if (next.contextLength !== undefined && row.contextLength !== next.contextLength) return true;
@@ -655,10 +683,13 @@ export class PriceFeedService implements OnModuleInit {
       const outPerMTok = perTokenToPerMTok(raw.output_cost_per_token);
       if (inPerMTok === null || outPerMTok === null) continue;
       const price: FeedPrice = { inPerMTok, outPerMTok, currency: 'USD', source: 'feed:litellm' };
+      withCachePrices(price, raw.cache_read_input_token_cost, raw.cache_creation_input_token_cost);
       const contextLength = Number(raw.max_input_tokens);
       if (Number.isFinite(contextLength) && contextLength > 0) price.contextLength = contextLength;
       const maxOutput = Number(raw.max_output_tokens);
-      if (Number.isFinite(maxOutput) && maxOutput > 0) price.maxOutputTokens = maxOutput;
+      // A max output as large as the context window is the window copied into the field (output-limit.ts), not a max output.
+      const cap = cardOutputCap(maxOutput, price.contextLength);
+      if (cap !== undefined) price.maxOutputTokens = cap;
       // Which inputs besides text the model takes: LiteLLM's own flags.
       if (raw.supports_vision === true || raw.supports_pdf_input === true) {
         price.inputs = { image: raw.supports_vision === true, pdf: raw.supports_pdf_input === true };
@@ -708,10 +739,13 @@ export class PriceFeedService implements OnModuleInit {
       const outPerMTok = perTokenToPerMTok(model.pricing?.completion);
       if (inPerMTok === null || outPerMTok === null) continue;
       const price: FeedPrice = { inPerMTok, outPerMTok, currency: 'USD', source: 'feed:openrouter' };
+      withCachePrices(price, model.pricing?.input_cache_read, model.pricing?.input_cache_write);
       const contextLength = Number(model.context_length);
       if (Number.isFinite(contextLength) && contextLength > 0) price.contextLength = contextLength;
       const maxOutput = Number(model.top_provider?.max_completion_tokens);
-      if (Number.isFinite(maxOutput) && maxOutput > 0) price.maxOutputTokens = maxOutput;
+      // A max output as large as the context window is the window copied into the field (output-limit.ts), not a max output.
+      const cap = cardOutputCap(maxOutput, price.contextLength);
+      if (cap !== undefined) price.maxOutputTokens = cap;
       // Which inputs besides text the model takes, where OpenRouter lists them.
       const modalities: unknown = model.architecture?.input_modalities;
       if (Array.isArray(modalities)) price.inputs = { image: modalities.includes('image'), pdf: modalities.includes('file') };

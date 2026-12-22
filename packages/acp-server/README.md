@@ -1,6 +1,6 @@
 # @almyty/acp-server
 
-ACP (Agent Client Protocol) server for almyty. Exposes any almyty agent over ndjson stdio, compatible with Zed, JetBrains AI, and other ACP clients.
+ACP (Agent Client Protocol) server for almyty. Exposes any almyty agent over ndjson stdio as a coding agent for VS Code (ACP Client extension), Zed, JetBrains and other ACP clients: it streams its answer, plan and tool calls, asks permission through the editor, and reads and edits your local files and runs commands through the editor.
 
 ## Quick start
 
@@ -24,16 +24,38 @@ conversation starts over on that agent.
 
 ## Editor integration
 
-### Zed
+Every config below runs `npx -y @almyty/acp-server <org>/<agent>`. Leave out
+`env` when you logged in with `--login`.
 
-Add to your Zed settings:
+### VS Code (ACP Client extension)
+
+Install `formulahendry.acp-client`, then add to `settings.json`:
+
+```json
+{
+  "acp.agents": {
+    "almyty": {
+      "command": "npx",
+      "args": ["-y", "@almyty/acp-server", "acme/my-agent"],
+      "env": { "ALMYTY_URL": "https://api.almyty.com", "ALMYTY_TOKEN": "almyty_..." }
+    }
+  }
+}
+```
+
+Connect from the ACP Client panel (or `ACP: Connect to Agent`), then
+`ACP: New Conversation`.
+
+### Zed
 
 ```json
 {
   "agent_servers": {
     "almyty": {
+      "type": "custom",
       "command": "npx",
-      "args": ["@almyty/acp-server"]
+      "args": ["-y", "@almyty/acp-server", "acme/my-agent"],
+      "env": { "ALMYTY_URL": "https://api.almyty.com", "ALMYTY_TOKEN": "almyty_..." }
     }
   }
 }
@@ -41,7 +63,60 @@ Add to your Zed settings:
 
 ### JetBrains
 
-Configure as an external ACP agent with command `npx @almyty/acp-server`.
+In `~/.jetbrains/acp.json` (AI Chat > ⋯ > Add Custom Agent):
+
+```json
+{
+  "agent_servers": {
+    "almyty": { "command": "npx", "args": ["-y", "@almyty/acp-server", "acme/my-agent"], "env": {} }
+  }
+}
+```
+
+## Editor tools: local files and terminal
+
+`initialize` reads the client's capabilities. When it advertises
+`fs.readTextFile`, `fs.writeTextFile` or `terminal`, every autonomous run the
+session starts declares the matching client tools (`clientTools` on
+`POST /agents/:id/runs`):
+
+| Tool | ACP methods | Permission |
+|------|-------------|------------|
+| `editor_read_file` (`path`, `line`, `limit`) | `fs/read_text_file` | none |
+| `editor_write_file` (`path` + `content`, or `old_text` + `new_text`) | `fs/read_text_file`, `fs/write_text_file`; the tool call carries a `diff` | `session/request_permission` |
+| `editor_run_command` (`command`, `cwd`, `timeout_seconds`) | `terminal/create` (`sh -c`), `terminal/wait_for_exit`, `terminal/output`, `terminal/release` (`terminal/kill` on timeout); the tool call embeds the `terminal` | `session/request_permission` |
+
+When the model calls one, the run pauses (`waiting_client_tool`) and its
+stream carries `client_tool.requested`; this server runs the call through the
+editor and posts `{ toolCallId, result }` or `{ toolCallId, error }` to
+`POST /agents/:id/runs/:runId/client-tool-results`, which resumes the run.
+Only the user who started the run may post. A call left unanswered for 15
+minutes (`CLIENT_TOOL_TIMEOUT_MS` on the backend) fails with a message the
+model reads.
+
+Paths are resolved against the session's `cwd` and refused when they leave
+it. "Always allow" is remembered per session and per kind (edit, execute).
+An approval the run waits on in almyty (an ask-first tool, an approval rule)
+is asked through `session/request_permission` too and decided with the
+answer.
+
+## Protocol
+
+- `initialize`: `loadSession: true`, `promptCapabilities.embeddedContext: true`
+  (embedded resources are passed to the agent as context),
+  `sessionCapabilities: { list, close }`.
+- `session/new`: takes `cwd`; `mcpServers` are ignored (almyty agents use the
+  tools connected in almyty). A workflow agent's plan follows the response.
+- `session/list` / `session/load`: sessions and their transcripts are kept in
+  `~/.almyty/acp-sessions.json` (`ALMYTY_ACP_SESSIONS_FILE`); `session/load`
+  replays the history as `user_message_chunk` / `agent_message_chunk` before
+  it answers.
+- Tool calls use the spec statuses (`pending`, `in_progress`, `completed`,
+  `failed`), readable titles and kinds, object `rawInput` and
+  `ToolCallContent[]` content. Run errors are said in the chat and end the
+  turn with `end_turn`; `session/cancel` ends it with `cancelled`.
+- Every message is checked against the official ACP v1 schema
+  (`@agentclientprotocol/sdk`) in the tests.
 
 ## Environment variables
 
@@ -49,6 +124,8 @@ Configure as an external ACP agent with command `npx @almyty/acp-server`.
 |----------|-------------|
 | `ALMYTY_URL` | Backend URL (default: `https://api.almyty.com`) |
 | `ALMYTY_TOKEN` | API key (or auto-read from `~/.almyty/credentials.json`) |
+| `ALMYTY_ORG` | Organization slug or id (default: the key's own, or `<org>` of `<org>/<agent>`), sent as `X-Organization-Id` |
+| `ALMYTY_ACP_SESSIONS_FILE` | Where sessions are kept (default `~/.almyty/acp-sessions.json`) |
 
 ## Authentication
 

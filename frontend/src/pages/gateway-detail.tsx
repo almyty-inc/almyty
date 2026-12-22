@@ -475,7 +475,8 @@ export function GatewayDetailPage() {
       <Tabs defaultValue={initialGatewayTab(requestedTab, !!gateway.isSystem)} className="space-y-4">
         <TabsList>
           {!gateway.isSystem && (
-            <TabsTrigger value="tools">Tool scoping ({gatewayTools.length}/{allTools.length})</TabsTrigger>
+            // The tools this gateway exposes. Not "of N": the org's whole catalogue is not what it could expose.
+            <TabsTrigger value="tools">Tool scoping ({gatewayTools.length})</TabsTrigger>
           )}
           <TabsTrigger value="metrics">Metrics</TabsTrigger>
           <TabsTrigger value="integrations">Integrations</TabsTrigger>

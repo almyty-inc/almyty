@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, fireEvent, waitFor, within } from '@testing-library/react'
 
 import { render } from '../../test/setup'
-import { OAuthConsentPage } from '../oauth/consent'
+import { OAuthConsentPage, shownScopes } from '../oauth/consent'
 import { apiGet, apiPost } from '@/lib/api'
 
 vi.mock('@/lib/api', () => ({
@@ -275,8 +275,24 @@ describe('the OAuth consent screen scope wording', () => {
     expect(within(item).getByText(scope, { selector: '.font-mono' })).toBeInTheDocument()
   })
 
+  // Staging 2026-12-22: "mcp:*" was listed beside the scopes it already covers.
+  it('collapses the scopes mcp:* covers into its one line, keeping the ones it does not', async () => {
+    ;(apiGet as any).mockResolvedValue({
+      clientName: 'MCP Inspector',
+      gatewayName: 'Package checks',
+      scopes: ['mcp:tools', 'mcp:resources', 'mcp:prompts', 'mcp:*', 'offline_access'],
+    })
+    render(<OAuthConsentPage />)
+    await screen.findByText('Use everything this gateway offers', { exact: false }, WAIT)
+    const items = screen.getAllByRole('listitem')
+    expect(items.map((li) => within(li).getByText(/^(mcp:|offline)/, { selector: '.font-mono' }).textContent)).toEqual(['mcp:*', 'offline_access'])
+    expect(screen.queryByText('Use its tools', { exact: false })).not.toBeInTheDocument()
+    expect(shownScopes(['mcp:tools', 'mcp:prompts'])).toEqual(['mcp:tools', 'mcp:prompts'])
+    expect(shownScopes(['mcp:*', 'mcp:*', 'mcp:widgets'])).toEqual(['mcp:*'])
+  })
+
   it('words every scope the authorization server advertises', async () => {
-    const advertised = ['mcp:tools', 'mcp:resources', 'mcp:prompts', 'mcp:*']
+    const advertised = ['mcp:tools', 'mcp:resources', 'mcp:prompts']
     ;(apiGet as any).mockResolvedValue({
       clientName: 'MCP Inspector',
       gatewayName: 'Package checks',

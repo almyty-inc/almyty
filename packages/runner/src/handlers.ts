@@ -68,6 +68,13 @@ export interface HandlerContext {
    * inside the call's workspace root; otherwise the root, as before.
    */
   defaultShellCwd?: string;
+  /**
+   * Variables every shell.exec gets beneath its own: on a hosted runner,
+   * git's Authorization header for the repository's host
+   * (hosted-setup.ts `gitAuthForShell`), so `git push` and `git fetch`
+   * there use the environment's repo credential like the clone did.
+   */
+  shellEnv?: Record<string, string>;
 }
 
 export async function dispatchHandler(ctx: HandlerContext, req: RequestPayload): Promise<ResponsePayload> {
@@ -196,7 +203,9 @@ async function shell(ctx: HandlerContext, req: RequestPayload): Promise<unknown>
   // fail-closed, denyPatterns, installBlocked, allowedCwdRoots — and run
   // with the sanitized env. Without this, shell.exec was a hole straight
   // past every protection spawn honours.
-  const { env } = enforceShellPolicy(ctx.config, cmd, p.env, cwd);
+  const policy = enforceShellPolicy(ctx.config, cmd, p.env, cwd);
+  // The call's own variables win over the runner's (a call may set its own git config).
+  const env = ctx.shellEnv && Object.keys(ctx.shellEnv).length > 0 ? { ...ctx.shellEnv, ...(policy.env ?? {}) } : policy.env;
   if (p.input !== undefined && typeof p.input !== 'string') {
     throw new RunnerError('input must be a string', RUNNER_ERROR_CODES.COMMAND_DENIED);
   }

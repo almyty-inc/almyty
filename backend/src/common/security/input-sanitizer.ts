@@ -69,7 +69,7 @@ const matches = (pattern: RegExp) => (value: string) => pattern.test(value);
 // Patterns that suggest injection attempts. `command` marks the checks a
 // tool's executable inputs skip (tools/tool-executable-inputs.ts): a shell
 // tool's command is supposed to contain shell syntax.
-const INJECTION_PATTERNS: Array<{ name: string; test: (value: string) => boolean; severity: 'block' | 'warn'; command?: true }> = [
+const INJECTION_PATTERNS: Array<{ name: string; test: (value: string) => boolean; severity: 'block' | 'warn'; command?: true; path?: true }> = [
   // Command injection
   { name: 'shell-command', test: hasShellCommand, severity: 'block', command: true },
   { name: 'backtick-exec', test: matches(BACKTICK_COMMAND), severity: 'warn', command: true },
@@ -79,7 +79,9 @@ const INJECTION_PATTERNS: Array<{ name: string; test: (value: string) => boolean
   { name: 'xxe-system', test: hasDoctypeSystem, severity: 'block' },
 
   // Path traversal
-  { name: 'path-traversal', test: matches(PATH_TRAVERSAL), severity: 'warn' },
+  // `path`: skipped by executable inputs too, and by workspace path inputs,
+  // which the tool executor holds to the workspace root instead.
+  { name: 'path-traversal', test: matches(PATH_TRAVERSAL), severity: 'warn', path: true },
 
   // SSRF via parameter values
   { name: 'ssrf-localhost', test: matches(/(?:^|\s)(?:localhost|127\.0\.0\.1|0\.0\.0\.0|::1)(?::\d+)?(?:\s|$|\/)/i), severity: 'warn' },
@@ -97,20 +99,30 @@ const INJECTION_PATTERNS: Array<{ name: string; test: (value: string) => boolean
  * `executableInputs` names the top-level parameters that are the command
  * the tool runs (tools/tool-executable-inputs.ts); the command-injection
  * checks skip them and every other check still applies.
+ *
+ * `bodyInputs` names the top-level parameters an HTTP or API tool sends
+ * as its request body (httpBodyInputs): data for the API, never read by a
+ * shell. The command-injection checks skip them and everything nested in
+ * them; every other check still applies.
  */
 export function sanitizeToolParameters(
   parameters: Record<string, any>,
-  options?: { strict?: boolean; executableInputs?: string[] },
+  options?: { strict?: boolean; executableInputs?: string[]; pathInputs?: string[]; bodyInputs?: string[] },
 ): SanitizationResult {
   const warnings: string[] = [];
   const sanitized = deepClone(parameters);
   let safe = true;
   const executable = new Set((options?.executableInputs ?? []).map((key) => `params.${key}`));
+  const pathInputs = new Set((options?.pathInputs ?? []).map((key) => `params.${key}`));
+  const bodyInputs = (options?.bodyInputs ?? []).map((key) => `params.${key}`);
+  const inBody = (path: string) =>
+    bodyInputs.some((root) => path === root || path.startsWith(`${root}.`) || path.startsWith(`${root}[`));
 
   function scanValue(value: any, path: string): any {
     if (typeof value === 'string') {
-      for (const { name, test, severity, command } of INJECTION_PATTERNS) {
-        if (command && executable.has(path)) continue;
+      for (const { name, test, severity, command, path: pathCheck } of INJECTION_PATTERNS) {
+        if (command && (executable.has(path) || inBody(path))) continue;
+        if (pathCheck && (executable.has(path) || pathInputs.has(path))) continue;
         if (test(value)) {
           const msg = `[${severity}] ${name} pattern detected in ${path}`;
           warnings.push(msg);

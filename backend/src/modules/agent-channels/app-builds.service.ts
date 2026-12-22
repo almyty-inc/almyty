@@ -27,7 +27,7 @@ import {
 import { signingReadiness } from './build-signing';
 import { downloadedFilename } from './build-handoff';
 import { buildsRunOnWorker } from './build-mode';
-import { ProcessToolchainRunner, TOOL_FOR_TARGET, toolchainReadiness } from './build-toolchain';
+import { ProcessToolchainRunner, TOOL_FOR_TARGET, targetLabel, toolchainReadiness } from './build-toolchain';
 import { Readable } from 'stream';
 import { buildVersionError, bundleIdError, isPackagedType } from './channel-rules';
 
@@ -132,12 +132,20 @@ export class AppBuildsService {
     if (!BUILD_PLATFORMS[dto.platform]) {
       throw new BadRequestException(`Unknown platform: ${dto.platform}`);
     }
+    if (!platformsFor(target).some((platform) => platform.id === dto.platform)) {
+      throw new BadRequestException(`A ${targetLabel(target)} cannot be built for ${BUILD_PLATFORMS[dto.platform].label}.`);
+    }
 
     const here = canBuildHere(dto.platform, target);
     if (!here.ok) throw new BadRequestException(here.reason ?? 'Cannot build that here.');
 
     const readiness = await toolchainReadiness(target, this.toolchain);
     if (!readiness.ready) throw new BadRequestException(readiness.reason ?? 'Cannot build that.');
+
+    // Said now rather than after the compile: the artifact has to be
+    // stored somewhere before anyone can download it.
+    const storageProblem = ((await this.storage.writable?.()) ?? null);
+    if (storageProblem) throw new BadRequestException(storageProblem);
 
     const build = await this.buildRepository.save(
       this.buildRepository.create({
@@ -227,6 +235,11 @@ export class AppBuildsService {
       ),
     ];
 
+    // A build that compiles and then has nowhere to put its file failed
+    // after minutes of work with an ENOENT. Storage is shared by the API
+    // and any build worker, so this pod's answer holds for both.
+    const storageProblem = target in TOOL_FOR_TARGET ? ((await this.storage.writable?.()) ?? null) : null;
+
     // When builds run on a dedicated worker, this API pod has no
     // toolchain of its own to probe — the worker image carries the full
     // set (bun, npx, rcodesign, osslsigncode), so report that rather
@@ -235,8 +248,8 @@ export class AppBuildsService {
     if (buildsRunOnWorker()) {
       const known = target in TOOL_FOR_TARGET;
       return {
-        canBuild: known,
-        buildReason: known ? null : `${target} does not produce a downloadable file.`,
+        canBuild: known && !storageProblem,
+        buildReason: known ? storageProblem : `${target} does not produce a downloadable file.`,
         signing: kinds.map((kind) => ({ kind, ready: true, reason: null })),
       };
     }
@@ -249,7 +262,11 @@ export class AppBuildsService {
       }),
     );
 
-    return { canBuild: build.ready, buildReason: build.reason, signing };
+    return {
+      canBuild: build.ready && !storageProblem,
+      buildReason: build.reason ?? storageProblem,
+      signing,
+    };
   }
 
   /**
@@ -260,7 +277,9 @@ export class AppBuildsService {
    */
   async channelFor(channelId: string | null): Promise<(AgentChannel & { agent: AgentChannel['agent'] }) | null> {
     if (!channelId) return null;
-    return this.channelRepository.findOne({ where: { id: channelId }, relations: { agent: true } });
+    // The agent's organization too: a terminal app bakes in the agent's
+    // `<org>/<agent>` reference (app-build.processor terminalAppConfig).
+    return this.channelRepository.findOne({ where: { id: channelId }, relations: { agent: { organization: true } } });
   }
 
   /** The agent's web chat channels, for the address a desktop app opens. */
@@ -369,11 +388,19 @@ export class AppBuildsService {
     return extension ? `${base}.${extension}` : base;
   }
 
-  async markRunning(buildId: string): Promise<void> {
-    await this.buildRepository.update(
-      { id: buildId },
-      { status: BuildStatus.RUNNING, startedAt: new Date() },
-    );
+  /**
+   * Mark a build as running, in the row and on the copy the worker holds.
+   *
+   * The worker saves that copy again when the build ends (succeed, fail),
+   * and TypeORM's save writes every column it holds: a copy still carrying
+   * the queued status and no startedAt wiped the start time this had just
+   * written, so every finished build showed no start.
+   */
+  async markRunning(build: AppBuild): Promise<void> {
+    const startedAt = new Date();
+    await this.buildRepository.update({ id: build.id }, { status: BuildStatus.RUNNING, startedAt });
+    build.status = BuildStatus.RUNNING;
+    build.startedAt = startedAt;
   }
 
   /**

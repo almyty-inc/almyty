@@ -26,9 +26,11 @@ import {
 } from '@/components/ui/table'
 
 import { formatDateTime, pluralized } from '@/lib/utils'
-import { runInputPreview, runInputText, runListLine, runWokenBy } from '@/lib/run-input'
+import { runInputText, runListLine, runWokenBy } from '@/lib/run-input'
+import { runStartedFrom } from '@/lib/run-source'
 import { agentsApi } from '@/lib/api'
 import { EmptyState } from '@/components/ui/empty-state'
+import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { costsOf, costsTitle, formatCosts, formatDuration } from '@/lib/format'
 import { RunStatusBadge } from './run-status-badge'
 import { RunApproval } from '@/components/approvals/approval-inspector'
@@ -70,6 +72,8 @@ interface RunsTabProps {
   /** How many autonomous runs and workflow runs there are in all: while a list holds fewer, "Show more" reads its next page. */
   runsTotal?: number
   executionsTotal?: number
+  /** The runs are being read: shown as loading, never as "No runs yet". */
+  loading?: boolean
 }
 
 /**
@@ -142,7 +146,7 @@ export function visibleRows(
   return rows.filter((r) => Date.parse(r.createdAt) >= cutoff)
 }
 
-export function RunsTab({ runs, executions = [], agentId, openRunId, ownerUserId, viewerCanManage, total, runsTotal, executionsTotal }: RunsTabProps) {
+export function RunsTab({ runs, executions = [], agentId, openRunId, ownerUserId, viewerCanManage, total, runsTotal, executionsTotal, loading = false }: RunsTabProps) {
   const canManage = useCanManageAgent(ownerUserId, viewerCanManage)
   const [expandedRunId, setExpandedRunId] = useState<string | null>(openRunId ?? null)
   // A link to another run while this tab is showing opens that one.
@@ -252,7 +256,12 @@ export function RunsTab({ runs, executions = [], agentId, openRunId, ownerUserId
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {rows.length === 0 ? (
+        {rows.length === 0 && loading ? (
+          // Read, not empty: "No runs yet" flashed over a run that had just started.
+          <div className="flex items-center justify-center py-10" data-testid="runs-loading">
+            <LoadingSpinner size="lg" />
+          </div>
+        ) : rows.length === 0 ? (
           <EmptyState
             icon={Bot}
             title="No runs yet"
@@ -302,6 +311,17 @@ export function RunsTab({ runs, executions = [], agentId, openRunId, ownerUserId
   )
 }
 
+/** Under a run's input in the list: where it came from ("OpenCode (OpenAI-compatible)"). */
+function StartedFromLine({ run }: { run: { id: string; metadata?: Record<string, any> | null; parentRunId?: string | null } }) {
+  const from = runStartedFrom(run)
+  if (!from) return null
+  return (
+    <div className="truncate text-xs text-muted-foreground" data-testid={`run-row-from-${run.id}`}>
+      From {from}
+    </div>
+  )
+}
+
 /** A row of the list: opens its run. */
 function ListRow({ onOpen, testId, children }: { onOpen: () => void; testId?: string; children: React.ReactNode }) {
   return (
@@ -336,8 +356,9 @@ function RunRow({ run, onOpen }: { run: AgentRun; onOpen: () => void }) {
         <UnverifiedNote run={run} compact />
         <DeliveryNote outcome={run.metadata?.channelDelivery} />
       </TableCell>
-      <TableCell className="text-sm max-w-[200px] truncate">
-        {runListLine(run)}
+      <TableCell className="text-sm max-w-[200px]">
+        <div className="truncate">{runListLine(run)}</div>
+        <StartedFromLine run={run} />
       </TableCell>
       <TableCell className="text-sm" title={runTurnsTitle(run)}>
         {runStepCount(run)}
@@ -368,8 +389,9 @@ function ExecutionRow({ exec, onOpen }: { exec: AgentExecution; onOpen: () => vo
         <UnverifiedNote run={exec} compact />
         <DeliveryNote outcome={exec.metadata?.channelDelivery} />
       </TableCell>
-      <TableCell className="text-sm max-w-[200px] truncate">
-        {runInputPreview(exec.input)}
+      <TableCell className="text-sm max-w-[200px]">
+        <div className="truncate">{runListLine(exec)}</div>
+        <StartedFromLine run={exec} />
       </TableCell>
       <TableCell className="text-sm">{steps.length}</TableCell>
       <TableCell className="text-sm" title={costsTitle(exec.costs, exec.totalCost)}>
@@ -399,6 +421,7 @@ function OpenedRunHeader({
   onClose,
   notes,
   actions,
+  origin,
 }: {
   status: string
   createdAt: string
@@ -407,7 +430,11 @@ function OpenedRunHeader({
   notes?: React.ReactNode
   /** Controls for the run, beside "All runs" (Delete run). */
   actions?: React.ReactNode
+  /** The run, for where it came from (runStartedFrom). */
+  origin?: { metadata?: Record<string, any> | null; parentRunId?: string | null }
 }) {
+  const startedFrom = origin ? runStartedFrom(origin) : null
+  const userAgent = typeof origin?.metadata?.client?.userAgent === 'string' ? origin.metadata.client.userAgent : undefined
   return (
     <CardHeader className="space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -422,6 +449,11 @@ function OpenedRunHeader({
         <RunStatusBadge status={status} />
         {notes}
       </div>
+      {startedFrom && (
+        <p className="text-sm text-muted-foreground" data-testid="run-started-from" title={userAgent}>
+          Started from: <span className="text-foreground">{startedFrom}</span>
+        </p>
+      )}
       <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm" data-testid="opened-run-facts">
         {facts.map(([label, value, title]) => (
           <div key={label} className="flex gap-1.5">
@@ -468,6 +500,7 @@ function OpenedRun({
         status={run.status}
         createdAt={run.createdAt}
         onClose={onClose}
+        origin={run}
         actions={
           canDelete && agentId && onDeleted ? (
             <DeleteRunButton agentId={agentId} runId={run.id} status={run.status} onDeleted={onDeleted} />
@@ -665,6 +698,7 @@ function OpenedExecution({ exec, agentId, onClose }: { exec: AgentExecution; age
         status={exec.status}
         createdAt={exec.createdAt}
         onClose={onClose}
+        origin={exec}
         notes={
           <>
             <UnverifiedNote run={exec} compact />

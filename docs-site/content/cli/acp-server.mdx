@@ -1,9 +1,9 @@
 # ACP server
 
-Some code editors can talk to an AI agent directly from inside the editor, using the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), a shared standard for how editors and agents talk. This package makes any almyty agent one of those agents: for example, your team's code review agent shows up in the editor's agent panel next to the built-in one. Zed and JetBrains, among others, are ACP clients. This page is for developers; nothing here is needed to use agents in the app.
+Some code editors can talk to an AI agent directly from inside the editor, using the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), a shared standard for how editors and agents talk. This package makes any almyty agent one of those agents: your team's coding or review agent shows up in the editor's agent panel, reads and changes the files of the project you have open, and runs commands in your editor's terminal, asking you first. VS Code (with the ACP Client extension), Zed and JetBrains IDEs are ACP clients. This page is for developers; nothing here is needed to use agents in the app.
 
 ```bash
-npx @almyty/acp-server
+npx -y @almyty/acp-server acme/my-agent
 ```
 
 ## Usage
@@ -20,11 +20,94 @@ Every session has an **Agent** option listing your organization's agents. Pick a
 
 The server speaks ACP over stdio (standard input and output: the editor starts the program and exchanges newline-delimited JSON with it directly, no network address needed), which is how ACP clients launch and connect to it.
 
-## Connect from an editor
+## Use it in VS Code
 
-Point your editor's ACP agent config at the command. For Zed, add an entry that runs `npx @almyty/acp-server` (or `npx @almyty/acp-server <agent>`); the editor starts the process and connects over stdio. JetBrains and other ACP clients follow the same pattern: the client owns the process, the server bridges it to your almyty agents.
+1. Install the **ACP Client** extension (`formulahendry.acp-client`) from the Visual Studio Marketplace.
+2. Open the ACP Client panel (the ACP icon in the Activity Bar) and click **+**, or run **ACP: Add Agent Configuration** from the command palette.
+3. Add almyty under the `acp.agents` setting in your `settings.json`. Each key is the name shown in the panel:
 
-While an autonomous agent works on a prompt, the server follows the run as it goes. The answer appears in the editor word by word as the agent writes it, rather than all at once at the end. What the agent writes while it is still working things out, before it calls a tool, shows as the agent's thinking, apart from the answer. Each tool the agent uses shows as it starts and as it finishes, or fails with its reason, and a run that fails says why. If the connection to almyty drops, it reconnects by itself and carries on where it left off, so the editor sees each tool call and each word once. If the run no longer exists, it stops and the next prompt starts a new one.
+```json
+{
+  "acp.agents": {
+    "almyty": {
+      "command": "npx",
+      "args": ["-y", "@almyty/acp-server", "acme/my-agent"],
+      "env": {
+        "ALMYTY_URL": "https://api.almyty.com",
+        "ALMYTY_TOKEN": "almyty_..."
+      }
+    }
+  }
+}
+```
+
+4. Click **almyty** in the panel to connect (or run **ACP: Connect to Agent**), then **ACP: New Conversation**. The chat opens with `Cmd+Shift+A` (`Ctrl+Shift+A` on Windows and Linux).
+
+Leave out `env` if you logged in with `npx @almyty/acp-server --login`: the server reads the saved login. Node.js 18 or later must be installed.
+
+The extension's `acp.autoApprovePermissions` setting decides whether it asks you before the agent changes a file or runs a command (`ask`, the default) or lets everything through (`allowAll`). Keep `ask` until you trust the agent.
+
+## Use it in Zed
+
+Open the agent settings (`agent: open settings`), go to **External Agents**, click **Add Agent** and then **Add Custom Agent**. Zed opens `settings.json` at an `agent_servers` entry; fill it in:
+
+```json
+{
+  "agent_servers": {
+    "almyty": {
+      "type": "custom",
+      "command": "npx",
+      "args": ["-y", "@almyty/acp-server", "acme/my-agent"],
+      "env": {
+        "ALMYTY_URL": "https://api.almyty.com",
+        "ALMYTY_TOKEN": "almyty_..."
+      }
+    }
+  }
+}
+```
+
+Then open the Agent Panel and pick **almyty** from the agent menu when you start a new thread. If something does not work, `dev: open acp logs` shows every message between Zed and the server.
+
+## Use it in JetBrains IDEs
+
+In AI Chat, click the **⋯** button and choose **Add Custom Agent**. The IDE opens `~/.jetbrains/acp.json`; add almyty under `agent_servers`:
+
+```json
+{
+  "agent_servers": {
+    "almyty": {
+      "command": "npx",
+      "args": ["-y", "@almyty/acp-server", "acme/my-agent"],
+      "env": { "ALMYTY_TOKEN": "almyty_..." }
+    }
+  }
+}
+```
+
+Save the file and pick **almyty** in the AI Chat agent list. Restart the IDE if it does not show up.
+
+## Your files and your terminal
+
+When the editor lets agents read and write files and run commands (VS Code's ACP Client, Zed and JetBrains all do), the agent gets three tools for the project you have open:
+
+| Tool | What it does | Asks you first |
+|------|--------------|----------------|
+| Read a file | Reads a file of the project, including changes you have not saved | No |
+| Change a file | Writes a whole file, or replaces one exact piece of it. The editor shows the change as a diff | Yes |
+| Run a command | Runs a command (tests, a build, `git status`) in an editor terminal you can watch | Yes |
+
+When the agent wants to change a file or run a command, the editor asks: **Allow**, **Always allow** (for the rest of the session, for that kind of action) or **Reject**. If you reject, the agent is told and carries on without it. The agent can only reach files inside the folder the editor opened; a path that leads outside it is refused before the editor is asked.
+
+These calls run on your machine, not on almyty. They show in the run's steps in almyty like any other tool call, marked **Ran in your editor**, with what they cost in time. If the editor does not answer a call within 15 minutes (it was closed, say), the call fails and the agent is told why.
+
+The agent keeps every tool it has in almyty (its APIs, other agents, its hosted machine). When a tool needs someone's approval in almyty, the editor asks you instead, and your answer decides it.
+
+## While the agent works
+
+While an autonomous agent works on a prompt, the server follows the run as it goes. The answer appears in the editor word by word as the agent writes it, rather than all at once at the end. What the agent writes while it is still working things out shows as the agent's thinking, apart from the answer. Each tool shows as it starts and as it finishes, with what it did, or fails with its reason. A workflow agent shows its steps as a plan that fills in as they run. A run that fails says why in the chat. If the connection to almyty drops, it reconnects by itself and carries on where it left off.
+
+Your sessions are kept on your machine (`~/.almyty/acp-sessions.json`), so the editor can list them and open an old one again, with its conversation.
 
 ## Authentication
 
@@ -36,6 +119,9 @@ You can also log in beforehand, or set the environment directly:
 |----------|-------------|
 | `ALMYTY_TOKEN` | API key (or auto-read from the credentials file) |
 | `ALMYTY_URL` | Backend URL (default `https://api.almyty.com`) |
+| `ALMYTY_ORG` | Organization slug or id to work in. Default: the API key's own organization, or `acme` when you start the server with `acme/my-agent` |
+
+If you belong to several organizations, the server needs to know which one to use. Create the API key with that organization selected (**Settings > API keys**), start the server with `<org>/<agent>`, or set `ALMYTY_ORG`. Otherwise the editor shows a message saying exactly that.
 
 ```bash
 npx @almyty/acp-server --login

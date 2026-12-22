@@ -7,8 +7,10 @@ export type HostedModelCallProtocol = 'anthropic_messages' | 'openai_chat' | 'op
  * One model call a coding CLI in a hosted pod made through almyty's model
  * pass-through (docs/hosted-runners.md, "Models from inside a pod"). It
  * is a spend source beside agent_runs and agent_executions, so the
- * organization's budgets see what pods spend. No agent ran, so `agentId`
- * is always null; it exists so the spend queries read the tables alike.
+ * organization's budgets see what pods spend. `agentId` and `runId` are
+ * the agent and run holding the pod's workspace when the call came in
+ * (null for a pod nobody's run is using); the run's cost includes the
+ * call (agents/machine-spend.ts).
  */
 @Entity('hosted_model_calls')
 @Index(['organizationId', 'createdAt'])
@@ -21,6 +23,15 @@ export class HostedModelCall {
 
   @Column({ type: 'uuid', nullable: true })
   agentId: string | null;
+
+  /** The run (agent_runs) holding the workspace: its job's top-level run. */
+  @Index('IDX_hosted_model_calls_runId')
+  @Column({ type: 'uuid', nullable: true })
+  runId: string | null;
+
+  /** The CLI that made the call, from its User-Agent ("Claude Code"). */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  client: string | null;
 
   /** The workspace owner the pod token acts as. */
   @Column({ type: 'uuid', nullable: true })
@@ -61,6 +72,14 @@ export class HostedModelCall {
 
   @Column({ type: 'int', default: 0 })
   outputTokens: number;
+
+  /** Of inputTokens, how many were read from the vendor's prompt cache. */
+  @Column({ type: 'int', default: 0 })
+  cacheReadTokens: number;
+
+  /** Of inputTokens, how many were written to the vendor's prompt cache. */
+  @Column({ type: 'int', default: 0 })
+  cacheWriteTokens: number;
 
   /** Dollars, like agent_runs.totalCost. */
   @Column({ type: 'double precision', default: 0 })

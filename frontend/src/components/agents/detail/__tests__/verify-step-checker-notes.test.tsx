@@ -38,7 +38,7 @@ describe('the verify step card', () => {
     const notes = screen.getByTestId('checker-notes')
     expect(notes).toHaveTextContent('Checker notes')
     expect(notes).toHaveTextContent(/Issue #67427 does not have labels/)
-    expect(notes).toHaveTextContent(/never change the verdict/)
+    expect(notes).not.toHaveTextContent(/never change the verdict/)
     expect(screen.queryByTestId('verify-findings')).toBeNull()
   })
 

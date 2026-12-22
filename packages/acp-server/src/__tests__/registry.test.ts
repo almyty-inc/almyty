@@ -111,7 +111,9 @@ describe('agent selection', () => {
     const switched = await h.call(2, 'session/set_config_option', { sessionId, configId: 'agent', value: 'a2' });
     expect(switched.result.configOptions[0].currentValue).toBe('a2');
     const listed = await h.call(3, 'session/list');
-    expect(listed.result.sessions).toEqual([{ id: sessionId, agentId: 'a2', mode: 'workflow' }]);
+    expect(listed.result.sessions).toEqual([
+      { sessionId, cwd: expect.any(String), updatedAt: expect.any(String), _meta: { agentId: 'a2', mode: 'workflow' } },
+    ]);
 
     const unknown = await h.call(4, 'session/set_config_option', { sessionId, configId: 'agent', value: 'zz' });
     expect(unknown.error.code).toBe(-32602);

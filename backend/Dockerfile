@@ -50,6 +50,35 @@ RUN npm ci
 COPY . .
 RUN npm run build:ee && node scripts/ee-di-smoke.js && echo "Build timestamp: $(date)"
 
+# The terminal client bun compiles into a Terminal app channel's binary.
+# Not a backend Node dependency; the processor only hands bun the path.
+#
+# Built from the monorepo's packages/chat-cli, which CI passes as a named
+# build context (build-contexts: chat-client-src=./packages/chat-cli), so an
+# image always carries the client of the same commit. A plain
+# `docker build ./backend` has no such context and falls back to the
+# published package below, which builds but may lag the source.
+FROM node:26-alpine AS chat-client-published
+WORKDIR /pkg
+RUN npm pack @almyty/chat@1.5.18 >/dev/null \
+ && tar xzf almyty-chat-*.tgz --strip-components=1 \
+ && rm almyty-chat-*.tgz
+FROM scratch AS chat-client-src
+COPY --from=chat-client-published /pkg/ /
+
+FROM base AS chat-client
+WORKDIR /opt/almyty/chat-cli
+COPY --from=chat-client-src / ./
+RUN set -eux; \
+    rm -rf node_modules; \
+    if [ -d src ] && [ -f package-lock.json ]; then \
+      npm ci --no-audit --no-fund && npm run build && npm prune --omit=dev; \
+    else \
+      npm install --omit=dev --no-audit --no-fund --no-package-lock; \
+    fi; \
+    rm -rf src; \
+    test -f dist/index.js
+
 # Production image
 FROM base AS production
 WORKDIR /app
@@ -92,14 +121,22 @@ RUN set -eux; \
     rm -rf /tmp/apple-codesign-*; \
     bun --version; \
     rcodesign --version
-# The terminal client bun compiles. Not a backend Node dependency;
-# the processor only hands bun this path. Pinned to the published
-# @almyty/chat the monorepo currently ships.
-RUN mkdir -p /opt/almyty \
- && cd /opt/almyty \
- && npm install --omit=dev @almyty/chat@1.2.0 \
- && test -f /opt/almyty/node_modules/@almyty/chat/dist/index.js \
- && chown -R nestjs:nodejs /opt/almyty
+# The terminal client, built above from the same commit.
+COPY --from=chat-client --chown=nestjs:nodejs /opt/almyty/chat-cli /opt/almyty/chat-cli
+# The bun runtimes a cross-compiled terminal app embeds, fetched now so a
+# build never downloads one: the pod's root filesystem is read-only, and a
+# download into $HOME/.bun failed every macOS build in two seconds. bun reads
+# them from here read-only (APP_BUILD_BUN_RUNTIMES, build-toolchain.ts).
+RUN set -eux; \
+    mkdir -p /opt/almyty/bun-runtimes /tmp/bun-prefetch; \
+    cd /tmp/bun-prefetch; \
+    echo 'console.log(1)' > probe.js; \
+    for target in bun-linux-x64 bun-linux-arm64 bun-windows-x64 bun-darwin-arm64 bun-darwin-x64; do \
+      BUN_INSTALL_CACHE_DIR=/opt/almyty/bun-runtimes bun build probe.js --compile --target=$target --outfile probe-$target; \
+    done; \
+    cd /; rm -rf /tmp/bun-prefetch /root/.bun; \
+    ls /opt/almyty/bun-runtimes; \
+    chmod -R a+rX /opt/almyty/bun-runtimes
 # -----------------------------------------------------------------------------
 
 
@@ -108,7 +145,8 @@ USER nestjs
 EXPOSE 3000
 
 ENV NODE_ENV=production
-ENV APP_BUILD_CLIENT_ENTRY=/opt/almyty/node_modules/@almyty/chat/dist/index.js
+ENV APP_BUILD_CLIENT_ENTRY=/opt/almyty/chat-cli/dist/index.js
+ENV APP_BUILD_BUN_RUNTIMES=/opt/almyty/bun-runtimes
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD node -e "const http = require('http'); http.get('http://localhost:3000/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"

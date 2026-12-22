@@ -176,7 +176,7 @@ type Item =
   | { key: string; kind: 'auto'; label: string }
   | { key: string; kind: 'clear'; label: string }
   | { key: string; kind: 'default'; label: string; provider: ProviderOption }
-  | { key: string; kind: 'model'; label: string; sub: string; provider: ProviderOption; model: string; unavailable?: boolean; saved?: boolean; card?: ModelCard }
+  | { key: string; kind: 'model'; label: string; sub: string; provider: ProviderOption; model: string; unavailable?: boolean; saved?: boolean; card?: ModelCard; shared?: boolean }
   | { key: string; kind: 'free'; label: string; provider: ProviderOption; model: string }
 
 interface Group {
@@ -281,6 +281,12 @@ export function ModelPicker({
         candidates.push({ provider: p, item: { key: `${p.id}::${savedModel}`, kind: 'model', label: savedModel, sub: 'Saved, not in the list', provider: p, model: savedModel, saved: true, unavailable: true } })
       }
     }
+    // A model id listed by more than one connection (Ollama Cloud and Mistral AI
+    // both serve mistral-large-4): its options name the connection, so the two
+    // read apart even where the list scrolls past their headings.
+    const providersOf = new Map<string, Set<string>>()
+    for (const { provider, item } of candidates) providersOf.set(item.model, (providersOf.get(item.model) ?? new Set()).add(provider.id))
+    for (const { item } of candidates) if ((providersOf.get(item.model)?.size ?? 0) > 1) item.shared = true
     const score = modelSearchScorer(candidates, q, ({ provider, item }) => ({ id: item.model, name: item.label, providerName: provider.name, providerType: provider.type }))
     const byProviderName = !!q && candidates.every((c) => (score(c) ?? MODEL_RANK.provider) === MODEL_RANK.provider)
 
@@ -539,6 +545,8 @@ export function ModelPicker({
                           <span className="min-w-0 flex-1 truncate" data-testid="model-option-label">
                             {item.label}
                             {item.kind === 'model' && item.sub !== item.label && <span className="ml-1.5 font-mono text-muted-foreground">{item.sub}</span>}
+                            {/* The same model under more than one connection: say whose this one is, as the field does. */}
+                            {item.kind === 'model' && item.shared && <span className="ml-1.5 text-muted-foreground" data-testid="model-option-provider">· {item.provider.name}</span>}
                             {item.kind === 'free' && <span className="ml-1.5 text-muted-foreground">with {item.provider.name}</span>}
                           </span>
                           {item.kind === 'model' && item.card && <ModelPriceTag card={item.card} className={hint} />}

@@ -3,7 +3,7 @@ import type { RunStepRole } from './agent-models'
 
 export type AgentRunMode = 'workflow' | 'autonomous'
 
-export type AgentRunStatus = 'pending' | 'running' | 'waiting_input' | 'waiting_approval' | 'sleeping' | 'completed' | 'failed' | 'cancelled' | 'timeout'
+export type AgentRunStatus = 'pending' | 'running' | 'waiting_input' | 'waiting_approval' | 'waiting_client_tool' | 'sleeping' | 'completed' | 'failed' | 'cancelled' | 'timeout'
 
 export interface AgentRunStep {
   type: string
@@ -18,6 +18,18 @@ export interface AgentRunStep {
   error?: string
   /** Autonomous runs: which role of the agent's models made this call. Older runs lack it. */
   role?: RunStepRole
+  /** A tool call on a hosted environment: the machine that ran it. */
+  machine?: StepMachine
+}
+
+/** Which hosted machine ran a step's tool call, and how long it took to start when it had to. */
+export interface StepMachine {
+  environmentId: string
+  /** The environment's name when the tool is one of its own; null otherwise. */
+  environment: string | null
+  hostedRunnerId: string
+  workspaceId: string
+  coldStartMs?: number
 }
 
 export interface AgentRun {

@@ -14,7 +14,9 @@
  * ALMYTY_REPO_REF, ALMYTY_SETUP_SCRIPT) and one from the Secret,
  * ALMYTY_GIT_TOKEN. The git token reaches git through GIT_CONFIG_*
  * variables of that one child process: never on its command line, never
- * in a file, never in the clone's remote URL.
+ * in a file, never in the clone's remote URL. Every shell.exec gets the
+ * same variables afterwards (gitAuthForShell), so push and fetch to the
+ * repository's host work as the clone did.
  *
  * A failed clone or setup is reported and the version is not recorded, so
  * the next start tries again; the runner still comes online, so the
@@ -208,6 +210,21 @@ export function gitAuthEnv(url: string, token: string | undefined, base: Record<
     [`GIT_CONFIG_KEY_${n}`]: `http.${origin}.extraHeader`,
     [`GIT_CONFIG_VALUE_${n}`]: `Authorization: Basic ${basic}`,
   };
+}
+
+/**
+ * What every shell.exec on a hosted runner gets so git reaches the
+ * environment's repository with its credential after the clone too:
+ * `git push`, `git fetch` and `git pull` to the repository's host send the
+ * same Authorization header the clone did. Through GIT_CONFIG_* variables
+ * of the commands it runs, as for the clone: the token is never written to
+ * a file, a remote URL or a command line, so `git remote -v` and the run's
+ * log show none of it. Empty without a repository, a token, or for a URL
+ * that is not https.
+ */
+export function gitAuthForShell(env: Record<string, string | undefined>): Record<string, string> {
+  const url = (env.ALMYTY_REPO_URL ?? '').trim();
+  return url ? gitAuthEnv(url, env.ALMYTY_GIT_TOKEN, env) : {};
 }
 
 /** A URL with any user:password part removed, for log lines. */

@@ -9,9 +9,10 @@ import { CheckCircle2, XCircle, ShieldCheck, ShieldAlert } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { costsOf, costsTitle, formatCosts, formatDuration } from '@/lib/format'
 import type { AgentRun, AgentRunStep } from '@/types'
-import { StepRoleLine, checkerModel, checkersWithSpend, useProviderLabel, type CheckerSpend } from './run-roles'
+import { StepRoleLine, checkerModel, checkerName, checkersWithSpend, useProviderLabel, type CheckerSpend } from './run-roles'
 import { pluralized } from '@/lib/utils'
 import { STEP_NAMES } from '../step-values'
+import { plainText } from './step-body'
 
 /**
  * One wording for a check everywhere a run is shown (the runs list, the run
@@ -26,6 +27,27 @@ export const CHECK_PASSED_EXPLANATION =
   "The check compared the answer's names, dates, versions, ids, counts and labels with what the tools returned and found no mismatch. It can't confirm everything the answer says."
 export const CHECK_FAILED = 'Errors found'
 export const NOT_CHECKED = 'Not checked'
+/** A check that passed while a checker said the answer is wrong and could not show it: worth a look, not a pass to trust. */
+export const CHECK_POSSIBLE_ISSUE = 'Possible issue — check the notes'
+
+/**
+ * The notes in which a checker says the answer is wrong but the platform
+ * could not show it from the evidence: an item the checker put among its
+ * failures (it carries why it was not counted), or a note the platform
+ * read as saying so (`disputes`).
+ */
+export function disputedNotes(out: { notes?: unknown } | null | undefined): CheckerNote[] {
+  const notes = Array.isArray(out?.notes) ? (out!.notes as CheckerNote[]) : []
+  return notes.filter((n) => typeof n?.text === 'string' && n.text.trim() && (n.disputes === true || (typeof n.why === 'string' && n.why.trim() !== '')))
+}
+
+/** A quoted claim as prose: the answer's markdown marks ("**Yes**", "*Correction:*", `code`) taken out. */
+export function quotedText(text: string): string {
+  return plainText(text)
+    .replace(/(^|[\s(])[*_]([^*_\n]+)[*_](?=$|[\s).,:;!?])/g, '$1$2')
+    .replace(/\*\*/g, '')
+    .trim()
+}
 
 /** A verdict finding: what the platform found itself, or tool data a checker cited and the platform confirmed. */
 interface VerifyFailure {
@@ -40,8 +62,10 @@ interface CheckerNote {
   checker?: string
   text?: string
   claim?: string
-  /** For a hidden note: what in the tool results shows it false. */
+  /** For a failure the platform could not show, why it is a note; for a hidden note, what in the tool results shows it false. */
   why?: string
+  /** The checker says the answer is wrong, and the platform could not show it. */
+  disputes?: boolean
 }
 
 interface CheckerVerdict {
@@ -63,7 +87,7 @@ function CheckerSpendList({ checkers }: { checkers: CheckerSpend[] }) {
         const spent = Object.keys(costsOf(c)).length > 0
         return (
           <li key={i} className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground" data-testid="verify-checker-spend-line">
-            <span className="font-medium text-foreground">{providerLabel(c.providerId) ?? c.checker ?? `Checker ${i + 1}`}</span>
+            <span className="font-medium text-foreground">{checkerName(c, providerLabel) ?? `Checker ${i + 1}`}</span>
             {model && <span className="font-mono">{model}</span>}
             {input || output ? <span>{input.toLocaleString()} in / {output.toLocaleString()} out</span> : null}
             {spent && <span className="font-mono" title={costsTitle(c.costs, c.cost)}>{formatCosts(c.costs, c.cost)}</span>}
@@ -89,6 +113,8 @@ export function VerifyStepCard({ step, index }: { step: AgentRunStep; index: num
   const checkerLines = checkers.filter((c) => c?.error || c?.note)
   const inputTokens = Number(step.tokens?.input) || 0
   const spending = checkersWithSpend(step)
+  // Passed, but a checker said the answer is wrong and it could not be shown from the evidence: not green.
+  const doubtful = passed && disputedNotes(out).length > 0
 
   return (
     // Same frame as the other steps: number and badges, then the findings,
@@ -96,19 +122,19 @@ export function VerifyStepCard({ step, index }: { step: AgentRunStep; index: num
     <div
       data-testid={`verify-step-${index}`}
       className={`flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border p-3 text-sm sm:flex-nowrap ${
-        passed
+        passed && !doubtful
           ? 'border-success-border bg-success-subtle'
-          : unavailable
+          : unavailable || doubtful
             ? 'border-warning-border bg-warning-subtle'
             : 'border-danger-border bg-danger-subtle'
       }`}
     >
       <div className="flex flex-wrap items-center gap-2 shrink-0">
         <span className="flex h-6 w-6 items-center justify-center rounded-full bg-card text-xs font-semibold tabular-nums text-foreground" aria-label={`Step ${index + 1}`}>{index + 1}</span>
-        {passed ? (
+        {passed && !doubtful ? (
           <ShieldCheck className="h-4 w-4 text-success" aria-hidden />
         ) : (
-          <ShieldAlert className={`h-4 w-4 ${unavailable ? 'text-warning' : 'text-danger'}`} aria-hidden />
+          <ShieldAlert className={`h-4 w-4 ${unavailable || doubtful ? 'text-warning' : 'text-danger'}`} aria-hidden />
         )}
         <Badge variant="outline">{STEP_NAMES.verify}</Badge>
         {advisory && <Badge variant="outline">mid-run</Badge>}
@@ -120,7 +146,9 @@ export function VerifyStepCard({ step, index }: { step: AgentRunStep; index: num
       <div className="order-last min-w-0 flex-1 basis-full space-y-0.5 sm:order-none sm:basis-auto">
         <StepRoleLine step={step} />
         <div className="text-xs font-medium">
-          {passed
+          {doubtful
+            ? CHECK_POSSIBLE_ISSUE
+            : passed
             ? CHECK_PASSED
             : unavailable
               ? `${NOT_CHECKED}: no checker gave a verdict`
@@ -129,7 +157,7 @@ export function VerifyStepCard({ step, index }: { step: AgentRunStep; index: num
                 : CHECK_FAILED}
           {out.exhausted ? ' — revision budget exhausted' : ''}
         </div>
-        {passed && !advisory && (
+        {passed && !doubtful && !advisory && (
           <p className="text-[11px] text-muted-foreground" data-testid="verify-pass-explanation">
             {CHECK_PASSED_EXPLANATION}
           </p>
@@ -138,7 +166,7 @@ export function VerifyStepCard({ step, index }: { step: AgentRunStep; index: num
           <ul className="mt-1 space-y-0.5" data-testid="verify-findings">
             {failures.map((f, i) => (
               <li key={i} className="text-xs text-muted-foreground">
-                {f.claim ? <span className="text-foreground">“{f.claim}”: </span> : null}
+                {f.claim ? <span className="text-foreground">“{quotedText(f.claim)}”: </span> : null}
                 <span className="text-foreground">{f.rule || 'issue'}</span>
                 {f.evidence ? ` — ${f.evidence}` : ''}
                 {f.checker ? ` (${f.checker})` : ''}
@@ -149,13 +177,10 @@ export function VerifyStepCard({ step, index }: { step: AgentRunStep; index: num
         {notes.length > 0 && (
           <div className="mt-2" data-testid="checker-notes">
             <div className="text-xs font-medium">Checker notes</div>
-            <p className="text-[11px] text-muted-foreground">
-              What the checker would question but could not show from the tool results. Notes never change the verdict.
-            </p>
             <ul className="mt-1 space-y-0.5">
               {notes.map((n, i) => (
                 <li key={i} className="text-xs text-muted-foreground">
-                  {n.claim ? <span>“{n.claim}”: </span> : null}
+                  {n.claim ? <span>“{quotedText(n.claim)}”: </span> : null}
                   <span className="text-foreground">{n.text}</span>
                   {n.checker ? ` (${n.checker})` : ''}
                 </li>
@@ -214,6 +239,8 @@ export function VerifySummary({ run }: { run: AgentRun }) {
   if (!v) return null
   const passed = v.verdict === 'pass'
   const unavailable = !passed && uncheckedAnswer(run)
+  // Passed, but a checker said the answer is wrong and it could not be shown: not green.
+  const doubtful = passed && disputedNotes(lastBlockingCheck(run)?.output).length > 0
   const revisions = typeof v.revisions === 'number' ? v.revisions : 0
   const reason = passed ? '' : firstReason(run)
 
@@ -221,21 +248,21 @@ export function VerifySummary({ run }: { run: AgentRun }) {
     <div
       data-testid="verify-summary"
       className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${
-        passed
+        passed && !doubtful
           ? 'border-success-border bg-success-subtle text-success'
-          : unavailable
+          : unavailable || doubtful
             ? 'border-warning-border bg-warning-subtle text-warning'
             : 'border-danger-border bg-danger-subtle text-danger'
       }`}
     >
-      {passed ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : unavailable ? <ShieldAlert className="h-4 w-4 shrink-0" /> : <XCircle className="h-4 w-4 shrink-0" />}
+      {passed && !doubtful ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : unavailable || doubtful ? <ShieldAlert className="h-4 w-4 shrink-0" /> : <XCircle className="h-4 w-4 shrink-0" />}
       <div className="min-w-0 space-y-0.5">
         <div className="flex flex-wrap items-center gap-x-2">
-          <span className="font-medium">{passed ? CHECK_PASSED : unavailable ? NOT_CHECKED : CHECK_FAILED}</span>
+          <span className="font-medium">{doubtful ? CHECK_POSSIBLE_ISSUE : passed ? CHECK_PASSED : unavailable ? NOT_CHECKED : CHECK_FAILED}</span>
           {revisions > 0 && <span>· {pluralized(revisions, 'revision')}</span>}
           {v.exhausted && <span>· budget exhausted</span>}
         </div>
-        {passed && <div data-testid="verify-summary-explanation">{CHECK_PASSED_EXPLANATION}</div>}
+        {passed && !doubtful && <div data-testid="verify-summary-explanation">{CHECK_PASSED_EXPLANATION}</div>}
         {reason && <div data-testid="verify-summary-reason">{reason}</div>}
       </div>
     </div>
