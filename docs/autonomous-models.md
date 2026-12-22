@@ -108,9 +108,15 @@ Experimental, and not claimed to save money (see `docs/strategies.md`).
   of this agent (`metadata.actAs`), on the explorer's model, in
   parallel, briefed to explore and report and change nothing. An explorer
   only reads (`metadata.readOnly`, `read-only-run.ts`): of the agent's
-  tools it holds those whose side-effect class is read, never a runner's
-  `shell.exec` (a runner has no read-only shell), and of the built-ins
-  only `wait`; no memory writes, no agents, no code mode. Only the main
+  tools it holds those whose side-effect class is read and a runner's
+  `shell.exec` limited to read commands (`runner/read-only-shell.ts`:
+  `ls`, `cat`, `grep`, `git log`/`diff`/`show` and the like; no
+  redirection, no `$(...)`, no writing options, checked before dispatch,
+  since a runner has no read-only mode or checkout); of an editor's tools
+  (ACP) only `editor_read_file`; and of the built-ins only `wait`; no
+  memory writes, no agents, no code mode. Saving an agent whose explorers
+  could read with none of its tools is warned about on the Work mode card
+  and in the save response. Only the main
   role's own loop, the patch, holds tools that write. Each
   child run gets an equal share of the parent's remaining budget and at
   most five minutes, and is driven step by step by the worker running its
