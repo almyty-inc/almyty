@@ -96,7 +96,6 @@ curl -X POST https://api.almyty.com/v1/chat/completions \
   -d '{
     "model": "agent:my-agent",
     "messages": [
-      { "role": "system", "content": "You are a helpful assistant." },
       { "role": "user", "content": "What is the weather in Berlin?" }
     ],
     "temperature": 0.7,
@@ -130,19 +129,33 @@ the response never carries `tool_calls` for a client tool. The
 `x-almyty-client-tools-ignored` response header says how many tools were set
 aside.
 
+### The client's system prompt is set aside
+
+`system` (and `developer`) messages are not passed to the agent. The agent
+follows its own instructions. A coding assistant's system prompt describes
+the assistant's own tools and conventions, which the agent does not have,
+and costs thousands of tokens on every call. The run records which client
+called (from its `User-Agent`) and that its system prompt was set aside. The
+run page shows the question that was asked, not the assistant's prompt.
+
+To pass your system prompt to the agent, send the header
+`x-almyty-keep-client-system: 1`. It is then folded into the conversation
+the agent reads, as a `[system]` block. It never replaces the agent's own
+system prompt.
+
 ### Message roles
 
 | Role | Description |
 |------|-------------|
-| `system` | Client instructions. Folded into the conversation the agent reads; it does not replace the agent's own system prompt |
+| `system`, `developer` | Client instructions. Set aside unless the request sends `x-almyty-keep-client-system: 1` (see above) |
 | `user` | A user turn. String content or an array of text parts |
 | `assistant` | A previous assistant turn: send these back for multi-turn conversations |
 | `tool` | A tool result from an earlier turn, kept as its own turn |
 
 The whole array reaches the agent. Because an agent prompt binds one string,
-the conversation is rendered into it as a labelled transcript (`[system]`,
-`[user]`, `[assistant]` blocks) rather than passed as a structured list; a
-single user message with no system message is passed through unchanged.
+the conversation is rendered into it as a labelled transcript (`[user]`,
+`[assistant]` blocks, and `[system]` when it is kept) rather than passed as a
+structured list; a single user message is passed through unchanged.
 
 ### Fields that are refused
 

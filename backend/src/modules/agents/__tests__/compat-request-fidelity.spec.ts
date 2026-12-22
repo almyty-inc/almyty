@@ -44,9 +44,10 @@ function makeRes(): any {
   return res;
 }
 
-function makeReq(): any {
+function makeReq(headers: Record<string, string> = {}): any {
   const listeners: Record<string, Function[]> = {};
   return {
+    headers,
     ip: '127.0.0.1',
     socket: { remoteAddress: '127.0.0.1' },
     on: jest.fn((event: string, cb: Function) => {
@@ -173,7 +174,8 @@ describe('compat request fidelity', () => {
 
       expect(captured!.input.message).toContain('My name is Frane.');
       expect(captured!.input.message).toContain('Enchante, Frane.');
-      expect(captured!.input.message).toContain('Answer only in French.');
+      // The client's system message is set aside (KEEP_CLIENT_SYSTEM_HEADER).
+      expect(captured!.input.message).not.toContain('Answer only in French.');
       expect(captured!.input.message).toContain('What is my name?');
     });
 
@@ -515,30 +517,48 @@ describe('compat request fidelity', () => {
   // ── The Anthropic route ──────────────────────────────────────────────
 
   describe('POST /v1/messages carries the same fields through', () => {
-    async function messages(body: any) {
+    async function messages(body: any, headers: Record<string, string> = {}) {
       const res = makeRes();
-      const req = makeReq();
-      let captured: { agent: any; input: any } | undefined;
+      const req = makeReq(headers);
+      let captured: { agent: any; input: any; metadata: any } | undefined;
       executionEngine.execute.mockImplementation(async (agent: any, _org: string, _user: any, opts: any) => {
-        captured = { agent, input: opts.input };
+        captured = { agent, input: opts.input, metadata: opts.metadata };
         return { id: 'e1', status: 'completed', output: 'hi back', totalTokens: 12 };
       });
       await anthropic.messages(body, undefined as any, TEST_API_KEY, req, res);
       return { res, captured };
     }
 
-    it('gets the system prompt to the model instead of dropping it', async () => {
-      // fromAnthropicRequest lifted `system` out correctly and the controller
-      // forwarded it; nothing downstream read input.systemPrompt, so the most
-      // load-bearing field an Anthropic client sends never reached a model.
+    it('sets the client system prompt aside by default, and says so in the run metadata', async () => {
+      // A harness's system prompt describes the harness's tools, which the
+      // agent does not have; it cost ~11k tokens a call and misled the agent.
       const { captured } = await messages({
         model: 'agent:0a9e2b7c-0000-4000-8000-000000000123',
         max_tokens: 100,
         system: 'You are a pirate. Always say arr.',
         messages: [{ role: 'user', content: 'hello' }],
       });
+      expect(captured!.input.message).toBe('hello');
+      expect(captured!.input.systemPrompt).toBeUndefined();
+      expect(captured!.metadata).toMatchObject({ source: 'anthropic_messages', clientSystem: 'dropped', question: 'hello' });
+    });
+
+    it('gets the system prompt to the model with x-almyty-keep-client-system', async () => {
+      // fromAnthropicRequest lifted `system` out correctly and the controller
+      // forwarded it; nothing downstream read input.systemPrompt, so the
+      // field never reached a model. Asked for, it reaches one.
+      const { captured } = await messages(
+        {
+          model: 'agent:0a9e2b7c-0000-4000-8000-000000000123',
+          max_tokens: 100,
+          system: 'You are a pirate. Always say arr.',
+          messages: [{ role: 'user', content: 'hello' }],
+        },
+        { 'x-almyty-keep-client-system': '1' },
+      );
       expect(captured!.input.message).toContain('You are a pirate. Always say arr.');
       expect(captured!.input.systemPrompt).toBe('You are a pirate. Always say arr.');
+      expect(captured!.metadata).toMatchObject({ clientSystem: 'kept' });
     });
 
     it('gets the whole conversation to the model', async () => {

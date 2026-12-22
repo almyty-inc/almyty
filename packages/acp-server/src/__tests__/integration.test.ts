@@ -139,6 +139,9 @@ class AcpClient {
   constructor(port: number, agentRef: string | null = 'test-agent', env?: Record<string, string>) {
     const base: Record<string, string | undefined> = { ...process.env, ALMYTY_URL: `http://127.0.0.1:${port}` };
     delete base.ALMYTY_TOKEN;
+    delete base.ALMYTY_ORG;
+    // Sessions are kept on disk: each client its own file, never the real one.
+    base.ALMYTY_ACP_SESSIONS_FILE = join(mkdtempSync(join(tmpdir(), 'acp-sessions-')), 'sessions.json');
     this.proc = spawn('node', agentRef === null ? [ENTRY_POINT] : [ENTRY_POINT, agentRef], {
       env: { ...base, ...(env ?? { ALMYTY_TOKEN: 'test-token' }) },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -395,7 +398,8 @@ describe('ACP server integration', () => {
       expect(switched.result.configOptions[0].currentValue).toBe(DRAFT_ID);
 
       const listed = await client.request('session/list', {}, 4);
-      expect(listed.result.sessions[0].agentId).toBe(DRAFT_ID);
+      expect(listed.result.sessions[0]._meta.agentId).toBe(DRAFT_ID);
+      expect(listed.result.sessions[0].cwd).toBe('/tmp');
     }, 60_000);
   });
 });

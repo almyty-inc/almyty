@@ -118,6 +118,10 @@ export function modelCallReply(step: Step): string | null {
     }
     case 'waiting_for_machine':
       return 'Waiting for the machine to start'
+    case 'waiting_client_tool': {
+      const calls = Array.isArray(out.clientToolCalls) ? out.clientToolCalls.map((c: any) => c?.tool).filter(Boolean) : []
+      return calls.length ? `Waiting for your editor to run ${calls.join(', ')}` : 'Waiting for your editor'
+    }
     default:
       return null
   }
@@ -360,6 +364,10 @@ export function StepBody({
           )}
           {/* A hosted machine's call: which machine ran it, and a command's answer as output, errors and exit code (runner-step.tsx). */}
           <StepMachineLine machine={step.machine} testId={`${id}-machine`} />
+          {/* An editor tool (ACP): the call ran on the user's machine, through their editor. */}
+          {obj(step.input).ranIn === 'editor' && (
+            <div className="text-xs text-muted-foreground" data-testid={`${id}-ran-in-editor`}>Ran in your editor</div>
+          )}
           {/* A tool search, a tool's details or a base64 file read for a person (tool-result-view.tsx); the raw output stays under "Raw data". */}
           {!hideOutput &&
             (hasToolResultView(step) ? (

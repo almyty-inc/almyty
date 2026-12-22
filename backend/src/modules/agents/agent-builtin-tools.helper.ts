@@ -16,6 +16,7 @@ import { canReference } from '../../common/authorization/private-visibility';
 import { addSpend, costsOf } from '../../common/money';
 import { gateCurrencies } from '../../common/cost-caps';
 import { getRequestContext } from '../../common/request-context';
+import { readOnlyBuiltInRefusal } from './read-only-run';
 
 @Injectable()
 export class AgentBuiltInToolsHelper {
@@ -35,6 +36,10 @@ export class AgentBuiltInToolsHelper {
     run: AgentRun,
     agent: Agent,
   ): Promise<{ result?: any; error?: string; status?: 'sleeping' | 'waiting_input' } | null> {
+    // An explorer's run only reads (read-only-run.ts): it neither asks a
+    // person nor starts agents, even by naming a built-in it was not offered.
+    const refused = readOnlyBuiltInRefusal(run, toolName);
+    if (refused) return { result: null, error: refused };
     switch (toolName) {
       case 'wait': {
         const seconds = Math.min(Math.max(Number(parameters.seconds) || 10, 1), 3600);

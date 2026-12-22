@@ -89,7 +89,7 @@ describe('the answer check, a line per checker', () => {
     // The vendor's name once the providers are read.
     await within(deepseekRow).findByText(/Answer check · DeepSeek/)
     expect(deepseekRow).toHaveTextContent('deepseek-chat')
-    expect(deepseekRow).toHaveTextContent(/Checker\s*1\s*9,120\s*<\$0\.01/)
+    expect(deepseekRow).toHaveTextContent(/Checker\s*1\s*9,120\s*<\$0\.001/)
     const mistralRow = within(table).getByTestId('role-cost-answer_check:p-mistral:mistral-large-4')
     expect(mistralRow).toHaveTextContent('Answer check · Mistral AI')
     expect(mistralRow).toHaveTextContent('mistral-large-4')
@@ -140,7 +140,7 @@ describe('the answer check, a line per checker', () => {
         steps: [{ ...verify, output: { verdict: 'pass', failures: [], checkers: [{ checker: 'c1', verdict: 'pass' }] } } as any],
       }),
     )
-    expect(screen.getByTestId('role-cost-answer_check')).toHaveTextContent(/Answer check\s*Checker\s*3\s*38,000\s*\$0\.05/)
+    expect(screen.getByTestId('role-cost-answer_check')).toHaveTextContent(/Answer check\s*Checker\s*3\s*38,000\s*\$0\.045/)
     expect(screen.queryByTestId('verify-checker-spend')).not.toBeInTheDocument()
   })
 })

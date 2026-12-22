@@ -12,6 +12,15 @@ import { RBAC_ACTION_KEY } from '../../../common/authorization/rbac-actions';
 export const ROLES_KEY = 'roles';
 export const PERMISSIONS_KEY = 'permissions';
 
+/**
+ * What a request with no organization to act in is told, with the two ways
+ * to give it one: the header, or an API key created inside an organization
+ * (a key minted with no organization acts in none).
+ */
+export const ORGANIZATION_CONTEXT_REQUIRED =
+  'Organization context required. Send the X-Organization-Id header with your organization id, ' +
+  'or use an API key created inside one organization (almyty: Settings > API keys, with that organization selected).';
+
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(
@@ -61,7 +70,7 @@ export class RolesGuard implements CanActivate {
     const organizationId = this.extractOrganizationId(request);
     
     if (!organizationId) {
-      throw new ForbiddenException('Organization context required');
+      throw new ForbiddenException(ORGANIZATION_CONTEXT_REQUIRED);
     }
 
     // Find user's membership in the organization. A revoked invite

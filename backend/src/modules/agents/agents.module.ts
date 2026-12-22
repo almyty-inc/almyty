@@ -69,6 +69,7 @@ import { AgentIdentityService } from './agent-identity';
 import { AgentIdentityReachController, AgentIdentityReachService } from './agent-identity-reach';
 import { AgentRuntimeProcessor } from './agent-runtime.processor';
 import { AgentRunReaperService } from './agent-run-reaper.service';
+import { ClientToolsService } from './client-tools.service';
 import { RunWakeSweepService } from './run-wake-sweep.service';
 import { AgentExecutionReaperService } from './agent-execution-reaper.service';
 import { WorkflowApprovalResumeService } from './workflow-approval-resume.service';
@@ -159,7 +160,7 @@ import { BudgetsModule } from '../budgets/budgets.module';
     AgentConstraintsModule,
     BudgetsModule,
   ],
-  providers: [AgentApiAccessService, AgentReadinessService, AgentRunReaperService, RunWakeSweepService, AgentExecutionReaperService, OrchestratorService, StrategyPipelineResolver,
+  providers: [AgentApiAccessService, AgentReadinessService, AgentRunReaperService, ClientToolsService, RunWakeSweepService, AgentExecutionReaperService, OrchestratorService, StrategyPipelineResolver,
     AgentIdentityService, AgentIdentityReachService,
     AgentRolesService, AgentsService, AgentValidationHelper, AgentExecutionEngine, AgentExecutionStateHelper, CompatAgentInvoker, AgentOpenAIStreamHelper, AgentNodeExecutor, AgentTemplateResolver, AgentWebhookService, AgentSchedulerService, AgentAuditService, AgentRuntimeService, AgentRuntimeBuilders, AgentCollaborationHelper, AgentBuiltInToolsHelper, AlwaysOnService, PushWakesService, AgentRuntimeEventsHelper, AgentRuntimeMiscHelper, AgentStepProcessor, AgentRuntimeProcessor, AgentSubAgentExecutors, AgentVerifierHelper, AgentContextCompactor, AgentTechDocHelper, AgentExecutionCancellationService,
     // "Delete run": one finished run, removed by someone who may manage its agent.

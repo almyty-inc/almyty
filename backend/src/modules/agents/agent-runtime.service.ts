@@ -1,11 +1,12 @@
-import { Injectable, Logger, NotFoundException, BadRequestException, Inject, Optional, forwardRef, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException, Inject, Optional, forwardRef, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { RunTracePrivacyService } from './run-trace-privacy.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Workspace } from '../../entities/workspace.entity';
 import { HostedModelCall } from '../../entities/hosted-model-call.entity';
 import { releaseRunWorkspaces } from '../workspace/run-end-release';
-import { notDone, writeRun } from './run-event-writer';
+import { notDone, onRunWritten, writeRun } from './run-event-writer';
+import { ChildTag, PARENT_ENDED_ERROR, cancelLiveChildren, runEndedBy } from './child-runs';
 import { serveRunFromLog, serveRunsFromLog } from './run-log-source';
 import { linkSubAgentSteps } from './sub-agent-steps';
 import type { StepOutcome } from './run-lease';
@@ -42,6 +43,7 @@ import { BudgetsService } from '../budgets/budgets.service';
 import { conversationTitle } from './conversation-title';
 import { runForViewers, runLogView } from './run-log-privacy';
 import { withAskedTimeZone } from './run-clock';
+import type { ClientToolSpec } from './client-tools';
 import {
   ExecutionAccessService,
   ExecutionPrincipal,
@@ -157,10 +159,22 @@ export const AGENT_RUN_LIST_COLUMNS = {
   updatedAt: true,
 } as const;
 @Injectable()
-export class AgentRuntimeService implements OnModuleInit {
+export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
   readonly logger = new Logger(AgentRuntimeService.name);
+  private stopWatchingRunEnds?: () => void;
+
+  onModuleDestroy(): void {
+    this.stopWatchingRunEnds?.();
+    this.stopWatchingRunEnds = undefined;
+  }
 
   onModuleInit(): void {
+    // A child never outlives its parent (child-runs.ts): a run that ends
+    // cancels its children still going, and each of those its own.
+    this.stopWatchingRunEnds = onRunWritten((written) => {
+      if (!runEndedBy(written)) return;
+      return this.cancelChildrenOf(written.after.id).then(() => undefined);
+    });
     // Wire the emitter cleanup hook so terminal events flush
     // collaboration-temp agents tied to the run.
     this.events.setCleanupHook((runId) => this.misc.cleanupTemporaryAgents(runId));
@@ -311,6 +325,12 @@ export class AgentRuntimeService implements OnModuleInit {
        * already accepted by acceptCallbackUrl. Only an API caller gives one.
        */
       callbackUrl?: string;
+      /**
+       * Tools the caller runs itself (client-tools.ts), already checked by
+       * normalizeClientTools. Kept on the run's metadata and offered to the
+       * model with the agent's own; only an API caller declares them.
+       */
+      clientTools?: ClientToolSpec[];
     },
 
   ): Promise<AgentRun> {
@@ -488,7 +508,11 @@ export class AgentRuntimeService implements OnModuleInit {
     };
     // With the time zone it was asked in (the browser's, a schedule's, its
     // parent's): its steps are told the date on that clock (run-clock.ts).
-    const runMetadata = withAskedTimeZone(options?.metadata);
+    const runMetadata = {
+      ...withAskedTimeZone(options?.metadata),
+      // The tools its caller runs (client-tools.ts), offered with the agent's own.
+      ...(options?.clientTools?.length ? { clientTools: options.clientTools } : {}),
+    };
     const run = this.runRepository.create({
       agentId,
       organizationId,
@@ -659,6 +683,41 @@ export class AgentRuntimeService implements OnModuleInit {
   }
 
   /**
+   * Cancel the children of a run still going (child-runs.ts). Called when
+   * the run ends; each child cancelled ends too, so its own children follow.
+   * Never throws: the parent's end stands whatever happens here.
+   */
+  async cancelChildrenOf(parentRunId: string, reason = PARENT_ENDED_ERROR): Promise<string[]> {
+    try {
+      return await cancelLiveChildren(this.runRepository, parentRunId, (id) => this.endChildRun(id, reason));
+    } catch (err: any) {
+      this.logger.warn(`Could not cancel the child runs of run ${parentRunId}: ${err?.message ?? err}`);
+      return [];
+    }
+  }
+
+  /**
+   * End a child run as cancelled, with `reason` as its error: a child whose
+   * parent ended, gave up waiting for it, or needs a person it cannot ask.
+   * Only a run still going; one that ended keeps its ending. Its
+   * workspaces and pending approvals are let go like any cancelled run's.
+   * Returns whether it was cancelled here.
+   */
+  async endChildRun(childRunId: string, reason: string): Promise<boolean> {
+    const ended = await writeRun(this.runRepository, { id: childRunId, status: notDone() }, { status: AgentRunStatus.CANCELLED, error: reason });
+    if (!ended) return false;
+    await releaseRunWorkspaces(this.workspaceRepository, childRunId, this.runRepository);
+    await this.closeApprovalsOfCancelledRun(childRunId, ended.organizationId);
+    this.emitEvent(childRunId, 'run.cancelled', { reason });
+    return true;
+  }
+
+  /** Forward a child run's events to its parent's stream until the returned function is called (child-runs.ts). */
+  forwardChildEvents(childRunId: string, parentRunId: string, tag: ChildTag): () => void {
+    return this.events.forwardChildEvents(childRunId, parentRunId, tag);
+  }
+
+  /**
    * Cancel a run. Optional agentId argument asserts the run belongs
    * to that agent (for the /agents/:id/runs/:runId/cancel route).
    * Optional userId names who did it on the audit row; both are appended
@@ -767,6 +826,21 @@ export class AgentRuntimeService implements OnModuleInit {
     });
 
     return run;
+  }
+
+  /**
+   * Queue the next step of a run a writer outside the step just resumed (a
+   * client tool's outcome, client-tools.service.ts). The seq is seeded from
+   * a timestamp, as sendInput's, so the job id sits outside the range used
+   * before the pause and a duplicate resume in the same tick collapses.
+   */
+  async queueResume(runId: string, step: number): Promise<void> {
+    const resumeSeq = Date.now();
+    await this.runtimeQueue.add('next-step', { runId, seq: resumeSeq, step }, {
+      jobId: `step:${runId}:${resumeSeq}`,
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 2000 },
+    });
   }
 
   /** Get SSE event emitter for a run. */
