@@ -1,6 +1,7 @@
 import { replyText } from '../llm-providers/reply-text';
 import { AgentRun, AgentRunStatus } from '../../entities/agent-run.entity';
 import { PARENT_ENDED_ERROR, childTag } from './child-runs';
+import { childClientTools } from './client-tools';
 import type { ChatRequest, ChatResponse } from '../llm-providers/llm-providers.service';
 import { principalOfRun } from '../../common/authorization/execution-access.service';
 import type { AgentRuntimeService } from './agent-runtime.service';
@@ -656,6 +657,7 @@ export class AutonomousStrategyRunner {
       const elapsed = Date.now() - new Date(run.createdAt ?? Date.now()).getTime();
       const maxDurationMs = Math.max(1_000, Math.min(CHILD_RUN_TIMEOUT_MS, limits.maxDurationMs - elapsed));
       const allowed = budget ?? childBudget(run, limits);
+      const clientTools = childClientTools(run, metadata?.readOnly === true);
       const child = await this.s.startRun(agentId, run.organizationId, run.userId ?? null, input, {
         parentRunId: run.id,
         maxSteps: CHILD_RUN_MAX_STEPS,
@@ -668,6 +670,9 @@ export class AutonomousStrategyRunner {
         // behind the very job that is waiting for it.
         inline: true,
         ...(metadata ? { metadata } : {}),
+        // The editor tools the parent was started with (client-tools.ts): an
+        // explorer gets only the ones that read.
+        ...(clientTools.length ? { clientTools } : {}),
       });
       childRunId = child.id;
       const tag = childTag(role as TeamRole & { model?: string }, child.id);
