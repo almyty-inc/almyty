@@ -68,8 +68,12 @@ export function childTag(role: { key: string; name: string; purpose: string; mod
 
 /** Child event types forwarded under their own name: a client shows them like the parent's own tool calls. */
 const SAME_NAME = new Set(['tool.started', 'tool.result']);
-/** Child event types not forwarded at all: a child's tokens are not the parent's answer. */
-const DROPPED = new Set(['llm.chunk']);
+/**
+ * Child events not forwarded at all: streamed tokens (`*.chunk`). A
+ * child's tokens are not the parent's answer, and a surface that streams
+ * the parent's answer must never show them (answer-stream.filter.ts).
+ */
+const isTokenEvent = (type: string): boolean => type.endsWith('.chunk');
 
 /**
  * A child's event as its parent's stream carries it, or null when it is
@@ -81,7 +85,7 @@ const DROPPED = new Set(['llm.chunk']);
  * an event that came up from a grandchild.
  */
 export function forwardedEvent(type: string, data: any, tag: ChildTag): { type: string; data: any } | null {
-  if (DROPPED.has(type)) return null;
+  if (isTokenEvent(type)) return null;
   const body = data && typeof data === 'object' && !Array.isArray(data) ? data : { value: data };
   if (body.child) return { type: SAME_NAME.has(type) || type.startsWith('child.') ? type : `child.${type}`, data: body };
   if (SAME_NAME.has(type)) {
