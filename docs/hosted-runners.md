@@ -571,8 +571,11 @@ the token decides which runner this is.
      checked out (a branch, a tag or a commit). `ALMYTY_GIT_TOKEN` reaches
      git as an HTTP header through `GIT_CONFIG_*` variables of that one
      process: not on a command line, not in a file, not in the remote
-     URL. An existing checkout is never touched again; a new version only
-     re-runs the setup script.
+     URL. Every shell.exec afterwards gets the same variables, so
+     `git push`, `git fetch` and `git pull` to the repository's host use
+     the token too, with nothing to set up in the shell. An existing
+     checkout is never touched again; a new version only re-runs the
+     setup script.
    - `ALMYTY_SETUP_SCRIPT` runs with bash, in the checkout (or
      `/workspace` without one), with the pod's environment, its output in
      the pod log. It is stopped after `ALMYTY_SETUP_TIMEOUT_SECONDS`

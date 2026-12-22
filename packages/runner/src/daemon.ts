@@ -16,7 +16,7 @@ import { OrderedSender } from './ordered-sender.js';
 import { WorkspaceReclaimer } from './workspace-reclaimer.js';
 import { enroll, EnrollmentError, readEnrollSettings, RunnerCredential } from './enroll.js';
 import { parseAllowBinaries, withAllowBinaries } from './policy.js';
-import { prepareHostedWorkspace, shellStartDir } from './hosted-setup.js';
+import { gitAuthForShell, prepareHostedWorkspace, shellStartDir } from './hosted-setup.js';
 import { ModelToken, readModelAccess, startModelProxy } from './model-proxy.js';
 
 // An override keeps independent local test/demo daemons away from the user's runner.
@@ -113,6 +113,8 @@ export class RunnerDaemon {
   private runnerId: string | null = null;
   /** Where shell.exec starts when a call names no cwd (enroll mode: the checkout). */
   private shellCwd: string | undefined;
+  /** Variables every shell.exec gets beneath its own (hosted-setup.ts gitAuthForShell). */
+  private shellEnv: Record<string, string> = {};
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private status: DaemonStatus | null = null;
   /** A hosted runner's renewable credential (enroll mode only). */
@@ -295,6 +297,8 @@ export class RunnerDaemon {
     // The shell starts in the checkout, where an agent's relative paths
     // are meant to land, not in the volume root above it.
     this.shellCwd = shellStartDir(env, prepared);
+    // git push and fetch to the repository's host use its credential, as the clone did.
+    this.shellEnv = gitAuthForShell(env);
 
     this.resolved = {
       name: runnerNameFromHostname(hostname()) || 'hosted-runner',
@@ -528,6 +532,7 @@ export class RunnerDaemon {
       config: this.resolved.config,
       coding: this.coding ?? undefined,
       defaultShellCwd: this.shellCwd,
+      shellEnv: this.shellEnv,
     };
     const response: ResponsePayload = await dispatchHandler(ctx, req.payload);
     await this.client.send(envelope('response', response, req.id));
