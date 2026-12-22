@@ -124,6 +124,8 @@ export interface CompatInvocation {
   signal?: AbortSignal;
   /** Stream the answer here, piece by piece, as it is written. */
   onDelta?: (text: string) => void;
+  /** Recorded on the run beside `source`: the client, what became of its system prompt (compatRunMetadata). */
+  runMetadata?: Record<string, any>;
 }
 
 /** Tool calls a run's output carries, wherever the engine recorded them. */
@@ -227,7 +229,7 @@ export class CompatAgentInvoker {
         input,
         signal: options.signal,
         principal: compatPrincipal(apiKey),
-        metadata: { triggerType: 'api', protocol: options.protocol },
+        metadata: { triggerType: 'api', protocol: options.protocol, source: options.protocol, ...(options.runMetadata ?? {}) },
         streamAnswer: !!streamed,
       },
       streamed
@@ -296,7 +298,7 @@ export class CompatAgentInvoker {
       // A streamed request has its answer written by a no-tools call, so it
       // streams word by word; that costs one more call, which a request
       // that waits for the whole answer anyway does not pay.
-      metadata: { source: options.protocol, ...(streamed ? { composeFinalAnswer: true } : {}) },
+      metadata: { source: options.protocol, ...(options.runMetadata ?? {}), ...(streamed ? { composeFinalAnswer: true } : {}) },
     });
     const deadline = Date.now() + AUTONOMOUS_ANSWER_TIMEOUT_MS;
 
