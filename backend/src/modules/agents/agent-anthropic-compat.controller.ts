@@ -33,7 +33,13 @@ import {
   type AnthropicMessagesRequest,
 } from './protocols/anthropic-messages';
 import { CompatRateLimiter } from './compat-rate-limit.helper';
-import { renderConversation, unsupportedAnthropicField, withSamplingOverrides } from './compat-conversation.helper';
+import {
+  CLIENT_TOOLS_IGNORED_HEADER,
+  clientToolsIgnored,
+  renderConversation,
+  unsupportedAnthropicField,
+  withSamplingOverrides,
+} from './compat-conversation.helper';
 import { authenticateCompatKey, resolveCompatAgent, touchCompatKeyLastUsed } from './compat-auth.helper';
 import { ExecutionAccessService } from '../../common/authorization/execution-access.service';
 import { HOSTED_MODEL_TOKENS, type HostedModelTokens, presentedToken } from '../hosted-runners/hosted-model-token.contract';
@@ -150,6 +156,11 @@ export class AgentAnthropicCompatController {
       if (unsupported) {
         return res.status(400).json(toAnthropicError(400, `${unsupported.param}: ${unsupported.message}`, 'invalid_request_error'));
       }
+      // Client-declared tools are ignored, not refused: a coding harness
+      // (Claude Code) sends its own on every request, and the agent runs its
+      // own instead. The header says how many were set aside.
+      const ignoredTools = clientToolsIgnored(body);
+      if (ignoredTools > 0) res.setHeader(CLIENT_TOOLS_IGNORED_HEADER, String(ignoredTools));
 
       if (!this.executionAccess) throw new Error('Agent execution access check is not configured');
       const resolved = await resolveCompatAgent(this.agentsService, internal.model, apiKey, this.executionAccess);
@@ -164,7 +175,7 @@ export class AgentAnthropicCompatController {
       await touchCompatKeyLastUsed(this.apiKeys, apiKey);
 
       const input = this.toAgentInput(internal);
-      if (internal.stream) return this.stream(agent, input, apiKey, body.model, req, res);
+      if (internal.stream) return this.stream(agent, input, apiKey, body.model, req, res, ignoredTools);
 
       const outcome = await this.invoker.invoke(agent, input, apiKey, { protocol: 'anthropic_messages' });
       res.setHeader(USAGE_SPLIT_HEADER, outcome.split);
@@ -172,7 +183,7 @@ export class AgentAnthropicCompatController {
         const failure = ANTHROPIC_FAILURE[outcome.failure];
         return res.status(failure.status).json(toAnthropicError(failure.status, outcome.message, failure.type));
       }
-      return res.status(200).json(toAnthropicResponse(this.toInternalResponse(outcome, body.model)));
+      return res.status(200).json(toAnthropicResponse(this.toInternalResponse(outcome, body.model, ignoredTools)));
     } catch (error: any) {
       // Anthropic clients branch on the error shape, so a 400 that looks
       // like our own envelope reads as a transport failure to them.
@@ -203,7 +214,7 @@ export class AgentAnthropicCompatController {
    * and message_stop closes it. A run that fails after the headers went out
    * ends with an `error` event, which the SDK raises.
    */
-  private async stream(agent: Agent, input: Record<string, any>, apiKey: ApiKey, model: string, req: Request, res: Response) {
+  private async stream(agent: Agent, input: Record<string, any>, apiKey: ApiKey, model: string, req: Request, res: Response, clientTools = 0) {
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -254,7 +265,7 @@ export class AgentAnthropicCompatController {
       }
 
       send('content_block_stop', { index: 0 });
-      const response = toAnthropicResponse(this.toInternalResponse(outcome, model));
+      const response = toAnthropicResponse(this.toInternalResponse(outcome, model, clientTools));
       // Tool uses the run's output carries, after the text, as the
       // non-streaming response has them.
       response.content
@@ -304,11 +315,13 @@ export class AgentAnthropicCompatController {
 
   /**
    * What the run produced, in the shape the translator expects. A turn that
-   * called tools must come back as tool_use blocks with stop_reason
-   * "tool_use", or the client sees a finished turn and runs nothing.
+   * called tools comes back as tool_use blocks with stop_reason "tool_use",
+   * unless the request declared tools of its own: those were ignored, and a
+   * client that declared them would read a tool_use as a call to one of its
+   * own tools and run it. Then the answer is the text alone.
    */
-  private toInternalResponse(outcome: CompatOutcome, model: string) {
-    const toolCalls = this.toolCallsFrom(outcome.output);
+  private toInternalResponse(outcome: CompatOutcome, model: string, clientTools = 0) {
+    const toolCalls = clientTools > 0 ? [] : this.toolCallsFrom(outcome.output);
     return {
       id: `msg_${outcome.id}`,
       model,

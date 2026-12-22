@@ -58,6 +58,21 @@ export function usageSplitState(execution: any): string {
   return input > 0 || output > 0 ? USAGE_SPLIT_MEASURED : USAGE_SPLIT_UNAVAILABLE;
 }
 
+/**
+ * An autonomous run's usage, summed from its steps: each step records the
+ * input/output split its provider reported (`tokens`). The total is the
+ * run's own when it is larger (a step that reported only a total).
+ */
+export function runUsage(run: Pick<AgentRun, 'steps' | 'totalTokens'>): CompatUsage {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  for (const step of Array.isArray(run?.steps) ? run.steps : []) {
+    inputTokens += Number(step?.tokens?.input) || 0;
+    outputTokens += Number(step?.tokens?.output) || 0;
+  }
+  return { inputTokens, outputTokens, totalTokens: Math.max(run?.totalTokens || 0, inputTokens + outputTokens) };
+}
+
 /** The run states in which an autonomous run waits on a person. */
 const WAITING_ON_A_PERSON: string[] = [AgentRunStatus.WAITING_INPUT, AgentRunStatus.WAITING_APPROVAL];
 const RUN_FINISHED: string[] = [
@@ -353,9 +368,10 @@ export class CompatAgentInvoker {
       id: run.id,
       output: run.output,
       content,
-      // A run records its total only; the split is not kept, and the header says so.
-      usage: { inputTokens: 0, outputTokens: 0, totalTokens: run.totalTokens || 0 },
-      split,
+      // What its steps recorded: each step keeps the input/output split its
+      // provider reported, so the response carries the real numbers.
+      usage: runUsage(run),
+      split: usageSplitState(runUsage(run)),
     };
   }
 }

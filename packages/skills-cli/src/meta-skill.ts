@@ -61,6 +61,11 @@ npx @almyty/skills install acme/petstore --dry-run   # show the exact files firs
 npx @almyty/skills install acme/petstore/get-pet
 \`\`\`
 
+### Install an almyty agent as a skill (ask it with @almyty/chat)
+\`\`\`bash
+npx @almyty/skills install-agent acme/support -a claude-code
+\`\`\`
+
 ### Run a skill directly
 \`\`\`bash
 npx @almyty/skills run acme/petstore/get-pet --petId 123

@@ -169,10 +169,10 @@ function managementTools(proxy: AlmytyProxy): Array<{ name: string; description:
     },
     {
       name: 'almyty_invoke_agent',
-      description: 'Invoke an agent with input. Returns the agent execution result.',
+      description: 'Run an agent and return its answer. An autonomous agent\'s run is followed until it finishes or waits on a person.',
       input: z.object({
         agentId: z.string().describe('Agent ID'),
-        input: z.record(z.string(), z.unknown()).describe('Input data for the agent'),
+        input: z.record(z.string(), z.unknown()).describe('Input for the agent, usually { "message": "..." }'),
       }),
       run: (args) => proxy.invokeAgent(args.agentId, args.input),
     },

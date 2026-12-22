@@ -26,6 +26,7 @@ $ almyty skills install org/gateway
 | `search <query>` | Search your gateways' skills by keyword |
 | `install org/gateway` | Install every skill from a gateway |
 | `install org/gateway/skill` | Install one skill |
+| `install-agent org/agent` | Install an almyty agent as a skill: your coding agent (Claude Code, OpenCode, Pi, ...) asks it with `npx @almyty/chat org/agent -m "..."` |
 | `installed` | Skills this CLI has installed in this directory |
 | `remove` | Remove every skill this CLI installed here |
 | `run org/gateway/skill [--key value]` | Execute one skill and print its result |
