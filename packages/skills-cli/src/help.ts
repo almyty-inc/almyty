@@ -42,7 +42,7 @@ References:
   A leading @ is optional: @acme/petstore and acme/petstore are the same.
 
 Install targets:
-  --agent, -a <name>             Install to the named agent. Repeatable,
+  --agent, -a <name>             Install to the named agent's folder only. Repeatable,
                                  exact name first, then prefix, then partial
                                  ("-a codex -a claude", "-a pi" is Pi).
                                  '*' or 'all' means every known agent.
