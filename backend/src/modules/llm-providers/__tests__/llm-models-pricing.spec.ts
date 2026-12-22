@@ -291,6 +291,6 @@ describe('OpenAI-compatible inference hosts are priced by the feed, never the se
     const feed = { lookup: jest.fn().mockReturnValue({ inPerMTok: 0.4, outPerMTok: 1.6, currency: 'USD', source: 'feed:litellm', fetchedAt: new Date() }) };
     const withFeed = new LlmModelsHelper(makeEnvelopeCryptoMock(), feed as any);
     expect(withFeed.getModelPricing('deepseek-ai/DeepSeek-V3', LlmProviderType.NEBIUS)).toEqual({ input: 0.0004, output: 0.0016, currency: 'USD' });
-    expect(feed.lookup).toHaveBeenCalledWith(LlmProviderType.NEBIUS, 'deepseek-ai/DeepSeek-V3');
+    expect(feed.lookup).toHaveBeenCalledWith(LlmProviderType.NEBIUS, 'deepseek-ai/DeepSeek-V3', {});
   });
 });
