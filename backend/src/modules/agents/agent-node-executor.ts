@@ -1,3 +1,4 @@
+import { replyText } from '../llm-providers/reply-text';
 import { Injectable, Logger, Inject, Optional, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -750,7 +751,7 @@ export class AgentNodeExecutor {
       response.model || response.routing?.vendorModelId || roleModel || config.model;
 
     return {
-      output: response.message.content || response.message,
+      output: replyText(response.message.content) || response.message,
       cost: response.cost || 0,
       costs: spentCosts(response),
       tokens: response.usage?.totalTokens || 0,

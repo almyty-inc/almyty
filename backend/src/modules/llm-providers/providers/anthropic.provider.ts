@@ -8,6 +8,7 @@ import { stepKindSignal } from '../dto/llm-providers.dto';
 import { callLlmProviderHttp, callLlmProviderHttpStream, llmCallOptionsFor } from './safe-request';
 import { requireModel } from '../model-errors';
 import { anthropicSystemPrompt, anthropicTurn, toAnthropicMessages, toolCallOf } from './anthropic-messages';
+import { providerCallTimeout } from '../call-timeout';
 
 
 /**
@@ -130,7 +131,7 @@ export async function callAnthropic(
     url: `${apiUrl}/messages`,
     headers,
     data: anthropicRequest,
-    timeout: provider.configuration.timeout || 30000,
+    timeout: providerCallTimeout(provider, request),
     signal: request.signal,
   };
 

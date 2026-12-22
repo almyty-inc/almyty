@@ -1,3 +1,4 @@
+import { replyText } from '../llm-providers/reply-text';
 import { stoppedAtOutputLimit } from '../llm-providers/output-limit';
 
 /**
@@ -29,7 +30,7 @@ export const NO_ANSWER_CODES: Record<NoAnswerKind, string> = {
 /** Whether a final reply holds no answer, and why. Null for a reply that is an answer. */
 export function noAnswerOf(message: { content?: string | null; finishReason?: string | null }): NoAnswerKind | null {
   if (stoppedAtOutputLimit(message.finishReason)) return 'output_limit';
-  if (!(message.content ?? '').trim()) return 'empty';
+  if (!replyText(message.content).trim()) return 'empty';
   return null;
 }
 
