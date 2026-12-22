@@ -493,9 +493,10 @@ export class AgentStepProcessor {
       // they are neither described to the model nor, in ToolExecutorService,
       // run for it.
       // (principal: the run's, resolved above)
-      const executable = await this.s.executionAccess.filterExecutable(principal, await this.resolveTools(agent));
       // An explorer's run holds only the tools that read (read-only-run.ts).
-      const tools = isReadOnlyRun(run) ? readOnlyTools(executable) : executable;
+      const tools = await this.s.executionAccess.filterExecutable(principal, await this.resolveTools(agent)).then((executable) =>
+        isReadOnlyRun(run) ? readOnlyTools(executable) : executable,
+      );
 
       // What an earlier attempt of this step did before it stopped (its
       // worker died, or the job was retried): the model's answer and each

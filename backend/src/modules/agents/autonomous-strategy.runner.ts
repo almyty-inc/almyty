@@ -721,7 +721,8 @@ export class AutonomousStrategyRunner {
       }
       const row = await this.s.runRepository.findOne({ where: { id: childRunId } });
       if (!row || CHILD_DONE.includes(row.status as AgentRunStatus)) return { why: 'ended', row };
-      if (outcome === 'continue') return { why: 'ended', row };
+      // Past the backstop and still going: given up on like one out of time, and cancelled.
+      if (outcome === 'continue') return { why: 'timeout', row };
       if (row.status === AgentRunStatus.WAITING_INPUT || row.status === AgentRunStatus.WAITING_APPROVAL) return { why: 'person', row };
       const now = Date.now();
       if (now >= deadline) return { why: 'timeout', row };
