@@ -359,6 +359,16 @@ describe('AnalyticsService — request_logs org scope is index-shaped', () => {
       expect(projected).toContain(col);
     }
   });
+
+  // A gateway page's Events tab lists only that gateway's requests.
+  it('getRequestLogs narrows to one gateway when asked, inside the org scope', async () => {
+    const { service, recorded } = await buildRecording();
+
+    await service.getRequestLogs({ organizationId: 'org-1', page: 1, limit: 25, callerId: 'user-1', gatewayId: 'gw-1' });
+
+    expect(recorded.wheres[0]).toBe('log.organizationId = :orgId');
+    expect(recorded.wheres).toContain('log.gatewayId = :gatewayId');
+  });
 });
 
 describe('AnalyticsService - what the request log and tool usage name', () => {
@@ -430,6 +440,22 @@ describe('AnalyticsService - what the request log and tool usage name', () => {
       ['tools/list', null],
       [null, null],
     ]);
+  });
+
+  // The Client column: the MCP client's own name, else the User-Agent.
+  it('names who called each request', async () => {
+    const { service } = await build({
+      logs: [
+        { id: 'l1', method: 'POST', path: '/p', statusCode: 200, userAgent: 'node', metadata: { mcp: { method: 'initialize', clientName: 'claude-ai', clientVersion: '0.1.0' } } },
+        { id: 'l2', method: 'POST', path: '/p', statusCode: 200, userAgent: 'python-httpx/0.27', metadata: { mcp: { method: 'tools/list', clientName: 'unknown', clientVersion: null } } },
+        { id: 'l3', method: 'POST', path: '/p', statusCode: 200, metadata: { mcp: { method: 'ping', clientName: 'inspector', clientVersion: null } } },
+        { id: 'l4', method: 'POST', path: '/utcp', statusCode: 200, metadata: { protocol: 'utcp' } },
+      ],
+    });
+
+    const { data } = await service.getRequestLogs({ organizationId: 'org-1', page: 1, limit: 25, callerId: 'u1' });
+
+    expect(data.map((d: any) => d.client)).toEqual(['claude-ai 0.1.0', 'python-httpx/0.27', 'inspector', null]);
   });
 
   it('names each tool in tool usage, and null for a tool that is gone', async () => {

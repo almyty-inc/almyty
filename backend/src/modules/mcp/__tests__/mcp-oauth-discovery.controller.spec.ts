@@ -105,6 +105,15 @@ describe('McpOAuthDiscoveryController', () => {
       expect(result.resource_name).toBe('my-gateway');
     });
 
+    it('names the resource by the gateway display name, as the path-suffixed document does', async () => {
+      gatewayRepo.findOne.mockResolvedValue({ ...mockGateway, name: 'Package Checks' });
+      const result = await controller.protectedResourceMetadata('acme', 'my-gateway');
+
+      // The slug stays in the URLs; only the human name changes.
+      expect(result.resource).toBe('https://api.example.com/acme/my-gateway');
+      expect(result.resource_name).toBe('Package Checks');
+    });
+
     it('returns 404 for non-existent org', async () => {
       orgRepo.findOne.mockResolvedValue(null);
 

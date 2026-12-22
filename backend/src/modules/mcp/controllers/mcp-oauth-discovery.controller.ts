@@ -51,7 +51,7 @@ export class McpOAuthDiscoveryController {
     @Param('orgSlug') orgSlug: string,
     @Param('gatewaySlug') gatewaySlug: string,
   ) {
-    await this.resolveOrgAndGateway(orgSlug, gatewaySlug);
+    const gateway = await this.resolveOrgAndGateway(orgSlug, gatewaySlug);
     const base = getBaseUrl(this.configService);
     const prefix = `${base}/${orgSlug}/${gatewaySlug}`;
 
@@ -60,7 +60,11 @@ export class McpOAuthDiscoveryController {
       authorization_servers: [prefix],
       scopes_supported: MCP_OAUTH_SCOPES,
       bearer_methods_supported: ['header'],
-      resource_name: gatewaySlug,
+      // The gateway's display name, as the path-suffixed document
+      // (/{org}/{gateway}/.well-known/oauth-protected-resource) gives it: a
+      // client shows this name on its consent screen, and the two documents
+      // describe the same resource.
+      resource_name: gateway.name || gatewaySlug,
       resource_documentation: `${base}/docs`,
     };
   }
