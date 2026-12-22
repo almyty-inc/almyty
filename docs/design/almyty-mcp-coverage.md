@@ -96,8 +96,8 @@ this page is stale: run `npm run mcp:coverage` in `backend/`.
 
 | | Routes |
 | --- | ---: |
-| Controller routes (src/modules + ee/modules) | 609 |
-| Excluded (an MCP client must not or cannot use them) | 154 |
+| Controller routes (src/modules + ee/modules) | 610 |
+| Excluded (an MCP client must not or cannot use them) | 155 |
 | In scope | 455 |
 | Covered by a dedicated tool | 79 (17.4%) |
 | Covered by an operation | 376 (82.6%) |
@@ -111,7 +111,7 @@ this page is stale: run `npm run mcp:coverage` in `backend/`.
 | a2a | 7 | 0 | 7 | 0 | 0 |
 | agent-channels | 21 | 12 | 8 | 0 | 1 |
 | agent-constraints | 4 | 0 | 4 | 0 | 0 |
-| agents | 66 | 10 | 47 | 0 | 9 |
+| agents | 67 | 10 | 47 | 0 | 10 |
 | apis | 33 | 6 | 23 | 0 | 4 |
 | approvals | 9 | 3 | 6 | 0 | 0 |
 | audit-log | 2 | 0 | 2 | 0 | 0 |
@@ -301,6 +301,7 @@ Status: **tool** = a dedicated MCP tool; **operation** = `search_operations` / `
 | agents | `GET /agents/:id/runs/:runId/code-executions/:codeExecutionId` (AgentRunsController.getCodeExecution) | `runs.get_code_execution` (read) | operation |
 | agents | `GET /agents/:id/runs/:runId/stream` (AgentRunsController.streamRun) |  | excluded |
 | agents | `POST /agents/:id/runs/:runId/input` (AgentRunsController.sendRunInput) | `answer_run` | tool |
+| agents | `POST /agents/:id/runs/:runId/client-tool-results` (AgentRunsController.submitClientToolResult) |  | excluded |
 | agents | `POST /agents/:id/runs/:runId/cancel` (AgentRunsController.cancelRun) | `runs.cancel` (write) | operation |
 | agents | `GET /agents/:id/schedule` (AgentScheduleController.getSchedule) | `schedules.get` (read) | operation |
 | agents | `POST /agents/:id/schedule/preview` (AgentScheduleController.previewSchedule) | `schedules.preview` (read) | operation |
@@ -792,6 +793,8 @@ Status: **tool** = a dedicated MCP tool; **operation** = `search_operations` / `
   `UnifiedEndpointController.handleRootAgentCard`, `UnifiedEndpointController.handleRootJsonRpc`, `UnifiedEndpointController.handleRequest`, `UnifiedEndpointController.handleSubPathRequest`, `McpOAuthDiscoveryController.authServerMetadata`, `McpOAuthDiscoveryController.protectedResourceMetadata`, `McpOAuthController.getAuthorizationServerMetadata`, `McpOAuthController.getProtectedResourceMetadata`, `McpOAuthController.authorize`, `McpOAuthController.consentInfo`, `McpOAuthController.authorizePost`, `McpOAuthController.token`, `McpOAuthController.register`, `McpOAuthController.revoke`, `McpTransportController.handleSse`, `McpTransportController.sendSseMessage`, `McpTransportController.handleServerSse`, `McpTransportController.getTransportStats`, `McpTransportController.broadcast`, `McpTransportController.getTransportHealth`, `McpConnectorOAuthController.protectedResourceMetadata`, `McpConnectorOAuthController.mcpProtectedResourceMetadata`, `McpConnectorOAuthController.authorizationServerMetadata`, `McpConnectorOAuthController.authorize`, `McpConnectorOAuthController.consentInfo`, `McpConnectorOAuthController.authorizePost`, `McpConnectorOAuthController.token`, `McpConnectorOAuthController.register`, `McpConnectorOAuthController.revoke`, `McpController.handleMcp`, `McpController.streamNotSupported`, `McpController.sessionNotSupported`, `McpController.health`, `McpController.wellKnown`, `AgentOpenAICompatController.chatCompletions`, `AgentOpenAICompatController.listModels`, `AgentOpenAICompatController.retrieveModel`, `AgentAnthropicCompatController.messages`, `ModelPassThroughController.responses`, `ModelPassThroughController.countTokens`
 - Runner daemon channel: called by the runner on its own machine with its runner credential (registration, credential renewal, the work stream), not by a person.
   `RunnerController.register`, `HostedRunnerEnrollmentController.enroll`, `HostedRunnerEnrollmentController.renew`, `HostedRunnerEnrollmentController.renewModelToken`, `WorkerStreamController.post`, `WorkerStreamController.open`, `WorkerStreamController.legacyPost`, `WorkerStreamController.legacyOpen`, `WorkerStreamController.hostedPost`, `WorkerStreamController.hostedOpen`
+- The client side of a client tool call (agents/client-tools.ts): posted by the program that declared the tool when it starts a run (the ACP server, running a call in the user's editor), with the outcome of a call only it made. An MCP client declares no client tools, so there is no call of its own to answer.
+  `AgentRunsController.submitClientToolResult`
 - A live event stream (server-sent events). An MCP tool call returns once; the same state is read with the matching get operation (get_run, check_import_status, runners.get_coding_session) or the run is followed as an MCP task.
   `AgentExecutionController.streamAgent`, `AgentRunsController.streamRun`, `ApisController.streamImportStatus`, `RunnerController.codingEvents`
 - A binary file transfer (upload or download). An MCP tool call carries JSON; the file's metadata is read with files.get, and a build is fetched through channels.get_build_download_link.
