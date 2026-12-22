@@ -82,6 +82,7 @@ import { requestWindow } from './date-arithmetic';
 import { NO_ANSWER_CODES, NO_ANSWER_REASONS, NO_ANSWER_RETRIES, type NoAnswerKind, noAnswerError, noAnswerNudge, noAnswerOf } from './no-answer';
 import { stoppedAtOutputLimit } from '../llm-providers/output-limit';
 import { syncMachineSpend } from './machine-spend';
+import { stepMachine } from './step-machine';
 
 /** How many of an agent's earlier answers a "skipped as already reported" claim is checked against, and from how many days back. */
 export const EARLIER_ANSWERS_MAX = 50;
@@ -199,6 +200,8 @@ type WakingToolCall = {
   toolId: string;
   toolName: string;
   parameters: Record<string, any>;
+  /** When the machine first answered "starting" for this call: its cold start, on the step (step-machine.ts). */
+  wakingSince?: number;
 };
 
 /** Why a run's hosted machine could not start: a sentence, and its raw error with secrets masked. */
@@ -1402,7 +1405,7 @@ export class AgentStepProcessor {
             // so it cannot answer "the machine is starting" and stop.
             if (isWaking(toolResult)) {
               wakeRetryMs = Math.max(wakeRetryMs ?? 0, Number(toolResult.metadata?.retryAfterMs) || 0);
-              waking.push({ toolCallId: toolCall.id, toolId: matchingTool.id, toolName: matchingTool.name, parameters: callParams });
+              waking.push({ toolCallId: toolCall.id, toolId: matchingTool.id, toolName: matchingTool.name, parameters: callParams, wakingSince: Date.now() });
               toolCall.executionTime = toolResult.executionTime;
               this.s.emitEvent(runId, 'tool.result', {
                 step: run.currentStep,
@@ -1455,6 +1458,7 @@ export class AgentStepProcessor {
               type: 'tool_call',
               input: { tool: matchingTool.name, toolId: matchingTool.id, parameters: callParams },
               output: failedMachine ? { machineError: failedMachine } : toolResult.data,
+              ...stepMachine(toolResult),
               cost: toolResult.metadata?.cost || 0,
               costs: spentCosts({ cost: toolResult.metadata?.cost, costs: toolResult.metadata?.costs }),
               duration: toolResult.executionTime,
@@ -2754,6 +2758,7 @@ export class AgentStepProcessor {
           type: 'tool_call',
           input: { tool: call.toolName, toolId: call.toolId, parameters: call.parameters },
           output: failure ? { machineError: failure } : result.data,
+          ...stepMachine(result, call.wakingSince),
           cost: result.metadata?.cost || 0,
           costs: spentCosts({ cost: result.metadata?.cost, costs: result.metadata?.costs }),
           duration: Date.now() - started,

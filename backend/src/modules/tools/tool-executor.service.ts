@@ -39,6 +39,7 @@ import { User } from '../../entities/user.entity';
 import { sanitizeToolParameters } from '../../common/security/input-sanitizer';
 import { executableInputs, workspacePathInputs } from './tool-executable-inputs';
 import { escapesWorkspace } from '../runner/runner-capabilities';
+import type { StepMachine } from '../../entities/agent-run.entity';
 import { ToolApprovalGateService, hitDetail } from './tool-approval-gate.service';
 import { verifyToolIntegrity } from '../../common/security/tool-integrity';
 import { decideToolCaller } from '../../common/security/gateway-tool-permissions';
@@ -907,6 +908,8 @@ export class ToolExecutorService {
     const { workspaceId: _ws, ...callParams } = parameters;
 
     let heldLease: { workspaceId: string; holder: string } | null = null;
+    // Which hosted machine ran the call, for the run's step (agents/step-machine.ts).
+    let machine: StepMachine | null = null;
     try {
       // The agent's "Runs on": a pinned runner takes the call whichever
       // runner published the tool, and nothing reroutes it (labels become
@@ -962,6 +965,7 @@ export class ToolExecutorService {
         if (target.lease?.releaseAfterCall) heldLease = { workspaceId: target.workspaceId, holder: target.lease.holder };
         targetRunnerId = target.runnerId;
         workspaceId = target.workspaceId;
+        machine = { environmentId, environment: environmentNameOf(tool.name), hostedRunnerId: target.hostedRunnerId, workspaceId: target.workspaceId };
       } else if (cfg.requiresWorkspace && !workspaceId && runId && this.runWorkspaces) {
         const workspace = await this.runWorkspaces.acquire({
           runnerId: targetRunnerId,
@@ -1010,6 +1014,7 @@ export class ToolExecutorService {
           cached: false,
           rateLimited: false,
           retryCount: 0,
+          ...(machine ? { metadata: { machine } } : {}),
         };
       }
       return {
@@ -1019,6 +1024,7 @@ export class ToolExecutorService {
         cached: false,
         rateLimited: false,
         retryCount: 0,
+        ...(machine ? { metadata: { machine } } : {}),
       };
     } catch (err: any) {
       if (err instanceof RunnerCallError) {
@@ -1029,7 +1035,7 @@ export class ToolExecutorService {
           cached: false,
           rateLimited: false,
           retryCount: 0,
-          metadata: { runnerErrorCode: err.code, cause: err.cause },
+          metadata: { runnerErrorCode: err.code, cause: err.cause, ...(machine ? { machine } : {}) },
         };
       }
       throw err;
@@ -1212,4 +1218,10 @@ export class ToolExecutorService {
       metadata: { cancelled: true },
     };
   }
+}
+
+/** The environment a hosted environment's own tool belongs to: `env.<name>.<method>`; null for any other tool. */
+export function environmentNameOf(toolName: string | null | undefined): string | null {
+  const m = /^env\.([a-z][a-z0-9-]*)\./.exec(toolName ?? '');
+  return m ? m[1] : null;
 }
