@@ -179,7 +179,7 @@ describe('HostedChatController', () => {
       const options = agentRuntimeService.startRun.mock.calls[0][4];
       // composeFinalAnswer: the visitor watches the reply stream, so the
       // answer is written by a no-tools call (agents/final-answer.ts).
-      expect(options.metadata).toEqual({ visitorMemory: false, composeFinalAnswer: true });
+      expect(options.metadata).toEqual({ source: 'web_chat', visitorMemory: false, composeFinalAnswer: true });
     });
   });
 

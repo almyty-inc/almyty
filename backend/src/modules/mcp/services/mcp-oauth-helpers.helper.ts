@@ -117,6 +117,45 @@ export function allLoopbackRedirects(uris: string[]): boolean {
 }
 
 /**
+ * Whether a redirect_uri an authorization request presents is one the
+ * client registered.
+ *
+ * Exact string match, except for a loopback http redirect (host
+ * 127.0.0.1, [::1] or localhost): RFC 8252 section 7.3 says the server
+ * must allow any port there, because a native app opens a listener on
+ * whatever port is free when the request starts. Scheme, host, path and
+ * query must still match. Claude Code's client metadata document, for
+ * one, registers `http://localhost/callback` and sends
+ * `http://localhost:<random port>/callback`.
+ */
+export function redirectUriMatches(registered: string[], presented: string): boolean {
+  if (registered.includes(presented)) return true;
+  let asked: URL;
+  try {
+    asked = new URL(presented);
+  } catch {
+    return false;
+  }
+  if (!isLoopbackHttp(asked) || asked.username || asked.password || asked.hash) return false;
+  return registered.some((uri) => {
+    let reg: URL;
+    try {
+      reg = new URL(uri);
+    } catch {
+      return false;
+    }
+    return (
+      isLoopbackHttp(reg) &&
+      reg.hostname === asked.hostname &&
+      reg.pathname === asked.pathname &&
+      reg.search === asked.search &&
+      !reg.username &&
+      !reg.password
+    );
+  });
+}
+
+/**
  * Redirect URI policy (OAuth 2.1, RFC 8252, OIDC Dynamic Registration).
  *
  * The scheme is checked first and on its own. This used to read "https, or

@@ -21,7 +21,6 @@ client = Anthropic(
 message = client.messages.create(
     model="agent:my-agent",
     max_tokens=1024,
-    system="Answer in one sentence.",
     messages=[
         {"role": "user", "content": "My name is Frane."},
         {"role": "assistant", "content": "Noted."},
@@ -78,7 +77,6 @@ curl https://api.almyty.com/v1/messages \
   -d '{
     "model": "agent:my-agent",
     "max_tokens": 1024,
-    "system": "You are a helpful assistant.",
     "messages": [{ "role": "user", "content": "What is the weather in Berlin?" }]
   }'
 ```
@@ -90,7 +88,7 @@ curl https://api.almyty.com/v1/messages \
 | `model` | string | Yes | The agent: `agent:<id>`, `agent:<name>`, a bare id or name, or the name as a slug (`my-agent` for "My Agent") |
 | `max_tokens` | number | Yes | Applied to the run's LLM steps for this request only. Required, as it is by Anthropic |
 | `messages` | array | Yes | The conversation. This endpoint is stateless: send the whole history every turn |
-| `system` | string or text blocks | No | Folded into the conversation the agent reads; it does not replace the agent's own system prompt |
+| `system` | string or text blocks | No | Set aside unless the request sends `x-almyty-keep-client-system: 1` (see [the client's system prompt](#the-clients-system-prompt-is-set-aside)) |
 | `temperature` | number | No | Applied to the run's LLM steps for this request only |
 | `stream` | boolean | No | Stream the answer as Anthropic's event stream |
 
@@ -100,10 +98,25 @@ sends it on every request, and which model runs each step, and how, is the
 agent's to decide. No `MAX_THINKING_TOKENS=0` workaround is needed.
 
 The whole conversation reaches the agent. Because an agent prompt binds one
-string, it is rendered into it as a labelled transcript (`[system]`, `[user]`,
-`[assistant]` blocks); a single user message with no `system` is passed
-through unchanged. A `tool_result` block stays a tool turn rather than being
-flattened into user text.
+string, it is rendered into it as a labelled transcript (`[user]`,
+`[assistant]` blocks, and `[system]` when it is kept); a single user message
+is passed through unchanged. A `tool_result` block stays a tool turn rather
+than being flattened into user text.
+
+### The client's system prompt is set aside
+
+The `system` field is not passed to the agent. The agent follows its own
+instructions. Claude Code's system prompt describes Claude Code's own tools
+and conventions, which the agent does not have, and costs thousands of
+tokens on every call. The run records which client called (from its
+`User-Agent`) and that its system prompt was set aside. The run page shows
+the question that was asked, not the client's prompt.
+
+To pass your system prompt to the agent, send the header
+`x-almyty-keep-client-system: 1` (in the Python SDK:
+`Anthropic(default_headers={"x-almyty-keep-client-system": "1"})`). It is
+then folded into the conversation the agent reads, as a `[system]` block. It
+never replaces the agent's own system prompt.
 
 ### Fields that are refused
 

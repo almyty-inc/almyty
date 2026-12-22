@@ -14,7 +14,8 @@
  *   2. CLI `--all`                — every PROJECT-detected agent + universal
  *      CLI `--all --global`       — every PROJECT-detected + every HOME-detected
  *      CLI `--global` (alone)     — every HOME-detected agent
- *   3. CLI `--agent foo`          — the named agent at whichever scope it's
+ *   3. CLI `--agent foo`          — the named agent's own skills folder, and
+ *      nothing else, at whichever scope it's
  *      detected in (project preferred); home if `--global` is set.
  *      `--agent '*'` / `--agent all` — every known agent dir at project scope
  *      regardless of detection.
@@ -32,6 +33,7 @@ import {
   detectHomeAgents,
   findAgentConfig,
   getDefaultTargets,
+  homeSkillsDir,
 } from './agents.js';
 import type { AlmytyConfig } from './config.js';
 
@@ -57,6 +59,17 @@ export interface SelectionInput {
   interactive?: boolean;
   /** Override $HOME (test seam). */
   home?: string;
+  /**
+   * The environment variables that move an agent's home
+   * (PI_CODING_AGENT_DIR, CODEX_HOME, ...). Default: process.env, or
+   * none when `home` is overridden, so a test is not read against the
+   * real environment.
+   */
+  env?: NodeJS.ProcessEnv;
+}
+
+function envOf(input: SelectionInput): NodeJS.ProcessEnv {
+  return input.env ?? (input.home ? {} : process.env);
 }
 
 function toList(v: string | string[] | undefined): string[] {
@@ -89,13 +102,13 @@ function projectAgentTarget(projectDir: string, name: string): AgentTarget | nul
   };
 }
 
-function homeAgentTarget(home: string, name: string): AgentTarget | null {
+function homeAgentTarget(home: string, name: string, env: NodeJS.ProcessEnv): AgentTarget | null {
   const cfg = AGENT_CONFIGS.find((c) => c.name === name);
   if (!cfg) return null;
   return {
     name: cfg.name,
-    configDir: cfg.detectDirs[0],
-    skillsDir: join(home, cfg.skillsDir),
+    configDir: (cfg.home?.detectDirs ?? cfg.detectDirs)[0],
+    skillsDir: homeSkillsDir(cfg, home, env),
     scope: 'home',
   };
 }
@@ -130,6 +143,7 @@ export function selectInstallTargetsAuto(
 ): AgentTarget[] | null {
   const { projectDir, config, all, yes, global } = input;
   const home = input.home ?? homedir();
+  const env = envOf(input);
   const agentFlag = toList(input.agentFlag);
   const pathFlag = toList(input.pathFlag);
 
@@ -146,7 +160,7 @@ export function selectInstallTargetsAuto(
   //    standalone "every home-detected" command.
   if ((all || global) && agentFlag.length === 0) {
     const projectDetected = all ? detectAgents(projectDir) : [];
-    const homeDetected = global ? detectHomeAgents(home) : [];
+    const homeDetected = global ? detectHomeAgents(home, env) : [];
     const universal = all ? [universalTarget(projectDir)] : [];
     const combined = [...projectDetected, ...homeDetected, ...universal];
     if (combined.length === 0) {
@@ -176,7 +190,7 @@ export function selectInstallTargetsAuto(
       detectAgents(projectDir).map((a) => a.name),
     );
     const homeDetectedNames = new Set(
-      detectHomeAgents(home).map((a) => a.name),
+      detectHomeAgents(home, env).map((a) => a.name),
     );
 
     const targets: AgentTarget[] = [];
@@ -190,11 +204,11 @@ export function selectInstallTargetsAuto(
       // Pick the right scope. With `--global` always take home if
       // available; otherwise prefer project, fall through to home.
       if (global && homeDetectedNames.has(cfg.name)) {
-        targets.push(homeAgentTarget(home, cfg.name)!);
+        targets.push(homeAgentTarget(home, cfg.name, env)!);
       } else if (projectDetectedNames.has(cfg.name)) {
         targets.push(projectAgentTarget(projectDir, cfg.name)!);
       } else if (homeDetectedNames.has(cfg.name)) {
-        targets.push(homeAgentTarget(home, cfg.name)!);
+        targets.push(homeAgentTarget(home, cfg.name, env)!);
       } else {
         // Not detected anywhere — install at project scope by name
         // request. The agent picks it up next time it scans.
@@ -208,7 +222,10 @@ export function selectInstallTargetsAuto(
           `Run with --help to see supported names.`,
       );
     }
-    return dedupeBySkillsDir([...targets, universalTarget(projectDir)]);
+    // Exactly the named agents' own folders. Adding `.agents/skills` as
+    // well made Pi, which reads both `.pi/skills` and `.agents/skills`,
+    // load the skill twice and warn about a name collision on every start.
+    return dedupeBySkillsDir(targets);
   }
 
   // 4. Project `.almytyrc` skillsDir override.
@@ -270,10 +287,11 @@ export async function selectInstallTargetsInteractive(
 ): Promise<AgentTarget[]> {
   const { projectDir } = input;
   const home = input.home ?? homedir();
+  const env = envOf(input);
   const clack = await import('@clack/prompts');
 
   const projectDetected = detectAgents(projectDir);
-  const homeDetected = detectHomeAgents(home);
+  const homeDetected = detectHomeAgents(home, env);
 
   // Build options: project entries first (preferred), then home,
   // then known-but-not-detected as a separate group, then universal,
@@ -367,7 +385,7 @@ export async function selectInstallTargetsInteractive(
     }
     const [scope, name] = v.split(':') as ['project' | 'home', string];
     const t = scope === 'home'
-      ? homeAgentTarget(home, name)
+      ? homeAgentTarget(home, name, envOf(input))
       : projectAgentTarget(projectDir, name);
     if (t) targets.push(t);
   }

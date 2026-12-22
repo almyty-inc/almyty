@@ -62,6 +62,8 @@ export interface RenderedConversation {
   systemPrompt: string;
   /** True when `message` is a rendered transcript rather than a single turn verbatim. */
   isTranscript: boolean;
+  /** Length of the client's system instruction, kept or not (0 when it sent none). */
+  clientSystemChars: number;
 }
 
 const TRANSCRIPT_ROLE_LABEL: Record<string, string> = {
@@ -81,16 +83,20 @@ const TRANSCRIPT_ROLE_LABEL: Record<string, string> = {
 export function renderConversation(
   messages: CompatMessage[] | undefined,
   system?: string,
+  options: { dropSystem?: boolean } = {},
 ): RenderedConversation {
   const all = Array.isArray(messages) ? messages : [];
 
   const systemParts = [
     ...(system ? [system] : []),
-    ...all.filter((m) => m?.role === 'system').map((m) => flattenContent(m.content)),
+    ...all.filter((m) => m?.role === 'system' || m?.role === 'developer').map((m) => flattenContent(m.content)),
   ].filter((s) => s.trim().length > 0);
-  const systemPrompt = systemParts.join('\n\n');
+  const clientSystemChars = systemParts.reduce((n, s) => n + s.length, 0);
+  // See KEEP_CLIENT_SYSTEM_HEADER: a harness's system prompt describes the
+  // harness, not the agent, and is set aside unless the caller asks.
+  const systemPrompt = options.dropSystem ? '' : systemParts.join('\n\n');
 
-  const turns = all.filter((m) => m?.role !== 'system');
+  const turns = all.filter((m) => m?.role !== 'system' && m?.role !== 'developer');
   const lastUser = [...turns].reverse().find((m) => m?.role === 'user');
   const latestMessage = flattenContent(lastUser?.content);
 
@@ -102,6 +108,7 @@ export function renderConversation(
       latestMessage,
       systemPrompt: '',
       isTranscript: false,
+      clientSystemChars,
     };
   }
 
@@ -117,6 +124,7 @@ export function renderConversation(
     latestMessage,
     systemPrompt,
     isTranscript: true,
+    clientSystemChars,
   };
 }
 
@@ -318,4 +326,82 @@ export function unsupportedAnthropicField(body: any): UnsupportedField | null {
     return { param: 'stop_sequences', message: 'stop_sequences are not supported by this endpoint. The agent returns its run output whole.' };
   }
   return null;
+}
+
+/**
+ * Opt-in request header: fold the client's own system prompt into the
+ * agent run after all (`1` or `true`).
+ *
+ * By default a compat request to an almyty agent sets the client's system
+ * prompt aside. A coding harness (Claude Code, OpenCode, Pi) sends a long
+ * one describing its own tools and conventions; the agent runs its own
+ * tools instead (CLIENT_TOOLS_IGNORED_HEADER), so that prompt only
+ * misleads the agent and costs tokens on every call (about 11k tokens a
+ * request from OpenCode: 16k against 4.9k for the same question). The
+ * agent's own instructions are what it follows. A caller whose system
+ * prompt is meant for the agent sends this header.
+ */
+export const KEEP_CLIENT_SYSTEM_HEADER = 'x-almyty-keep-client-system';
+
+/** Whether the request asked to keep its system prompt (KEEP_CLIENT_SYSTEM_HEADER). */
+export function keepsClientSystem(headers: Record<string, unknown> | undefined): boolean {
+  const raw = headers?.[KEEP_CLIENT_SYSTEM_HEADER];
+  const value = (Array.isArray(raw) ? raw[0] : raw);
+  return typeof value === 'string' && /^(1|true|yes)$/i.test(value.trim());
+}
+
+/** Known clients by User-Agent, most specific first. */
+const KNOWN_CLIENTS: Array<[RegExp, string]> = [
+  [/claude-cli|claude-code|claude code/i, 'Claude Code'],
+  [/opencode/i, 'OpenCode'],
+  [/pi-coding-agent|(^|[\s/(])pi\/\d/i, 'Pi'],
+  [/codex/i, 'Codex'],
+  [/cursor/i, 'Cursor'],
+  [/continue/i, 'Continue'],
+  [/cline/i, 'Cline'],
+  [/aider/i, 'Aider'],
+  [/goose/i, 'Goose'],
+  [/zed\//i, 'Zed'],
+  [/langchain/i, 'LangChain'],
+  [/litellm/i, 'LiteLLM'],
+  [/^anthropic\/|anthropic-sdk|anthropic\/(python|js)/i, 'Anthropic SDK'],
+  [/^openai\/|openai-python|openai\/(python|js)/i, 'OpenAI SDK'],
+  [/^curl\//i, 'curl'],
+];
+
+export interface CompatClient {
+  /** A readable name: "OpenCode", "Claude Code", or the User-Agent's first product token. */
+  name: string;
+  /** The User-Agent as sent, cut to 200 characters. */
+  userAgent: string;
+}
+
+/** Who sent a compat request, from its User-Agent; null when it sent none. */
+export function compatClientOf(userAgent: unknown): CompatClient | null {
+  const ua = (Array.isArray(userAgent) ? userAgent[0] : userAgent);
+  if (typeof ua !== 'string' || !ua.trim()) return null;
+  const trimmed = ua.trim().slice(0, 200);
+  const known = KNOWN_CLIENTS.find(([pattern]) => pattern.test(trimmed));
+  const name = known ? known[1] : trimmed.split(/[\s/]/)[0].slice(0, 40) || 'Unknown client';
+  return { name, userAgent: trimmed };
+}
+
+/**
+ * What a compat run records about its caller, in the run's metadata: the
+ * client, and what happened to its system prompt (`dropped` by default,
+ * `kept` with KEEP_CLIENT_SYSTEM_HEADER), so a run page can say where it
+ * came from and why the harness's prompt is not in its input.
+ */
+export function compatRunMetadata(
+  headers: Record<string, unknown> | undefined,
+  conversation: Pick<RenderedConversation, 'clientSystemChars' | 'latestMessage'>,
+): Record<string, any> {
+  const client = compatClientOf(headers?.['user-agent']);
+  return {
+    ...(client ? { client } : {}),
+    ...(conversation.clientSystemChars > 0
+      ? { clientSystem: keepsClientSystem(headers) ? 'kept' : 'dropped', clientSystemChars: conversation.clientSystemChars }
+      : {}),
+    ...(conversation.latestMessage ? { question: conversation.latestMessage.slice(0, 2000) } : {}),
+  };
 }

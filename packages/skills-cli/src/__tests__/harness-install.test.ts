@@ -4,11 +4,11 @@
  * `gateways` prints.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
-import { AGENT_CONFIGS, filterAgents, findAgentConfig } from '../agents';
+import { AGENT_CONFIGS, detectHomeAgents, filterAgents, findAgentConfig } from '../agents';
 import { selectInstallTargetsAuto } from '../target-selector';
 import { agentSkillName, renderAgentSkill } from '../agent-skill';
 import { AlmytyClient } from '../client';
@@ -46,10 +46,69 @@ describe('findAgentConfig', () => {
     expect(filterAgents(targets, ['pi']).map((t) => t.name)).toEqual(['Pi']);
   });
 
-  it('--agent pi installs into .pi/skills', () => {
+  it('--agent pi installs into .pi/skills, and only there', () => {
     const targets = selectInstallTargetsAuto({ projectDir: tmpDir, config: {}, agentFlag: ['pi'], home: tmpDir });
-    expect(targets!.map((t) => t.skillsDir)).toContain(join(tmpDir, '.pi/skills'));
-    expect(targets!.map((t) => t.name)).not.toContain('GitHub Copilot');
+    // One folder: Pi reads .pi/skills and .agents/skills both, and warned
+    // "Skill conflicts ... collision" on every start when it found the skill twice.
+    expect(targets!.map((t) => t.skillsDir)).toEqual([join(tmpDir, '.pi/skills')]);
+  });
+});
+
+describe('Pi at home scope', () => {
+  let project: string;
+  let home: string;
+  beforeEach(() => {
+    project = join(tmpDir, 'project');
+    home = join(tmpDir, 'home');
+    mkdirSync(project, { recursive: true });
+    mkdirSync(home, { recursive: true });
+  });
+
+  it('with no .pi/ in the project, --agent pi installs into ~/.pi/agent/skills, the folder Pi reads', () => {
+    mkdirSync(join(home, '.pi/agent'), { recursive: true });
+    const targets = selectInstallTargetsAuto({ projectDir: project, config: {}, agentFlag: ['pi'], home, env: {} });
+    expect(targets).toEqual([expect.objectContaining({ name: 'Pi', scope: 'home', skillsDir: join(home, '.pi/agent/skills') })]);
+    expect(targets!.map((t) => t.skillsDir)).not.toContain(join(home, '.pi/skills'));
+  });
+
+  it('honours PI_CODING_AGENT_DIR', () => {
+    const agentDir = join(tmpDir, 'pi-agent');
+    mkdirSync(agentDir, { recursive: true });
+    const env = { PI_CODING_AGENT_DIR: agentDir };
+    expect(detectHomeAgents(home, env).find((a) => a.name === 'Pi')?.skillsDir).toBe(join(agentDir, 'skills'));
+    const targets = selectInstallTargetsAuto({ projectDir: project, config: {}, agentFlag: ['pi'], home, env });
+    expect(targets!.map((t) => t.skillsDir)).toEqual([join(agentDir, 'skills')]);
+  });
+
+  it('a bare ~/.pi (no agent/ inside) is not taken for an installed Pi', () => {
+    mkdirSync(join(home, '.pi'), { recursive: true });
+    expect(detectHomeAgents(home, {}).map((a) => a.name)).not.toContain('Pi');
+  });
+
+  it('every home-scope entry names the folder its agent reads', () => {
+    for (const dir of ['.claude', '.codex', '.codeium/windsurf', '.config/opencode', '.config/goose', '.snowflake/cortex', '.pi/agent']) {
+      mkdirSync(join(home, dir), { recursive: true });
+    }
+    const byName = new Map(detectHomeAgents(home, {}).map((a) => [a.name, a.skillsDir]));
+    expect(byName.get('Claude Code')).toBe(join(home, '.claude/skills'));
+    expect(byName.get('Codex')).toBe(join(home, '.codex/skills'));
+    expect(byName.get('Windsurf')).toBe(join(home, '.codeium/windsurf/skills'));
+    // OpenCode and Goose read ~/.agents/skills (listed once, under the first of them).
+    expect(byName.get('Goose') ?? byName.get('OpenCode')).toBe(join(home, '.agents/skills'));
+    expect(byName.get('Cortex')).toBe(join(home, '.snowflake/cortex/skills'));
+    expect(byName.get('Pi')).toBe(join(home, '.pi/agent/skills'));
+    // Goose and OpenCode both read ~/.agents/skills: one target, not two.
+    expect([...byName.values()].filter((d) => d === join(home, '.agents/skills'))).toHaveLength(1);
+  });
+
+  it('CODEX_HOME and CLAUDE_CONFIG_DIR move those agents\' home skills', () => {
+    const codexHome = join(tmpDir, 'codex-home');
+    mkdirSync(codexHome, { recursive: true });
+    const env = { CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: '~/claude-cfg' };
+    mkdirSync(join(home, 'claude-cfg'), { recursive: true });
+    const byName = new Map(detectHomeAgents(home, env).map((a) => [a.name, a.skillsDir]));
+    expect(byName.get('Codex')).toBe(join(codexHome, 'skills'));
+    expect(byName.get('Claude Code')).toBe(join(home, 'claude-cfg/skills'));
   });
 });
 

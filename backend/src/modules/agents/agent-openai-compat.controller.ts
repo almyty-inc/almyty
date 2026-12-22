@@ -32,6 +32,8 @@ import {
   type CompatRateLimitInfo,
 } from './compat-rate-limit.helper';
 import {
+  compatRunMetadata,
+  keepsClientSystem,
   renderConversation,
   requestedMaxTokens,
   unsupportedOpenAIField,
@@ -173,7 +175,7 @@ export class AgentOpenAICompatController {
       agentId = resolved.id;
 
       // 4. Map OpenAI messages to agent input
-      const input = this.mapOpenAIToAgentInput(body);
+      const { input, runMetadata } = this.mapOpenAIToAgentInput(body, req?.headers as any);
 
       // 4b. The caller's sampling, on a throwaway copy of the agent. Nothing
       //     is persisted; see withSamplingOverrides.
@@ -191,10 +193,10 @@ export class AgentOpenAICompatController {
           agent, input, apiKey, res,
           { req, apiKeyLast4, requestStartTime },
           (...args) => this.logRequest(...args),
-          { includeUsage: body.stream_options?.include_usage === true },
+          { includeUsage: body.stream_options?.include_usage === true, runMetadata },
         );
       } else {
-        const result = await this.stream.handleSync(agent, input, apiKey, res);
+        const result = await this.stream.handleSync(agent, input, apiKey, res, runMetadata);
         // handleSync answers 502 when the run did not complete, so read the
         // status back rather than logging every sync request as a 200.
         this.logRequest(req, apiKeyLast4, agentId, requestStartTime, res.statusCode || 200);
@@ -459,19 +461,32 @@ export class AgentOpenAICompatController {
    * no header to notice it from. The conversation is rendered into `message`
    * because that is the field every stock agent prompt binds; see
    * compat-conversation.helper for why a sibling field would not have worked.
+   *
+   * The client's system messages are set aside unless the request carries
+   * KEEP_CLIENT_SYSTEM_HEADER: a coding harness's system prompt describes the
+   * harness's tools, not the agent's. The run's metadata says who called and
+   * what became of that prompt (compatRunMetadata).
    */
-  private mapOpenAIToAgentInput(body: any): Record<string, any> {
-    const messages = body.messages || [];
-    const conversation = renderConversation(messages);
+  private mapOpenAIToAgentInput(
+    body: any,
+    headers?: Record<string, unknown>,
+  ): { input: Record<string, any>; runMetadata: Record<string, any> } {
+    const all: any[] = body.messages || [];
+    const dropSystem = !keepsClientSystem(headers);
+    const conversation = renderConversation(all, undefined, { dropSystem });
+    const messages = dropSystem ? all.filter((m) => m?.role !== 'system' && m?.role !== 'developer') : all;
 
     return {
-      message: conversation.message,
-      latestMessage: conversation.latestMessage,
-      ...(conversation.systemPrompt ? { systemPrompt: conversation.systemPrompt } : {}),
-      messages,
-      model: body.model,
-      temperature: body.temperature,
-      max_tokens: requestedMaxTokens(body),
+      input: {
+        message: conversation.message,
+        latestMessage: conversation.latestMessage,
+        ...(conversation.systemPrompt ? { systemPrompt: conversation.systemPrompt } : {}),
+        messages,
+        model: body.model,
+        temperature: body.temperature,
+        max_tokens: requestedMaxTokens(body),
+      },
+      runMetadata: compatRunMetadata(headers, conversation),
     };
   }
 

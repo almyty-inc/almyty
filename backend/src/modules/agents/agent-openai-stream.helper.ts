@@ -35,6 +35,8 @@ export type LogRequestFn = (
 export interface StreamOptions {
   /** `stream_options: { include_usage: true }` — a final usage-bearing chunk before `[DONE]`. */
   includeUsage?: boolean;
+  /** Recorded on the run (CompatInvocation.runMetadata). */
+  runMetadata?: Record<string, any>;
 }
 
 /**
@@ -76,8 +78,9 @@ export class AgentOpenAIStreamHelper {
     input: Record<string, any>,
     apiKey: ApiKey,
     res: Response,
+    runMetadata?: Record<string, any>,
   ) {
-    const outcome = await this.invoker.invoke(agent, input, apiKey, { protocol: 'openai_compat' });
+    const outcome = await this.invoker.invoke(agent, input, apiKey, { protocol: 'openai_compat', runMetadata });
     res.setHeader(USAGE_SPLIT_HEADER, outcome.split);
 
     if (!outcome.ok) {
@@ -163,6 +166,7 @@ export class AgentOpenAIStreamHelper {
       const outcome = await this.invoker.invoke(agent, input, apiKey, {
         protocol: 'openai_compat',
         signal: abortController.signal,
+        runMetadata: streamOptions.runMetadata,
         onDelta: (content) => {
           if (clientAlive) this.writeSSE(res, chunk([{ index: 0, delta: { content }, finish_reason: null }]));
         },

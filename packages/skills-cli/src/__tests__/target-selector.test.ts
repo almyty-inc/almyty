@@ -166,18 +166,17 @@ describe('selectInstallTargetsAuto', () => {
     }
   });
 
-  it('--agent supports multiple values + universal cross-client target', () => {
+  it('--agent supports multiple values, and writes only the named agents\' folders', () => {
     const targets = selectInstallTargetsAuto({
       projectDir: tmpDir,
       config: {},
       agentFlag: ['codex', 'claude'],
+      home: tmpDir,
     });
-    const names = targets!.map((t) => t.name).sort();
-    expect(names).toContain('Codex');
-    expect(names).toContain('Claude Code');
-    // Universal is always added alongside specific agents so generic
-    // .agents/skills/ scanners still see the install.
-    expect(names).toContain('Universal (.agents/skills)');
+    expect(targets!.map((t) => t.skillsDir).sort()).toEqual([join(tmpDir, '.claude/skills'), join(tmpDir, '.codex/skills')]);
+    // No universal .agents/skills alongside: an agent that reads both its
+    // own folder and .agents/skills (Pi) loaded the skill twice.
+    expect(targets!.map((t) => t.name)).not.toContain('Universal (.agents/skills)');
   });
 
   it('--agent with no match throws', () => {

@@ -1,5 +1,9 @@
 import {
+  KEEP_CLIENT_SYSTEM_HEADER,
+  compatClientOf,
+  compatRunMetadata,
   flattenContent,
+  keepsClientSystem,
   renderConversation,
   unsupportedOpenAIField,
   clientToolsIgnored,
@@ -236,6 +240,81 @@ describe('compat conversation helper', () => {
 
     it('accepts stream_options, which is honoured', () => {
       expect(unsupportedOpenAIField({ ...base, stream: true, stream_options: { include_usage: true } })).toBeNull();
+    });
+  });
+
+  describe('the client system prompt (KEEP_CLIENT_SYSTEM_HEADER)', () => {
+    const harness = 'You are an AI agent running in OpenCode. '.repeat(50);
+
+    it('is dropped when asked, system and developer messages alike, and the question reaches the agent verbatim', () => {
+      const rendered = renderConversation(
+        [
+          { role: 'system', content: harness },
+          { role: 'developer', content: 'Use the edit tool.' },
+          { role: 'user', content: 'What changed in v2?' },
+        ],
+        undefined,
+        { dropSystem: true },
+      );
+      expect(rendered).toMatchObject({ message: 'What changed in v2?', systemPrompt: '', isTranscript: false });
+      expect(rendered.clientSystemChars).toBe(harness.length + 'Use the edit tool.'.length);
+    });
+
+    it('drops the Anthropic system field from a transcript too', () => {
+      const rendered = renderConversation(
+        [
+          { role: 'user', content: 'a' },
+          { role: 'assistant', content: 'b' },
+          { role: 'user', content: 'c' },
+        ],
+        'You are Claude Code.',
+        { dropSystem: true },
+      );
+      expect(rendered.message).toBe('[user]\na\n\n[assistant]\nb\n\n[user]\nc');
+      expect(rendered.message).not.toContain('Claude Code');
+    });
+
+    it('is kept by default for a direct caller of the helper', () => {
+      expect(renderConversation([{ role: 'user', content: 'Hello' }], 'Be terse.').message).toBe('[system]\nBe terse.\n\n[user]\nHello');
+    });
+
+    it('reads the opt-in header', () => {
+      expect(keepsClientSystem({ [KEEP_CLIENT_SYSTEM_HEADER]: '1' })).toBe(true);
+      expect(keepsClientSystem({ [KEEP_CLIENT_SYSTEM_HEADER]: 'true' })).toBe(true);
+      expect(keepsClientSystem({ [KEEP_CLIENT_SYSTEM_HEADER]: ['1'] })).toBe(true);
+      expect(keepsClientSystem({ [KEEP_CLIENT_SYSTEM_HEADER]: '0' })).toBe(false);
+      expect(keepsClientSystem({})).toBe(false);
+      expect(keepsClientSystem(undefined)).toBe(false);
+    });
+  });
+
+  describe('compatClientOf — who called, from the User-Agent', () => {
+    it.each([
+      ['claude-cli/2.1.3 (external, cli)', 'Claude Code'],
+      ['opencode/1.0.120 ai-sdk/provider-utils/3.0.9 runtime/bun/1.3', 'OpenCode'],
+      ['pi-coding-agent/0.12 OpenAI/JS 5.10.1', 'Pi'],
+      ['OpenAI/Python 1.99.0', 'OpenAI SDK'],
+      ['Anthropic/JS 0.60.0', 'Anthropic SDK'],
+      ['curl/8.7.1', 'curl'],
+      ['my-tool/0.1 (+https://example.com)', 'my-tool'],
+    ])('%s is %s', (ua, name) => {
+      expect(compatClientOf(ua)).toEqual({ name, userAgent: ua });
+    });
+
+    it('is null without a User-Agent', () => {
+      expect(compatClientOf(undefined)).toBeNull();
+      expect(compatClientOf('  ')).toBeNull();
+    });
+
+    it('records client, system prompt fate and question in the run metadata', () => {
+      const conversation = renderConversation([{ role: 'system', content: 'harness' }, { role: 'user', content: 'q?' }], undefined, { dropSystem: true });
+      expect(compatRunMetadata({ 'user-agent': 'opencode/1.0' }, conversation)).toEqual({
+        client: { name: 'OpenCode', userAgent: 'opencode/1.0' },
+        clientSystem: 'dropped',
+        clientSystemChars: 7,
+        question: 'q?',
+      });
+      expect(compatRunMetadata({}, renderConversation([{ role: 'user', content: 'q?' }]))).toEqual({ question: 'q?' });
     });
   });
 });

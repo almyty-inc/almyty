@@ -789,7 +789,8 @@ describe('OpenAI Compatibility', () => {
       // /v1/chat/completions is stateless: the messages array IS the
       // conversation. Sending only the last user line made the agent
       // amnesiac with no error and nothing to diagnose it from.
-      expect(capturedInput.message).toContain('You are helpful.');
+      // The client's system message is set aside (KEEP_CLIENT_SYSTEM_HEADER).
+      expect(capturedInput.message).not.toContain('You are helpful.');
       expect(capturedInput.message).toContain('First question');
       expect(capturedInput.message).toContain('First answer');
       expect(capturedInput.message).toContain('Follow up question');
@@ -797,8 +798,8 @@ describe('OpenAI Compatibility', () => {
       // The final turn stays available on its own for a prompt that wants it.
       expect(capturedInput.latestMessage).toBe('Follow up question');
 
-      // Should pass all messages
-      expect(capturedInput.messages).toHaveLength(4);
+      // Every turn but the client's system message
+      expect(capturedInput.messages).toHaveLength(3);
       expect(capturedInput.model).toBe('agent:0a9e2b7c-0000-4000-8000-000000000123');
 
       // Sampling is honoured where the engine actually reads it, rather than
