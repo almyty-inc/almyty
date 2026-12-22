@@ -37,6 +37,7 @@ describe('the build log stays server side', () => {
       readableAgent: jest.fn().mockResolvedValue({ id: 'agent-1', name: 'Acme', branding: {} }),
       manageableAgent: jest.fn().mockResolvedValue({ id: 'agent-1', name: 'Acme', branding: {} }),
       get: jest.fn().mockResolvedValue(channel),
+      publish: jest.fn().mockResolvedValue(channel),
     };
     const builds = {
       list: jest.fn().mockResolvedValue([{ ...build }]),

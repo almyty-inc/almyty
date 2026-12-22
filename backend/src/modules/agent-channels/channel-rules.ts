@@ -149,6 +149,7 @@ export const CHANNEL_REFUSALS = Object.freeze({
     'An app anyone can download must not have local filesystem or shell access. Restrict who can use it, or remove the access.',
   MISSING_CREDENTIALS: 'This platform still needs its keys before it can go live: ',
   WIDGET_HAS_NO_SIGN_IN: PUBLISH_REFUSALS.WIDGET_HAS_NO_SIGN_IN,
+  TERMINAL_SIGN_IN_UNSUPPORTED: PUBLISH_REFUSALS.TERMINAL_SIGN_IN_UNSUPPORTED,
   BUNDLE_ID_INVALID:
     'Desktop and terminal apps need a reverse-domain identifier such as com.acme.assistant.',
   DESKTOP_NEEDS_WEB_CHAT: PUBLISH_REFUSALS.DESKTOP_NEEDS_WEB_CHAT,
@@ -576,6 +577,12 @@ export function checkChannel(channel: ChannelShape, context: ChannelContext = {}
   // The widget runs on someone else's page with no sign-in of ours.
   if (channel.type === ChannelType.WIDGET && authMode !== VisitorAuthMode.PUBLIC_LINK) {
     refuse('WIDGET_HAS_NO_SIGN_IN');
+  }
+
+  // A terminal app asks for an email code in the terminal; it has no
+  // browser to send someone through an OAuth or SSO sign-in.
+  if (channel.type === ChannelType.TUI && (authMode === VisitorAuthMode.OAUTH || authMode === VisitorAuthMode.SSO)) {
+    refuse('TERMINAL_SIGN_IN_UNSUPPORTED');
   }
 
   return { ok: refusals.length === 0, refusals };
