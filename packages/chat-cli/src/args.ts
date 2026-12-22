@@ -109,9 +109,9 @@ export function parseArgs(argv: string[]): ChatArgs {
 /**
  * The agent to open: the argument, else $ALMYTY_AGENT.
  *
- * The environment variable is how a compiled terminal app knows which
- * agent it is, since the build compiles this client unchanged and the
- * recipient should not have to type an agent reference.
+ * A Terminal app channel's build does not use this: it bakes the agent,
+ * the API and the channel into the binary (app-config.ts) and talks to
+ * the agent as a visitor (visitor-app.tsx).
  */
 export function resolveRef(args: ChatArgs, env: Record<string, string | undefined> = process.env): string | undefined {
   return args.ref ?? (env.ALMYTY_AGENT || undefined);

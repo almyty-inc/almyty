@@ -10,10 +10,17 @@ import { downloadedFilename, handoffFor, shellQuote } from '../build-handoff';
  */
 describe('handoffFor', () => {
   describe('Linux', () => {
-    it('has nothing to say, because there is nothing to do', () => {
-      const handoff = handoffFor('linux-x64', false);
-      expect(handoff.summary).toMatch(/nothing to do/i);
-      expect(handoff.command).toBeNull();
+    it('marks the download executable, the one thing Linux needs', () => {
+      const handoff = handoffFor('linux-x64', false, 'Acme', 'acme-1.0.0-linux-x64');
+      expect(handoff.command).toBe("chmod +x './acme-1.0.0-linux-x64'");
+      expect(handoff.summary).toMatch(/does not expect signed binaries/);
+    });
+
+    it('tells a macOS terminal app user to chmod, clear the quarantine flag, or allow it in System Settings', () => {
+      const handoff = handoffFor('macos-arm64', false, 'Acme', 'acme-1.0.0-macos-arm64');
+      expect(handoff.command).toBe("chmod +x './acme-1.0.0-macos-arm64' && xattr -d com.apple.quarantine './acme-1.0.0-macos-arm64'");
+      expect(handoff.summary).toMatch(/Privacy & Security/);
+      expect(handoff.summary).not.toMatch(/right-click/);
     });
 
     it('says the same whether or not it was signed', () => {
@@ -95,12 +102,17 @@ describe('handoffFor', () => {
   });
 
   describe('signed', () => {
-    it('has nothing to hand over once it is signed', () => {
+    it('has nothing to hand over once a bundle is signed', () => {
       // Which is the point of signing, and worth saying.
-      const handoff = handoffFor('macos-arm64', true, 'Acme Assistant');
+      const handoff = handoffFor('macos-arm64', true, 'Acme Assistant', 'acme-1.0.0-macos-arm64.zip');
       expect(handoff.command).toBeNull();
       expect(handoff.summary).toContain('without a warning');
       expect(handoff.summary).toContain('Acme Assistant');
+    });
+
+    it('still marks a signed terminal program executable, which a download never is', () => {
+      const handoff = handoffFor('macos-arm64', true, 'Acme', 'acme-1.0.0-macos-arm64');
+      expect(handoff.command).toBe("chmod +x './acme-1.0.0-macos-arm64'");
     });
 
     it('says the same for Windows', () => {
