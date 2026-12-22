@@ -481,7 +481,9 @@ describe('OpenAI Compatibility', () => {
       // Top-level structure
       expect(body.object).toBe('list');
       expect(Array.isArray(body.data)).toBe(true);
-      expect(body.data).toHaveLength(2);
+      // Each agent twice: agent:<id>, and the readable agent:<slug> the routes also accept.
+      expect(body.data).toHaveLength(4);
+      expect(body.data.map((m: any) => m.id)).toEqual(['agent:agent-1', 'agent:agent-one', 'agent:agent-2', 'agent:agent-two']);
 
       // Each model entry
       for (const model of body.data) {

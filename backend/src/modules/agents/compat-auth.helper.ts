@@ -124,9 +124,8 @@ export async function resolveCompatAgent(
   // names exactly one of them.
   if (!agent && agentsService.findAllActive) {
     const wanted = ref.trim().toLowerCase();
-    const matches = (await agentsService.findAllActive(apiKey.organizationId, callerId)).filter(
-      (a) => agentSlug(a.name) === wanted,
-    );
+    const listed = await agentsService.findAllActive(apiKey.organizationId, callerId);
+    const matches = (Array.isArray(listed) ? listed : []).filter((a) => agentSlug(a.name ?? '') === wanted);
     if (matches.length === 1) agent = matches[0];
   }
 

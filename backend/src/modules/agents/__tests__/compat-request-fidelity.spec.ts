@@ -254,8 +254,6 @@ describe('compat request fidelity', () => {
 
   describe('unsupported OpenAI fields are refused by name', () => {
     it.each([
-      ['tools', { tools: [{ type: 'function', function: { name: 'get_weather' } }] }],
-      ['tool_choice', { tool_choice: 'auto' }],
       ['response_format', { response_format: { type: 'json_object' } }],
       ['n', { n: 3 }],
       ['stop', { stop: ['\n'] }],
@@ -277,6 +275,32 @@ describe('compat request fidelity', () => {
       expect(typeof body.error.message).toBe('string');
       // A refusal has to actually stop the run, not merely annotate it.
       expect(executionEngine.execute).not.toHaveBeenCalled();
+    });
+
+    it('runs a request carrying client tools, says how many it ignored, and answers without tool calls', async () => {
+      // A coding harness (OpenCode, Pi) declares its own tools on every request.
+      const { res } = await chat({
+        model: 'agent:0a9e2b7c-0000-4000-8000-000000000123',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [{ type: 'function', function: { name: 'get_weather' } }, { type: 'function', function: { name: 'bash' } }],
+        tool_choice: 'auto',
+      });
+      expect(res.status).not.toHaveBeenCalledWith(400);
+      expect(executionEngine.execute).toHaveBeenCalled();
+      expect(res.setHeader).toHaveBeenCalledWith('x-almyty-client-tools-ignored', '2');
+      const body = res.json.mock.calls[res.json.mock.calls.length - 1][0];
+      expect(body.choices[0].message.tool_calls).toBeUndefined();
+      expect(body.choices[0].message.content).toBe('ok');
+    });
+
+    it('does not count ignored tools against the body size limit', async () => {
+      const huge = Array.from({ length: 400 }, (_, i) => ({
+        type: 'function',
+        function: { name: `tool_${i}`, description: 'x'.repeat(3000), parameters: { type: 'object' } },
+      }));
+      const { res } = await chat({ model: 'agent:0a9e2b7c-0000-4000-8000-000000000123', messages: [{ role: 'user', content: 'hi' }], tools: huge });
+      expect(res.status).not.toHaveBeenCalledWith(400);
+      expect(executionEngine.execute).toHaveBeenCalled();
     });
 
     it('still runs a request carrying only the defaults a client library sends', async () => {

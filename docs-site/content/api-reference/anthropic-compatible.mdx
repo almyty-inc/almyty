@@ -32,12 +32,12 @@ print(message.content[0].text)
 ```
 
 An agent is not a model: it runs its own pipeline and its own tools and hands
-back the finished answer. Fields that would change that (client-declared tools,
-sampling the agent does not take per request, extended thinking) are refused
-with a 400 naming the field rather than accepted and ignored.
+back the finished answer. Sampling the agent does not take per request is
+refused with a 400 naming the field rather than accepted and ignored.
 
-A coding assistant that sends its own tools with every request cannot use this
-endpoint: client-declared tools are refused for the reason under [Tools](#tools).
+A coding assistant such as Claude Code can use this endpoint as it is: the
+tools it sends with every request, and its `thinking` setting, are ignored
+(see [Tools](#tools)).
 
 ## Endpoint
 
@@ -94,8 +94,10 @@ curl https://api.almyty.com/v1/messages \
 | `temperature` | number | No | Applied to the run's LLM steps for this request only |
 | `stream` | boolean | No | Stream the answer as Anthropic's event stream |
 
-`metadata`, a `tool_choice` of `{"type": "none"}` and a `thinking` of
-`{"type": "disabled"}` are accepted and have no effect.
+`metadata` is accepted and has no effect. `tools` and `tool_choice` are
+accepted and ignored (see [Tools](#tools)), and so is `thinking`: Claude Code
+sends it on every request, and which model runs each step, and how, is the
+agent's to decide. No `MAX_THINKING_TOKENS=0` workaround is needed.
 
 The whole conversation reaches the agent. Because an agent prompt binds one
 string, it is rendered into it as a labelled transcript (`[system]`, `[user]`,
@@ -109,8 +111,7 @@ These come back as a `400` `invalid_request_error` before the agent runs. The
 message starts with the field's name, the way Anthropic's own validation
 errors do:
 
-`tools`, `tool_choice` (other than `none`), `top_p`, `top_k`,
-`stop_sequences`, `thinking` (other than `disabled`).
+`top_p`, `top_k`, `stop_sequences`.
 
 ```json
 {
@@ -141,13 +142,14 @@ errors do:
 
 `model` echoes the request. `stop_reason` is `end_turn`: the answer is the
 agent's finished output. A pipeline whose output carries tool calls comes back
-as `tool_use` blocks with `stop_reason: "tool_use"`.
+as `tool_use` blocks with `stop_reason: "tool_use"`, unless the request
+declared tools of its own: then the answer is the text alone.
 
-For a workflow agent `input_tokens` and `output_tokens` are what the providers
-reported, summed over the run's LLM steps. An autonomous run records only its
-total, so both come back as `0`. The `x-almyty-usage-split` header says which
-you are looking at: `measured`, `unavailable`, or `in-stream` on a streamed
-response (read the usage in `message_delta`).
+`input_tokens` and `output_tokens` are what the providers reported, summed over
+the run's LLM steps (for an autonomous agent, over its steps). The
+`x-almyty-usage-split` header says which you are looking at: `measured`,
+`unavailable` (no step reported a split), or `in-stream` on a streamed response
+(read the usage in `message_delta`).
 
 ### Streaming
 
@@ -229,8 +231,10 @@ for human-in-the-loop work.
 
 An agent runs its own tools. A `tool_call` node executes inside the run and
 the answer comes back finished, so there is no turn at which a tool could be
-handed back for you to run. A request carrying `tools` is refused rather than
-answered as though the tools did not exist. Give the agent the tools instead.
+handed back for you to run. Tools a request declares (Claude Code sends its
+own on every request) are ignored, counted in the
+`x-almyty-client-tools-ignored` response header, and never answered with a
+`tool_use` block. Give the agent the tools it needs instead.
 
 ## Errors
 
