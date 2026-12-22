@@ -10,6 +10,7 @@ import { AuditAction, AuditResource } from '../../../entities/audit-log.entity';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { callLlmProviderHttp } from '../../llm-providers/providers/safe-request';
 import { ollamaCloudPrice, providerProfile, vendorListPrice } from '../../llm-providers/provider-profile';
+import { cardOutputCap } from '../../llm-providers/output-limit';
 
 /**
  * Automatic model prices for the catalog.
@@ -509,9 +510,18 @@ export class PriceFeedService implements OnModuleInit {
         if (row.contextLength == null && quote.contextLength) {
           next.contextLength = quote.contextLength;
         }
-        // The most a reply may hold: an answer checker asks for that much room (checkerOutputLimit).
-        if (quote.maxOutputTokens && row.maxOutputTokens !== quote.maxOutputTokens) {
-          next.maxOutputTokens = quote.maxOutputTokens;
+        // The most a reply may hold, distinct from the context window: the
+        // output limit of every call on the model (output-limit.ts). The
+        // feed listed mistral-large-4 at 1,048,576 for both, and the card
+        // took it, so every checker call on it was refused (Mistral allows
+        // 262,144). A stored value as large as the card's context window
+        // is that copy, and is cleared when the feed gives no real one.
+        const context = row.contextLength ?? quote.contextLength;
+        const feedCap = cardOutputCap(quote.maxOutputTokens, context);
+        if (feedCap !== undefined) {
+          if (row.maxOutputTokens !== feedCap) next.maxOutputTokens = feedCap;
+        } else if (row.maxOutputTokens != null && cardOutputCap(row.maxOutputTokens, context) === undefined) {
+          next.maxOutputTokens = null;
         }
         // The inputs the feed says the model takes (image, PDF), onto keys
         // the card does not set yet: an operator's explicit value stays.
@@ -677,7 +687,9 @@ export class PriceFeedService implements OnModuleInit {
       const contextLength = Number(raw.max_input_tokens);
       if (Number.isFinite(contextLength) && contextLength > 0) price.contextLength = contextLength;
       const maxOutput = Number(raw.max_output_tokens);
-      if (Number.isFinite(maxOutput) && maxOutput > 0) price.maxOutputTokens = maxOutput;
+      // A max output as large as the context window is the window copied into the field (output-limit.ts), not a max output.
+      const cap = cardOutputCap(maxOutput, price.contextLength);
+      if (cap !== undefined) price.maxOutputTokens = cap;
       // Which inputs besides text the model takes: LiteLLM's own flags.
       if (raw.supports_vision === true || raw.supports_pdf_input === true) {
         price.inputs = { image: raw.supports_vision === true, pdf: raw.supports_pdf_input === true };
@@ -731,7 +743,9 @@ export class PriceFeedService implements OnModuleInit {
       const contextLength = Number(model.context_length);
       if (Number.isFinite(contextLength) && contextLength > 0) price.contextLength = contextLength;
       const maxOutput = Number(model.top_provider?.max_completion_tokens);
-      if (Number.isFinite(maxOutput) && maxOutput > 0) price.maxOutputTokens = maxOutput;
+      // A max output as large as the context window is the window copied into the field (output-limit.ts), not a max output.
+      const cap = cardOutputCap(maxOutput, price.contextLength);
+      if (cap !== undefined) price.maxOutputTokens = cap;
       // Which inputs besides text the model takes, where OpenRouter lists them.
       const modalities: unknown = model.architecture?.input_modalities;
       if (Array.isArray(modalities)) price.inputs = { image: modalities.includes('image'), pdf: modalities.includes('file') };

@@ -306,20 +306,31 @@ and the field.
 A checker that says the answer, or part of it, is wrong ("the answer to
 (1) must be No, not Yes") fails it: it is told to put that in `failures`,
 never in `notes`, and such a correction is confirmed when its claim is in
-the answer and gives the value it calls wrong, and its evidence is in the
-tool results. A note that states such a correction and quotes the tool
-results it reads it from counts the same way.
+the answer and gives the value it calls wrong, and its evidence is in any
+of the sources the answer was written from: the user's message, the tool
+results (and the articles they hold), or the date the run's models were
+told. A refund past its window is day arithmetic over a delivery date in
+the request and today's date, neither of them a tool result. Evidence is
+compared loosely (case, whitespace and markdown aside; a date matches in
+any of the usual spellings). A note that states such a correction and
+quotes one of those sources counts the same way.
+
+**An answer that contradicts itself.** An answer that answers the same
+question both Yes and No ("(1) Full refund: Yes" and, after a "Revised
+Decision", "(1) Full refund: No") fails on its own, as a code check: "the
+answer contradicts itself". Whichever is right, it is not a reply to send.
 
 **Checker notes.** Everything else a checker says is a checker note:
 whether an item meets the agent's rules, which items it picked or left
 out, relevance, wording, style, and every failure the code could not
 confirm. Notes are shown on the run's `verify` step under "Checker
 notes" and nowhere else: never on the answer, never in a visitor
-channel. They never change the verdict and never count against "No errors
-found". In six rounds of runs on staging the platform's own checks were
-right every time, and a checker's rule and selection judgements were
-not; this is why only the first two kinds decide.
-
+channel. They do not change the verdict, but a check that passed while
+a checker's note says the answer is wrong is shown amber ("Possible
+issue — check the notes"), not green. In six rounds of runs on staging
+the platform's own checks were right every time, and a checker's rule
+and selection judgements were not; this is why only the first two kinds
+decide.
 The reply format is `VERDICT_SCHEMA`: `failures`, `notes`, and in
 `confirmed` only the ids, numbers, names or versions of what the checker
 found right (sent as a JSON schema to OpenAI, Azure OpenAI and Gemini,

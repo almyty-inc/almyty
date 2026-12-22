@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 
 import { callOpenAIStream, callAnthropicStream, callPerplexityStream, callVertexStream } from './providers';
 import { LlmProvider, LlmProviderType } from '../../entities/llm-provider.entity';
+import { outputCapFromError } from './output-limit';
 import { Conversation } from '../../entities/conversation.entity';
 import { Message, MessageRole, MessageType, MessageStatus } from '../../entities/message.entity';
 import { Tool, ToolStatus } from '../../entities/tool.entity';
@@ -355,6 +356,8 @@ export class LlmChatHelper {
     const startTime = Date.now();
 
     const originalRequest = request;
+    // The provider the stream went to, for a refusal of its output limit (below).
+    let wireProvider: LlmProvider | undefined;
     try {
       // A routing policy picks the head of the plan here: a stream cannot
       // move to the next candidate once tokens have gone out, so the walk
@@ -364,6 +367,7 @@ export class LlmChatHelper {
       // private provider -- or any private one, when no user is known --
       // is not found, and so is a team provider outside the principal's team.
       const provider = routed ? routed.provider : await this.providers.getProvider(providerId as string, organizationId, true, principal);
+      wireProvider = provider;
       // The starter connection says why it refuses (allowance used up, email
       // not verified) before the health gate would only say "not healthy".
       await this.runner.assertStarterUsable?.(provider, { countRate: false });
@@ -596,6 +600,19 @@ export class LlmChatHelper {
         ...(routing ? { routing } : {}),
       };
     } catch (error) {
+      // A vendor that refuses the output limit says what it allows
+      // ("max_tokens is too large: 1048576. This model supports at most
+      // 262144 completion tokens", Mistral code 3058). Nothing has gone
+      // out yet: remember it for the model and stream once more, which
+      // then asks for no more (output-limit.ts). Once: the second call's
+      // limit is the stated one, so a second refusal is not retried.
+      const refusedStatus = error.response?.status || error.status;
+      const statedCap = refusedStatus === 400 || refusedStatus === 422 ? outputCapFromError(error) : null;
+      if (wireProvider && request.model && statedCap && (request.maxTokens === undefined || statedCap < request.maxTokens)) {
+        await this.runner.learnOutputCap(wireProvider, request.model, statedCap);
+        this.logger.warn(`Retrying the stream with the output limit the vendor states: ${statedCap} tokens`);
+        return this.chatStream(providerId, originalRequest, organizationId, principal, onChunk);
+      }
       const safeBody = safeErrorBody(error.response?.data);
       const safeMsg = safeErrorMessage(error);
       this.logger.error(

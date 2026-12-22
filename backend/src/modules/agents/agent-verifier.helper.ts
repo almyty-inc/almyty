@@ -11,12 +11,13 @@ import { falseVersionOrder } from './version-order';
 import { falseDateArithmetic, windowNote } from './date-arithmetic';
 import { strongestFirst, type FailureKind } from './checker-guards';
 import { itemsOutsideWindow } from './window-check';
+import { selfContradictions } from './answer-contradiction';
 import { answerCodeFindings, CODE_CHECKER, type WholeToolResult } from './answer-checks';
-import { noteAsCorrection, verifiedRule, verifyCheckerFinding } from './checker-findings';
+import { disputesAnswer, noteAsCorrection, verifiedRule, verifyCheckerFinding } from './checker-findings';
 import { screenNotes } from './checker-notes';
 import { isOutOfCredits, withNoCreditsReason } from '../llm-providers/model-errors';
 import { LLM_CALL_CEILING_MS } from '../llm-providers/call-timeout';
-import { stoppedAtOutputLimit } from '../llm-providers/output-limit';
+import { cardOutputCap, stoppedAtOutputLimit } from '../llm-providers/output-limit';
 
 /** Verdict-merge policy for a verify node's checker panel. */
 export type VerifyPolicy = 'all_pass' | 'majority' | 'any_fail_blocks';
@@ -53,8 +54,12 @@ export interface CheckerNote {
   text: string;
   /** The claim in the answer it is about, when the checker named one. */
   claim?: string;
+  /** The evidence the checker quoted for it, when it quoted any. */
+  evidence?: string;
   /** For a failure the code could not verify, why it is a note. */
   why?: string;
+  /** The checker says the answer is wrong and the code could not show it: the run view does not show such a check green. */
+  disputes?: boolean;
   /** The code showed the note right (checker-notes.ts). A note it showed wrong is not kept. */
   checked?: boolean;
 }
@@ -156,9 +161,9 @@ export function stripClosingFence(text: string): string {
  * checkers off on a week of hourly forecasts, and 8,192 a verdict on eight
  * packages (run 560ef789).
  */
-export function checkerOutputLimit(maxOutputTokens?: number | null): number | undefined {
-  if (typeof maxOutputTokens !== 'number' || !(maxOutputTokens > 0)) return undefined;
-  return Math.floor(maxOutputTokens);
+export function checkerOutputLimit(maxOutputTokens?: number | null, contextLength?: number | null): number | undefined {
+  // A max output as large as the context window is the window copied into the field, not a max output (output-limit.ts).
+  return cardOutputCap(maxOutputTokens, contextLength);
 }
 
 /** What a person reads when no checker could give a verdict. Code: verification_unavailable. */
@@ -316,11 +321,12 @@ function requestOf(evidence: string): string {
 /**
  * The checks the platform makes itself on an answer, before any checker
  * model is asked: the request's window (window-check.ts) and the item,
- * count, completeness and skip checks (answer-checks.ts). Each finding
+ * count, completeness and skip checks (answer-checks.ts), and an answer that
+ * answers one question both Yes and No (answer-contradiction.ts). Each finding
  * names the item and the field, and decides the verdict on its own.
  */
 export function codeFindings(input: { request: string; answer: string; evidence: string; now: Date; earlier?: string[]; whole?: WholeToolResult[]; instructions?: string }): VerifyFailure[] {
-  const found: VerifyFailure[] = [...itemsOutsideWindow(input), ...answerCodeFindings(input)];
+  const found: VerifyFailure[] = [...itemsOutsideWindow(input), ...answerCodeFindings(input), ...selfContradictions(input.answer)];
   const seen = new Set<string>();
   return found.filter((f) => (seen.has(f.rule) ? false : (seen.add(f.rule), true)));
 }
@@ -834,7 +840,7 @@ export class AgentVerifierHelper {
             field: found.field,
           });
         } else {
-          notes.push({ checker, text: rule, ...(claim ? { claim } : {}), why: check.why });
+          notes.push({ checker, text: rule, ...(claim ? { claim } : {}), ...(evidenceText.trim() ? { evidence: evidenceText.trim() } : {}), why: check.why, disputes: true });
         }
         continue;
       }
@@ -851,7 +857,7 @@ export class AgentVerifierHelper {
         const text = typeof n === 'string' ? n : n && typeof n === 'object' ? String((n as any).note ?? (n as any).text ?? (n as any).rule ?? '') : '';
         if (!text.trim()) continue;
         // A note that says the answer is wrong, and quotes the tool results it reads that from, is a finding (checker-findings.ts).
-        const corrected = evidence ? noteAsCorrection(text, answer, evidence) : null;
+        const corrected = evidence ? noteAsCorrection(text, answer, evidence, now) : null;
         if (corrected) {
           failures.push({
             rule: verifiedRule(corrected.finding),
@@ -863,7 +869,7 @@ export class AgentVerifierHelper {
           });
           continue;
         }
-        notes.push({ checker, text: text.trim() });
+        notes.push({ checker, text: text.trim(), ...(disputesAnswer(text) ? { disputes: true } : {}) });
       }
     }
     return { failures, notes, listed: items.length, discarded };
