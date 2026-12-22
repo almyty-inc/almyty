@@ -80,7 +80,7 @@ function RuleRows({ id, label, hint, rows, onChange }: { id: string; label: stri
       {rows.map((row, i) => (
         <div key={i} className="flex items-center gap-2">
           <Select value={row.kind} onValueChange={(v) => set(i, { kind: v as RuleKind })}>
-            <SelectTrigger className="w-32" aria-label={`${label} ${i + 1} checks`}>
+            <SelectTrigger className="w-32" aria-label={`${label} ${i + 1} kind`}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

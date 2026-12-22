@@ -9,7 +9,7 @@
  * shown, not even in the raw view.
  */
 import { humanizeIdentifier } from '@/lib/tool-names'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime, pluralized } from '@/lib/utils'
 
 export interface ActionDetail {
   label: string
@@ -144,7 +144,7 @@ function collect(args: Record<string, unknown>, schema: Schema, prefix: string, 
             return rows
           })
           .filter((rows) => rows.length > 0)
-        if (items.length) out.push({ label, value: items.length === 1 ? '1 item' : `${items.length} items`, items })
+        if (items.length) out.push({ label, value: pluralized(items.length, 'item'), items })
       } else out.push({ label, value: arrayText(value) })
     } else if (typeof value === 'object') {
       // `start: { dateTime }` reads as "Start", not "Start › Date time".

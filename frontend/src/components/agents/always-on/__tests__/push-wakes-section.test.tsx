@@ -220,7 +220,7 @@ describe('push wakes on the always-on page', () => {
     await userEvent.type(within(checks).getByLabelText('Only wake when 1 name'), 'action')
     await userEvent.type(within(checks).getByLabelText('Only wake when 1 values'), 'opened, reopened')
     await userEvent.click(within(checks).getByRole('button', { name: 'Add rule' }))
-    await userEvent.click(within(checks).getByLabelText('Only wake when 2 checks'))
+    await userEvent.click(within(checks).getByLabelText('Only wake when 2 kind'))
     await userEvent.click(await screen.findByRole('option', { name: 'Header' }))
     await userEvent.type(within(checks).getByLabelText('Only wake when 2 name'), 'X-GitHub-Event')
     await userEvent.type(within(checks).getByLabelText('Only wake when 2 values'), 'issues')
