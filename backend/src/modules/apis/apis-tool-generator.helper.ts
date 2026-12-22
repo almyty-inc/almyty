@@ -299,7 +299,9 @@ export class ApisToolGeneratorHelper {
   distinctToolName(name: string, apiId: string): string {
     const mark = createHash('sha1').update(apiId).digest('hex').slice(0, 6);
     const MAX = 64;
-    const base = name.length + 7 <= MAX ? name : name.substring(0, MAX - 7).replace(/_+$/, '');
+    let base = name.length + 7 <= MAX ? name : name.substring(0, MAX - 7);
+    // A trailing underscore goes; a loop, not a regex that backtracks.
+    while (base.endsWith('_')) base = base.slice(0, -1);
     return `${base}_${mark}`;
   }
 
