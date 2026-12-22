@@ -3,6 +3,7 @@ import { RunTracePrivacyService } from './run-trace-privacy.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Workspace } from '../../entities/workspace.entity';
+import { HostedModelCall } from '../../entities/hosted-model-call.entity';
 import { releaseRunWorkspaces } from '../workspace/run-end-release';
 import { notDone, writeRun } from './run-event-writer';
 import { serveRunFromLog, serveRunsFromLog } from './run-log-source';
@@ -234,6 +235,10 @@ export class AgentRuntimeService implements OnModuleInit {
     // Personal data hidden in the steps a run stores (run-trace-privacy.service).
     @Optional()
     readonly tracePrivacy?: RunTracePrivacyService,
+    // What the CLIs a run launched on a hosted machine spent (machine-spend.ts).
+    @Optional()
+    @InjectRepository(HostedModelCall)
+    readonly hostedModelCalls?: Repository<HostedModelCall>,
   ) {}
 
   /**

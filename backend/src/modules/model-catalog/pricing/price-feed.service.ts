@@ -51,6 +51,9 @@ export interface FeedPrice {
   outPerMTok: number;
   currency: 'USD';
   source: PriceFeedSource;
+  /** Prompt-cache prices, where the feed has them (ModelPricing). */
+  cacheReadPerMTok?: number;
+  cacheWritePerMTok?: number;
   contextLength?: number;
   /** The most tokens one reply may hold. */
   maxOutputTokens?: number;
@@ -71,6 +74,8 @@ export interface PriceQuote {
    * list on its provider profile, for a vendor neither feed carries.
    */
   source: PriceFeedSource | 'native' | 'vendor_list';
+  cacheReadPerMTok?: number;
+  cacheWritePerMTok?: number;
   contextLength?: number;
   maxOutputTokens?: number;
   inputs?: FeedInputs;
@@ -290,6 +295,14 @@ function perTokenToPerMTok(value: unknown): number | null {
   return Math.round(n * MICRO * MICRO) / MICRO;
 }
 
+/** A feed's prompt-cache prices (per token) onto a price, where it has them. */
+function withCachePrices(price: FeedPrice, readPerToken: unknown, writePerToken: unknown): void {
+  const read = readPerToken == null ? null : perTokenToPerMTok(readPerToken);
+  const write = writePerToken == null ? null : perTokenToPerMTok(writePerToken);
+  if (read !== null) price.cacheReadPerMTok = read;
+  if (write !== null) price.cacheWritePerMTok = write;
+}
+
 function relativeGap(reference: number, other: number): number {
   if (reference === 0 && other === 0) return 0;
   if (reference === 0) return Infinity;
@@ -486,6 +499,10 @@ export class PriceFeedService implements OnModuleInit {
           inPerMTok: quote.inPerMTok,
           outPerMTok: quote.outPerMTok,
           currency: quote.currency,
+          // Prompt-cache prices, when the feed has them: a pod's cached input
+          // is priced at these (model-pass-through.service.ts).
+          ...(quote.cacheReadPerMTok !== undefined ? { cacheReadPerMTok: quote.cacheReadPerMTok } : {}),
+          ...(quote.cacheWritePerMTok !== undefined ? { cacheWritePerMTok: quote.cacheWritePerMTok } : {}),
         };
         next.pricingSource = quote.source;
         next.pricingFetchedAt = quote.fetchedAt;
@@ -565,7 +582,8 @@ export class PriceFeedService implements OnModuleInit {
   private cardChanged(row: Model, next: Partial<Model>): boolean {
     const samePricing = (a: ModelPricing | null, b: ModelPricing | null) =>
       (a == null && b == null) ||
-      (!!a && !!b && a.inPerMTok === b.inPerMTok && a.outPerMTok === b.outPerMTok && a.currency === b.currency);
+      (!!a && !!b && a.inPerMTok === b.inPerMTok && a.outPerMTok === b.outPerMTok && a.currency === b.currency &&
+        a.cacheReadPerMTok === b.cacheReadPerMTok && a.cacheWritePerMTok === b.cacheWritePerMTok);
     if (row.pricingSource !== next.pricingSource) return true;
     if (!samePricing(row.pricing, next.pricing ?? null)) return true;
     if (next.contextLength !== undefined && row.contextLength !== next.contextLength) return true;
@@ -655,6 +673,7 @@ export class PriceFeedService implements OnModuleInit {
       const outPerMTok = perTokenToPerMTok(raw.output_cost_per_token);
       if (inPerMTok === null || outPerMTok === null) continue;
       const price: FeedPrice = { inPerMTok, outPerMTok, currency: 'USD', source: 'feed:litellm' };
+      withCachePrices(price, raw.cache_read_input_token_cost, raw.cache_creation_input_token_cost);
       const contextLength = Number(raw.max_input_tokens);
       if (Number.isFinite(contextLength) && contextLength > 0) price.contextLength = contextLength;
       const maxOutput = Number(raw.max_output_tokens);
@@ -708,6 +727,7 @@ export class PriceFeedService implements OnModuleInit {
       const outPerMTok = perTokenToPerMTok(model.pricing?.completion);
       if (inPerMTok === null || outPerMTok === null) continue;
       const price: FeedPrice = { inPerMTok, outPerMTok, currency: 'USD', source: 'feed:openrouter' };
+      withCachePrices(price, model.pricing?.input_cache_read, model.pricing?.input_cache_write);
       const contextLength = Number(model.context_length);
       if (Number.isFinite(contextLength) && contextLength > 0) price.contextLength = contextLength;
       const maxOutput = Number(model.top_provider?.max_completion_tokens);

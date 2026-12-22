@@ -81,6 +81,7 @@ import { earlierReportedItems, forbidsRepeats, issueRuleOf, markAlreadyReported,
 import { requestWindow } from './date-arithmetic';
 import { NO_ANSWER_CODES, NO_ANSWER_REASONS, NO_ANSWER_RETRIES, type NoAnswerKind, noAnswerError, noAnswerNudge, noAnswerOf } from './no-answer';
 import { stoppedAtOutputLimit } from '../llm-providers/output-limit';
+import { syncMachineSpend } from './machine-spend';
 
 /** How many of an agent's earlier answers a "skipped as already reported" claim is checked against, and from how many days back. */
 export const EARLIER_ANSWERS_MAX = 50;
@@ -3195,6 +3196,9 @@ export class AgentStepProcessor {
   }
 
   private async commitStep(run: AgentRun, expectedStep: number): Promise<boolean> {
+    // What the CLIs this run launched on a hosted machine spent so far,
+    // into the totals this commit writes (machine-spend.ts).
+    await syncMachineSpend(run, this.s.hostedModelCalls);
     return this.persistWithEvents(
       run,
       // The step number alone was not enough. Cancelling a run sets the
