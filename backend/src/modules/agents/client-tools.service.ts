@@ -149,15 +149,7 @@ export class ClientToolsService implements OnModuleInit, OnModuleDestroy {
       executionTime: Math.max(0, now.getTime() - (Date.parse(call.requestedAt) || now.getTime())),
     });
 
-    if (resumed) {
-      // Same as a resume on input: a seq outside the range used before the pause.
-      const resumeSeq = Date.now();
-      await this.runtime.runtimeQueue.add('next-step', { runId: run.id, seq: resumeSeq, step: written.currentStep }, {
-        jobId: `step:${run.id}:${resumeSeq}`,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 2000 },
-      });
-    }
+    if (resumed) await this.runtime.queueResume(run.id, written.currentStep);
     return written;
   }
 }

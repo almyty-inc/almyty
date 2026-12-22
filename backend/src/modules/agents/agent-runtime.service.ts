@@ -780,6 +780,21 @@ export class AgentRuntimeService implements OnModuleInit {
     return run;
   }
 
+  /**
+   * Queue the next step of a run a writer outside the step just resumed (a
+   * client tool's outcome, client-tools.service.ts). The seq is seeded from
+   * a timestamp, as sendInput's, so the job id sits outside the range used
+   * before the pause and a duplicate resume in the same tick collapses.
+   */
+  async queueResume(runId: string, step: number): Promise<void> {
+    const resumeSeq = Date.now();
+    await this.runtimeQueue.add('next-step', { runId, seq: resumeSeq, step }, {
+      jobId: `step:${runId}:${resumeSeq}`,
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 2000 },
+    });
+  }
+
   /** Get SSE event emitter for a run. */
   /**
    * Emit a run_start audit event carrying the resolved limits snapshot.

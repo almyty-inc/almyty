@@ -32,7 +32,7 @@ function runtimeOver(seen: Awaited<ReturnType<typeof runAgent>>) {
   return {
     runRepository: seen.runRepository,
     messageRepository: seen.messageRepository,
-    runtimeQueue: { add: jest.fn() },
+    queueResume: jest.fn(async () => undefined),
     emitEvent: jest.fn(),
     getRun: jest.fn(async (id: string, organizationId: string, agentId?: string) => {
       const row = await seen.runRepository.findOne({ where: { id } });
@@ -120,7 +120,7 @@ describe('a client tool call, end to end through the step processor', () => {
       output: 'export const x = 1;',
     });
     expect(runtime.emitEvent).toHaveBeenCalledWith('run-1', 'tool.result', expect.objectContaining({ toolCallId: 'toolu_editor_read_file', success: true, ranIn: 'editor' }));
-    expect(runtime.runtimeQueue.add).toHaveBeenCalledWith('next-step', expect.objectContaining({ runId: 'run-1' }), expect.any(Object));
+    expect(runtime.queueResume).toHaveBeenCalledWith('run-1', row.currentStep);
 
     await seen.drive();
     const done = seen.runRepository.row('run-1')!;
@@ -168,7 +168,7 @@ describe('a client tool call, end to end through the step processor', () => {
     const row = seen.runRepository.row('run-1')!;
     expect(row.status).toBe(AgentRunStatus.RUNNING);
     expect(last(row.steps).error).toMatch(/^The editor did not answer within 15 minutes, so editor_read_file was not run/);
-    expect(runtime.runtimeQueue.add).toHaveBeenCalled();
+    expect(runtime.queueResume).toHaveBeenCalledWith('run-1', row.currentStep);
 
     // A call still within its time is left alone.
     const fresh = await waitingRun();
