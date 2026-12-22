@@ -88,8 +88,9 @@ export function operatorMessage(err: any): string {
  * shipping a binary that points at localhost.
  */
 export function publicApiUrl(env: NodeJS.ProcessEnv = process.env): string | null {
-  const url = (env.BASE_URL || env.API_BASE_URL || '').trim();
-  return url ? url.replace(/\/+$/, '') : null;
+  let url = (env.BASE_URL || env.API_BASE_URL || '').trim();
+  while (url.endsWith('/')) url = url.slice(0, -1);
+  return url || null;
 }
 
 /**

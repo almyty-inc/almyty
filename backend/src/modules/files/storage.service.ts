@@ -89,7 +89,9 @@ export function storageWriteError(err: unknown): Error {
 
 /** `staging`, `/staging/` and `staging/` all mean the folder `staging/`; empty means none. */
 export function normalizePrefix(prefix: string | null | undefined): string {
-  const trimmed = (prefix ?? '').trim().replace(/^\/+|\/+$/g, '');
+  let trimmed = (prefix ?? '').trim();
+  while (trimmed.startsWith('/')) trimmed = trimmed.slice(1);
+  while (trimmed.endsWith('/')) trimmed = trimmed.slice(0, -1);
   if (!trimmed) return '';
   assertSafeStorageKey(trimmed);
   return `${trimmed}/`;
