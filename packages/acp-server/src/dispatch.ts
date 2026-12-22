@@ -25,6 +25,8 @@ const INTERNAL_ERROR = -32603;
 /** The surface of AlmytyAcpAgent the dispatcher depends on. */
 export interface MessageHandler {
   handleMessage(msg: JsonRpcRequest): Promise<void>;
+  /** A response from the client to a request this server sent it (fs, terminal, permission). */
+  handleResponse?(msg: { id: string | number; result?: unknown; error?: { code: number; message: string; data?: unknown } }): void;
 }
 
 export interface LineHandlerOptions {
@@ -65,6 +67,18 @@ export function createLineHandler({
       msg = JSON.parse(trimmed);
     } catch {
       send({ jsonrpc: '2.0', id: null, error: { code: PARSE_ERROR, message: 'Parse error' } });
+      return;
+    }
+
+    // A response to a request this server sent the client (no method, an
+    // id, and a result or an error): handed to the agent, which is waiting
+    // on it. Never answered: a response to a response is not a thing.
+    if (msg && msg.jsonrpc === '2.0' && !(msg as any).method && msg.id !== undefined && msg.id !== null && ('result' in msg || 'error' in msg)) {
+      try {
+        (await agentOnce()).handleResponse?.(msg as any);
+      } catch (err: unknown) {
+        log(`[acp] Error handling a client response: ${err}\n`);
+      }
       return;
     }
 

@@ -3,11 +3,14 @@
  *
  * Bridges the ACP protocol to the almyty backend REST API. Manages
  * session lifecycle, dispatches prompts to the correct execution engine,
- * and streams SessionUpdate notifications back to the client.
+ * streams SessionUpdate notifications back to the client, and runs the
+ * run's editor tool calls (read/write files, run commands) through the
+ * client's own capabilities (client-tools.ts).
  */
 
-import { isPermanentStatus, type AlmytyProxy, type AgentInfo, type AgentRun } from './proxy.js';
-import { SessionManager, type Session } from './session.js';
+import { isAbsolute } from 'node:path';
+import { isPermanentStatus, type AlmytyProxy, type AgentInfo, type AgentRun, type StreamEvent } from './proxy.js';
+import { SessionManager, type Session, type SessionStore } from './session.js';
 import {
   mapStreamEvent,
   autonomousTextStream,
@@ -16,9 +19,14 @@ import {
   buildPlanFromPipeline,
   isTerminalEvent,
   extractFinalOutput,
-  type SessionUpdate,
+  errorText,
+  toolKind,
+  toolTitle,
+  PlanTracker,
   type SessionUpdatePayload,
 } from './events.js';
+import { ClientRpc } from './client-rpc.js';
+import { ClientToolRunner, clientToolSpecs, isEditorTool, type ClientCapabilities, type ClientToolCall } from './client-tools.js';
 import { VERSION } from './version.js';
 
 // ── ACP JSON-RPC types ───────────────────────────────────────────
@@ -46,7 +54,15 @@ export interface JsonRpcNotification {
   params?: Record<string, unknown>;
 }
 
-type JsonRpcMessage = JsonRpcResponse | JsonRpcNotification;
+/** A request this server sends the client (fs, terminal, permission). */
+export interface JsonRpcOutgoingRequest {
+  jsonrpc: '2.0';
+  id: string;
+  method: string;
+  params: Record<string, unknown>;
+}
+
+type JsonRpcMessage = JsonRpcResponse | JsonRpcNotification | JsonRpcOutgoingRequest;
 
 /** Callback for sending messages to the ACP client. */
 export type SendFn = (msg: JsonRpcMessage) => void;
@@ -58,24 +74,23 @@ interface ContentBlock {
   data?: string;
   mimeType?: string;
   uri?: string;
+  name?: string;
+  resource?: { uri?: string; text?: string; mimeType?: string };
 }
 
 /** ACP PromptResponse. */
 interface PromptResponse {
   stopReason: 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
-  content?: ContentBlock[];
 }
 
 /** ACP initialize result. */
 interface InitializeResult {
   protocolVersion: number;
   agentCapabilities: {
-    tools?: boolean;
-    streaming?: boolean;
-    sessions?: boolean;
-    sessionList?: boolean;
-    plan?: boolean;
-    modes?: boolean;
+    loadSession: boolean;
+    promptCapabilities: { image: boolean; audio: boolean; embeddedContext: boolean };
+    mcpCapabilities: { http: boolean; sse: boolean };
+    sessionCapabilities: { list?: Record<string, never>; close?: Record<string, never> };
   };
   authMethods: AuthMethod[];
   agentInfo: {
@@ -113,7 +128,6 @@ interface SelectConfigOption {
 
 // ── Standard JSON-RPC error codes ────────────────────────────────
 
-const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
@@ -126,6 +140,12 @@ export const LOGIN_FLAG = '--login';
 
 /** The session config option that picks the almyty agent. */
 export const AGENT_CONFIG_ID = 'agent';
+
+/** What a run that needs an organization, and has none, tells the user to do. */
+export const ORG_REQUIRED_MESSAGE =
+  'almyty needs to know which organization to work in. Set ALMYTY_ORG to your organization slug or id, ' +
+  'or start the server with <org>/<agent> (npx -y @almyty/acp-server acme/my-agent), ' +
+  'or use an API key created for one organization (almyty: Settings > API keys).';
 
 /**
  * How to rerun this program for its login, for clients that still read
@@ -173,6 +193,8 @@ export interface AlmytyAcpAgentOptions {
   /** Agent name, slug, `org/slug` or id from the command line. Omitted: the default agent. */
   agentRef?: string;
   send: SendFn;
+  /** Where sessions are kept between runs of this server. Omitted: in memory only. */
+  sessionStore?: SessionStore;
 }
 
 const slugify = (s: string) => s.toLowerCase().replace(/\s+/g, '-');
@@ -204,6 +226,31 @@ export function pickAgent(agents: AgentInfo[], ref?: string): AgentInfo {
   return chosen;
 }
 
+/** Whether a backend error says the request had no organization to act in. */
+export function isOrgContextError(err: unknown): boolean {
+  const status = (err as { status?: unknown } | null)?.status;
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return (status === 403 || status === 400) && /Organization context required|NO_ORGANIZATION|No organization found/i.test(message);
+}
+
+/** A backend error as a sentence for the user: the server's own message, not the HTTP plumbing. */
+function userMessage(err: unknown): string {
+  if (isOrgContextError(err)) return ORG_REQUIRED_MESSAGE;
+  const message = err instanceof Error ? err.message : String(err);
+  const body = /\(\d{3}\): (.*)$/s.exec(message)?.[1];
+  if (body) {
+    try {
+      const parsed = JSON.parse(body);
+      const said = parsed?.message ?? parsed?.error?.message ?? parsed?.error;
+      if (typeof said === 'string' && said) return said;
+      if (Array.isArray(said)) return said.join('; ');
+    } catch {
+      /* not JSON */
+    }
+  }
+  return message;
+}
+
 // ── Agent implementation ─────────────────────────────────────────
 
 export class AlmytyAcpAgent {
@@ -216,12 +263,25 @@ export class AlmytyAcpAgent {
   private agentList: Promise<AgentInfo[]> | null = null;
   /** Full agent records (pipeline included), by id. */
   private readonly agentDetails = new Map<string, AgentInfo>();
+  /** What the client said it can do, at `initialize`. */
+  private clientCapabilities: ClientCapabilities = {};
+  /** Requests to the client, and the editor tools that use them. */
+  private readonly rpc: ClientRpc;
+  private readonly clientTools: ClientToolRunner;
+  /** Work to do once the current request's response is sent (a plan after session/new). */
+  private afterResponse: Array<() => void> = [];
 
-  constructor({ connect, agentRef, send }: AlmytyAcpAgentOptions) {
-    this.sessions = new SessionManager();
+  constructor({ connect, agentRef, send, sessionStore }: AlmytyAcpAgentOptions) {
+    this.sessions = new SessionManager(sessionStore);
     this.connect = connect;
     this.agentRef = agentRef;
     this.send = send;
+    this.rpc = new ClientRpc((msg) => this.send(msg));
+    this.clientTools = new ClientToolRunner({
+      rpc: this.rpc,
+      capabilities: () => this.clientCapabilities,
+      update: (sessionId, update) => this.sendSessionUpdate(sessionId, update),
+    });
   }
 
   /**
@@ -239,13 +299,14 @@ export class AlmytyAcpAgent {
 
     // Notifications have no id — they don't expect a response
     const isNotification = id === undefined || id === null;
+    const after: Array<() => void> = [];
 
     try {
       let result: unknown;
 
       switch (method) {
         case 'initialize':
-          result = this.handleInitialize();
+          result = this.handleInitialize(params ?? {});
           break;
 
         case 'authenticate':
@@ -253,11 +314,11 @@ export class AlmytyAcpAgent {
           break;
 
         case 'session/new':
-          result = await this.handleSessionNew(params ?? {});
+          result = await this.handleSessionNew(params ?? {}, after);
           break;
 
         case 'session/list':
-          result = await this.handleSessionList();
+          result = await this.handleSessionList(params ?? {});
           break;
 
         case 'session/load':
@@ -279,7 +340,7 @@ export class AlmytyAcpAgent {
           break;
 
         case 'session/set_config_option':
-          result = await this.handleSetConfigOption(params ?? {});
+          result = await this.handleSetConfigOption(params ?? {}, after);
           break;
 
         case 'session/close':
@@ -308,17 +369,24 @@ export class AlmytyAcpAgent {
       if (!isNotification) {
         this.sendResult(id!, result);
       }
+      for (const fn of after) fn();
     } catch (err) {
       if (!isNotification) {
         if (err instanceof JsonRpcError) {
           this.sendError(id!, err.code, err.message, err.data);
         } else {
-          const message = err instanceof Error ? err.message : String(err);
-          this.sendError(id!, INTERNAL_ERROR, message);
+          this.sendError(id!, INTERNAL_ERROR, userMessage(err));
         }
       } else {
         process.stderr.write(`[acp] Error handling notification ${method}: ${err}\n`);
       }
+    }
+  }
+
+  /** A response from the client to a request this server sent it. */
+  handleResponse(msg: { id: string | number; result?: unknown; error?: { code: number; message: string; data?: unknown } }): void {
+    if (!this.rpc.handleResponse(msg)) {
+      process.stderr.write(`[acp] Response to an unknown request: ${String(msg.id)}\n`);
     }
   }
 
@@ -342,15 +410,28 @@ export class AlmytyAcpAgent {
     this.agentDetails.clear();
   }
 
-  /** Run a backend call; a rejected login comes back as `auth_required`. */
+  /**
+   * Run a backend call; a rejected login comes back as `auth_required`, and
+   * a request with no organization to act in as how to name one.
+   */
   private async call<T>(fn: (proxy: AlmytyProxy) => Promise<T>): Promise<T> {
     const proxy = this.backend();
     try {
       return await fn(proxy);
     } catch (err) {
       if ((err as { status?: unknown } | null)?.status === 401) {
+        if (/not scoped to the requested organization|not valid for that organization/i.test(String((err as Error)?.message))) {
+          throw new JsonRpcError(
+            INVALID_REQUEST,
+            `This API key belongs to another organization than ${proxy.organization ?? 'the one asked for'}. ` +
+              'Unset ALMYTY_ORG (or drop the <org>/ prefix) to use the key’s own, or use a key of that organization.',
+          );
+        }
         this.forgetLogin();
         throw authRequired();
+      }
+      if (isOrgContextError(err)) {
+        throw new JsonRpcError(INVALID_REQUEST, ORG_REQUIRED_MESSAGE);
       }
       throw err;
     }
@@ -396,17 +477,27 @@ export class AlmytyAcpAgent {
 
   // ── Method handlers ────────────────────────────────────────────
 
-  /** Answered without credentials or network: a client must learn how to log in first. */
-  private handleInitialize(): InitializeResult {
+  /**
+   * Answered without credentials or network: a client must learn how to
+   * log in first. Keeps what the client says it can do: the editor tools
+   * a session's runs get follow from it.
+   */
+  private handleInitialize(params: Record<string, unknown>): InitializeResult {
+    const caps = (params.clientCapabilities ?? {}) as Record<string, any>;
+    this.clientCapabilities = {
+      fs: {
+        readTextFile: caps?.fs?.readTextFile === true,
+        writeTextFile: caps?.fs?.writeTextFile === true,
+      },
+      terminal: caps?.terminal === true,
+    };
     return {
       protocolVersion: 1,
       agentCapabilities: {
-        tools: true,
-        streaming: true,
-        sessions: true,
-        sessionList: true,
-        plan: true,
-        modes: false,
+        loadSession: true,
+        promptCapabilities: { image: false, audio: false, embeddedContext: true },
+        mcpCapabilities: { http: false, sse: false },
+        sessionCapabilities: { list: {}, close: {} },
       },
       authMethods: authMethods(),
       agentInfo: { name: 'almyty', title: 'almyty', version: VERSION },
@@ -428,14 +519,22 @@ export class AlmytyAcpAgent {
   }
 
   private async handleSessionNew(
-    _params: Record<string, unknown>,
+    params: Record<string, unknown>,
+    after: Array<() => void>,
   ): Promise<{ sessionId: string; configOptions: SelectConfigOption[] }> {
+    const cwd = workingDirectory(params.cwd);
+    if (Array.isArray(params.mcpServers) && params.mcpServers.length > 0) {
+      process.stderr.write(
+        `[acp] Ignoring ${params.mcpServers.length} MCP server(s) from the client: almyty agents use the tools connected to them in almyty.\n`,
+      );
+    }
     const agent = await this.agentDetail(pickAgent(await this.listAgents(), this.agentRef));
     const mode = agent.mode ?? 'workflow';
-    const session = this.sessions.create(agent.id, mode);
+    const session = this.sessions.create(agent.id, mode, cwd);
 
-    process.stderr.write(`[acp] Session created: ${session.id} (agent: ${agent.name}, mode: ${mode})\n`);
-    this.sendPlan(session.id, agent);
+    process.stderr.write(`[acp] Session created: ${session.id} (agent: ${agent.name}, mode: ${mode}, cwd: ${cwd})\n`);
+    // After the response: the client has to know the session before an update for it.
+    after.push(() => this.sendPlan(session.id, agent));
 
     return { sessionId: session.id, configOptions: await this.configOptions(agent.id) };
   }
@@ -443,15 +542,16 @@ export class AlmytyAcpAgent {
   /** For workflow agents with a pipeline, send the plan. */
   private sendPlan(sessionId: string, agent: AgentInfo): void {
     if (agent.mode === 'workflow' && agent.pipeline?.nodes?.length) {
-      this.sendNotification('session/update', {
-        sessionId,
-        update: buildPlanFromPipeline(agent.pipeline.nodes),
-      });
+      const plan = buildPlanFromPipeline(agent.pipeline.nodes);
+      if (plan.entries.length) this.sendSessionUpdate(sessionId, plan);
     }
   }
 
   /** Switch the session to another agent. The conversation starts over on it. */
-  private async handleSetConfigOption(params: Record<string, unknown>): Promise<{ configOptions: SelectConfigOption[] }> {
+  private async handleSetConfigOption(
+    params: Record<string, unknown>,
+    after: Array<() => void>,
+  ): Promise<{ configOptions: SelectConfigOption[] }> {
     const sessionId = params.sessionId as string;
     const session = sessionId ? this.sessions.get(sessionId) : undefined;
     if (!session) {
@@ -473,32 +573,45 @@ export class AlmytyAcpAgent {
         conversationId: undefined,
       });
       process.stderr.write(`[acp] Session ${session.id} now on agent ${agent.name}\n`);
-      this.sendPlan(session.id, agent);
+      after.push(() => this.sendPlan(session.id, agent));
     }
     return { configOptions: await this.configOptions(target.id) };
   }
 
-  private async handleSessionList(): Promise<{ sessions: Array<{ id: string; agentId: string; mode: string }> }> {
-    const sessions = this.sessions.list().map((s) => ({
-      id: s.id,
-      agentId: s.agentId,
-      mode: s.mode,
+  /** ACP session/list: every session the editor can load, in `cwd` when it asks for one. */
+  private async handleSessionList(params: Record<string, unknown>): Promise<{
+    sessions: Array<{ sessionId: string; cwd: string; title?: string; updatedAt: string; _meta: { agentId: string; mode: string } }>;
+  }> {
+    const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
+    const sessions = this.sessions.listAll(cwd).map((s) => ({
+      sessionId: s.id,
+      cwd: s.cwd,
+      ...(s.title ? { title: s.title } : {}),
+      updatedAt: s.updatedAt,
+      _meta: { agentId: s.agentId, mode: s.mode },
     }));
     return { sessions };
   }
 
-  private async handleSessionLoad(params: Record<string, unknown>): Promise<{ sessionId: string }> {
+  /**
+   * ACP session/load: the session again, its history replayed as
+   * session/update notifications before the response, as the spec asks.
+   */
+  private async handleSessionLoad(params: Record<string, unknown>): Promise<{ configOptions: SelectConfigOption[] }> {
     const sessionId = params.sessionId as string;
     if (!sessionId) {
       throw new JsonRpcError(INVALID_PARAMS, 'sessionId is required');
     }
-
-    const session = this.sessions.get(sessionId);
+    const cwd = typeof params.cwd === 'string' && isAbsolute(params.cwd) ? params.cwd : undefined;
+    const session = this.sessions.load(sessionId, cwd);
     if (!session) {
       throw new JsonRpcError(INVALID_PARAMS, `Session not found: ${sessionId}`);
     }
-
-    return { sessionId: session.id };
+    for (const entry of session.transcript) {
+      this.sendSessionUpdate(session.id, { type: entry.role === 'user' ? 'user_message_chunk' : 'agent_message_chunk', text: entry.text });
+    }
+    process.stderr.write(`[acp] Session loaded: ${session.id} (${session.transcript.length} messages replayed)\n`);
+    return { configOptions: await this.configOptions(session.agentId) };
   }
 
   private async handleSessionPrompt(params: Record<string, unknown>): Promise<PromptResponse> {
@@ -507,7 +620,7 @@ export class AlmytyAcpAgent {
       throw new JsonRpcError(INVALID_PARAMS, 'sessionId is required');
     }
 
-    const session = this.sessions.get(sessionId);
+    const session = this.sessions.get(sessionId) ?? this.sessions.load(sessionId);
     if (!session) {
       throw new JsonRpcError(INVALID_PARAMS, `Session not found: ${sessionId}`);
     }
@@ -520,32 +633,44 @@ export class AlmytyAcpAgent {
     if (!inputText) {
       throw new JsonRpcError(INVALID_PARAMS, 'No text content in prompt');
     }
+    this.sessions.record(session.id, 'user', inputText);
 
     // Set up abort controller for this prompt turn
     const abortController = new AbortController();
     this.sessions.update(sessionId, { abortController });
 
+    const said: string[] = [];
+    const say = (text: string) => {
+      if (!text) return;
+      said.push(text);
+      this.sendSessionUpdate(session.id, { type: 'agent_message_chunk', text });
+    };
     try {
       if (session.mode === 'autonomous') {
-        return await this.handleAutonomousPrompt(session, inputText, abortController.signal);
+        return await this.handleAutonomousPrompt(session, inputText, abortController.signal, said, say);
       } else {
-        return await this.handleWorkflowPrompt(session, inputText, abortController.signal);
+        return await this.handleWorkflowPrompt(session, inputText, abortController.signal, said, say);
       }
     } finally {
-      this.sessions.update(sessionId, { abortController: undefined, activeRunId: undefined });
+      this.sessions.record(session.id, 'agent', said.join(''));
+      this.sessions.update(sessionId, { abortController: undefined });
     }
   }
 
   /**
    * Handle a prompt for a workflow agent: POST /agents/:id/stream.
-   * Streams events via SSE and maps them to ACP session updates.
+   * Streams events via SSE and maps them to ACP session updates; the plan
+   * moves as the nodes run.
    */
   private async handleWorkflowPrompt(
     session: Session,
     input: string,
     signal: AbortSignal,
+    said: string[],
+    say: (text: string) => void,
   ): Promise<PromptResponse> {
-    const collectedText: string[] = [];
+    const detail = this.agentDetails.get(session.agentId);
+    const plan = detail?.pipeline?.nodes?.length ? new PlanTracker(detail.pipeline.nodes) : null;
 
     try {
       for await (const event of this.backend().streamAgent(session.agentId, { input }, signal)) {
@@ -553,25 +678,17 @@ export class AlmytyAcpAgent {
           return { stopReason: 'cancelled' };
         }
 
-        const updates = mapStreamEvent(event);
-        for (const update of updates) {
-          this.sendSessionUpdate(session.id, update);
-
-          if (update.type === 'agent_message_chunk') {
-            collectedText.push(update.text);
-          }
+        for (const update of mapStreamEvent(event)) {
+          if (update.type === 'agent_message_chunk') say(update.text);
+          else this.sendSessionUpdate(session.id, update);
         }
+        const moved = plan?.update(event);
+        if (moved) this.sendSessionUpdate(session.id, moved);
 
         if (isTerminalEvent(event)) {
           const finalOutput = extractFinalOutput(event);
-          if (finalOutput && !collectedText.includes(finalOutput)) {
-            collectedText.push(finalOutput);
-          }
-          if (event.event === 'execution.error' || event.event === 'run.error') {
-            return {
-              stopReason: 'end_turn',
-            };
-          }
+          if (finalOutput && !said.join('').includes(finalOutput)) say(finalOutput);
+          return { stopReason: 'end_turn' };
         }
       }
     } catch (err) {
@@ -582,173 +699,155 @@ export class AlmytyAcpAgent {
       // If streaming fails, fall back to synchronous invoke
       process.stderr.write(`[acp] Streaming failed, falling back to invoke: ${err}\n`);
       try {
-        const result = await this.backend().invokeAgent(session.agentId, { input });
-        const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
-
-        this.sendSessionUpdate(session.id, {
-          type: 'agent_message_chunk',
-          text,
-        });
-
-        return {
-          stopReason: 'end_turn',
-        };
+        const result = await this.call((p) => p.invokeAgent(session.agentId, { input }));
+        say(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
       } catch (invokeErr) {
-        const errMsg = invokeErr instanceof Error ? invokeErr.message : String(invokeErr);
-        return {
-          stopReason: 'end_turn',
-        };
+        say(`Error: ${invokeErr instanceof JsonRpcError ? invokeErr.message : userMessage(invokeErr)}`);
       }
     }
 
-    return {
-      stopReason: 'end_turn',
-      content: collectedText.length > 0
-        ? [{ type: 'text', text: collectedText.join('') }]
-        : undefined,
-    };
+    return { stopReason: signal.aborted ? 'cancelled' : 'end_turn' };
   }
 
   /**
    * Handle a prompt for an autonomous agent: start or continue a run.
    * If the session has no active conversation, starts a new run.
    * If the agent is waiting for input, sends input to the existing run.
+   * Editor tool calls the run makes are run here, through the client;
+   * approvals it waits on are asked through the client too.
    */
   private async handleAutonomousPrompt(
     session: Session,
     input: string,
     signal: AbortSignal,
+    said: string[],
+    say: (text: string) => void,
   ): Promise<PromptResponse> {
-    const collectedText: string[] = [];
     const text = autonomousTextStream();
+    let run: AgentRun | undefined;
 
     try {
-      let run: AgentRun;
-
       if (session.activeRunId) {
         // Continue an existing run that is waiting for input
-        run = await this.backend().sendRunInput(session.agentId, session.activeRunId, { message: input });
+        run = await this.call((p) => p.sendRunInput(session.agentId, session.activeRunId!, { message: input }));
+        run = { ...run, id: run?.id ?? session.activeRunId };
       } else {
-        // Start a new run, reusing the session's conversation for history
-        run = await this.backend().startRun(session.agentId, { message: input }, session.conversationId);
+        // Start a new run, reusing the session's conversation for history.
+        // The editor tools go with it when the client can run them.
+        const clientTools = clientToolSpecs(this.clientCapabilities);
+        const message = clientTools.length && !session.conversationId ? withWorkspaceNote(input, session.cwd) : input;
+        run = await this.call((p) => p.startRun(session.agentId, { message }, session.conversationId, { clientTools }));
         this.sessions.update(session.id, {
           activeRunId: run.id,
           conversationId: run.conversationId || session.conversationId,
         });
       }
+      const runId = run.id;
 
-      process.stderr.write(`[acp] Run started: ${run.id} (status: ${run.status})\n`);
+      process.stderr.write(`[acp] Run started: ${runId} (status: ${run.status})\n`);
+
+      const handledCalls = new Set<string>();
+      const handledApprovals = new Set<string>();
+      const announced = new Set<string>();
+      let question: string | undefined;
+      let waitingInput = false;
+      let terminal = false;
 
       // Stream events from the run
       try {
-        for await (const event of this.backend().streamRun(session.agentId, run.id, signal)) {
-          if (signal.aborted) {
-            // Try to cancel the run on the backend
-            try { await this.backend().cancelRun(session.agentId, run.id); } catch { /* best effort */ }
-            return { stopReason: 'cancelled' };
+        for await (const event of this.backend().streamRun(session.agentId, runId, signal)) {
+          if (signal.aborted) break;
+          const data = runEventData(event);
+
+          if (event.event === 'client_tool.requested') {
+            await this.runClientTool(session, runId, data, handledCalls, announced, signal, say);
+            continue;
+          }
+          if (event.event === 'tool.started' && data.tool === 'ask_user') {
+            const q = (data.params ?? data.parameters ?? data.arguments)?.question;
+            if (typeof q === 'string' && q) question = q;
+          }
+          if (event.event === 'step.completed') {
+            if (data.status === 'waiting_approval') {
+              await this.decideApprovals(session, runId, handledApprovals, signal, say);
+            } else if (data.status === 'waiting_client_tool') {
+              await this.runPendingClientTools(session, runId, handledCalls, announced, signal, say);
+            } else if (data.status === 'waiting_input') {
+              waitingInput = true;
+              break;
+            }
           }
 
           // Model output streams as it is written: the answer as message
           // chunks, the working as thought (events.ts autonomousTextStream).
           const updates = text.map(event) ?? mapStreamEvent(event);
           for (const update of updates) {
-            this.sendSessionUpdate(session.id, update);
-
             if (update.type === 'agent_message_chunk') {
-              collectedText.push(update.text);
+              say(update.text);
+              continue;
             }
+            if (update.type === 'tool_call') {
+              // An editor tool is announced by its runner, with its arguments.
+              if (announced.has(update.toolCallId)) continue;
+              announced.add(update.toolCallId);
+            }
+            this.sendSessionUpdate(session.id, update);
           }
 
           if (isTerminalEvent(event)) {
+            terminal = event.event !== 'done';
             const streamed = text.answer();
             const finalOutput = streamed
               ? runOutputText(runEventData(event).output) ?? extractFinalOutput(event)
               : extractFinalOutput(event);
             if (finalOutput && streamed) {
               // The answer already streamed. Whatever of the final text it
-              // did not carry goes out now; a final text that differs from
-              // what streamed is what the turn answers with.
-              if (finalOutput.startsWith(streamed)) {
-                const rest = finalOutput.slice(streamed.length);
-                if (rest) {
-                  this.sendSessionUpdate(session.id, { type: 'agent_message_chunk', text: rest });
-                  collectedText.push(rest);
-                }
-              } else {
-                collectedText.splice(0, collectedText.length, finalOutput);
-              }
-            } else if (finalOutput && !collectedText.includes(finalOutput)) {
-              collectedText.push(finalOutput);
+              // did not carry goes out now.
+              if (finalOutput.startsWith(streamed)) say(finalOutput.slice(streamed.length));
+            } else if (finalOutput && !said.join('').includes(finalOutput) && !/^Error: /.test(finalOutput)) {
+              say(finalOutput);
             }
             break;
           }
         }
       } catch (streamErr) {
+        if (signal.aborted) throw streamErr;
         // The run is gone, or not this token's: polling it would only say so
         // again. The session lets go of it so the next prompt starts afresh.
         if (isPermanentStatus(streamErr)) {
           this.sessions.update(session.id, { activeRunId: undefined });
           throw streamErr;
         }
-        // If streaming fails, fall back to polling the run status
         process.stderr.write(`[acp] Run streaming failed, polling: ${streamErr}\n`);
-        const finalRun = await this.pollRunToCompletion(session.agentId, run.id, signal);
-
-        if (finalRun.output) {
-          const text = typeof finalRun.output === 'string'
-            ? finalRun.output
-            : JSON.stringify(finalRun.output, null, 2);
-          collectedText.push(text);
-
-          this.sendSessionUpdate(session.id, {
-            type: 'agent_message_chunk',
-            text,
-          });
-        }
-
-        if (finalRun.error) {
-          collectedText.push(`Error: ${finalRun.error}`);
-        }
-
-        if (finalRun.status === 'waiting_input') {
-          // Agent needs more input — keep the run active
-          this.sessions.update(session.id, { activeRunId: finalRun.id });
-          return {
-            stopReason: 'end_turn',
-            content: collectedText.length > 0
-              ? [{ type: 'text', text: collectedText.join('') }]
-              : [{ type: 'text', text: 'The agent is waiting for your input.' }],
-          };
-        }
       }
 
-      // Check final run status — if still running, poll until complete
-      let finalRun = await this.backend().getRun(session.agentId, run.id).catch(() => run);
+      if (signal.aborted) {
+        await this.call((p) => p.cancelRun(session.agentId, runId)).catch(() => undefined);
+        return { stopReason: 'cancelled' };
+      }
 
-      if (finalRun.status === 'running') {
+      // The run as it stands now; still going (the stream dropped): wait for it.
+      let finalRun = await this.call((p) => p.getRun(session.agentId, runId)).catch(() => run!);
+      if (!terminal && !waitingInput && (finalRun.status === 'running' || finalRun.status === 'pending' || finalRun.status === 'sleeping')) {
         process.stderr.write(`[acp] Run still running after stream ended, polling...\n`);
-        finalRun = await this.pollRunToCompletion(session.agentId, run.id, signal);
+        finalRun = await this.pollRunToCompletion(session.agentId, runId, signal);
       }
 
       // Send output if streaming didn't capture it
-      if (collectedText.length === 0 && finalRun.output) {
-        const text = typeof finalRun.output === 'string'
-          ? finalRun.output
-          : JSON.stringify(finalRun.output, null, 2);
-        collectedText.push(text);
-        this.sendSessionUpdate(session.id, { type: 'agent_message_chunk', text });
+      if (said.length === 0 && finalRun.output && finalRun.status !== 'failed') {
+        say(runOutputText(finalRun.output) ?? (typeof finalRun.output === 'string' ? finalRun.output : JSON.stringify(finalRun.output, null, 2)));
       }
-      if (finalRun.error) {
-        const errText = typeof finalRun.error === 'string'
-          ? finalRun.error
-          : JSON.stringify(finalRun.error);
-        if (!collectedText.includes(`Error: ${errText}`)) {
-          collectedText.push(`Error: ${errText}`);
-        }
+      // A run that failed says why, once.
+      if (finalRun.error && (finalRun.status === 'failed' || finalRun.status === 'timeout')) {
+        const errText = errorText(finalRun.error);
+        if (!said.join('').includes(errText)) say(`${said.length ? '\n\n' : ''}Error: ${errText}`);
       }
 
       if (finalRun.status === 'waiting_input') {
-        this.sessions.update(session.id, { activeRunId: finalRun.id });
+        // Agent needs more input — keep the run active; the next prompt answers it.
+        this.sessions.update(session.id, { activeRunId: runId });
+        if (question && !said.join('').includes(question)) say(`${said.length ? '\n\n' : ''}${question}`);
+        else if (said.length === 0) say('The agent is waiting for your reply.');
       } else {
         this.sessions.update(session.id, { activeRunId: undefined });
       }
@@ -756,21 +855,119 @@ export class AlmytyAcpAgent {
       if (finalRun.status === 'cancelled') {
         return { stopReason: 'cancelled' };
       }
-
-      return {
-        stopReason: finalRun.status === 'failed' ? 'refusal' : 'end_turn',
-        content: collectedText.length > 0
-          ? [{ type: 'text', text: collectedText.join('') }]
-          : undefined,
-      };
+      return { stopReason: 'end_turn' };
     } catch (err) {
       if (signal.aborted) {
+        if (run?.id) await this.call((p) => p.cancelRun(session.agentId, run!.id)).catch(() => undefined);
         return { stopReason: 'cancelled' };
       }
-      const errMsg = err instanceof Error ? err.message : String(err);
-      return {
-        stopReason: 'end_turn',
-      };
+      // Never swallowed: the user sees why the turn ended.
+      const message = err instanceof JsonRpcError ? err.message : userMessage(err);
+      say(`${said.length ? '\n\n' : ''}Error: ${message}`);
+      return { stopReason: 'end_turn' };
+    }
+  }
+
+  /** One editor tool call the run waits on: run through the client, the outcome posted back. */
+  private async runClientTool(
+    session: Session,
+    runId: string,
+    data: Record<string, any>,
+    handled: Set<string>,
+    announced: Set<string>,
+    signal: AbortSignal,
+    say: (text: string) => void,
+  ): Promise<void> {
+    const toolCallId = String(data.toolCallId ?? '');
+    const tool = String(data.tool ?? data.name ?? '');
+    if (!toolCallId || handled.has(toolCallId)) return;
+    handled.add(toolCallId);
+    const args = (data.arguments ?? data.parameters ?? data.params ?? {}) as Record<string, unknown>;
+    const call: ClientToolCall = { toolCallId, tool, arguments: args && typeof args === 'object' ? args : {} };
+    const already = announced.has(toolCallId);
+    announced.add(toolCallId);
+    const outcome = isEditorTool(tool)
+      ? await this.clientTools.run(session, call, signal, already)
+      : { error: `This editor does not run the tool ${tool}.` };
+    if (signal.aborted) return;
+    try {
+      await this.call((p) => p.postClientToolResult(session.agentId, runId, { toolCallId, ...outcome }));
+    } catch (err) {
+      say(`\n\nCould not hand the result of ${toolTitle(tool, call.arguments)} back to the run: ${userMessage(err)}\n\n`);
+    }
+  }
+
+  /**
+   * The run says it waits on editor tool calls: run any this stream did not
+   * see requested (a reconnect, a missed event), from the run's own record.
+   */
+  private async runPendingClientTools(
+    session: Session,
+    runId: string,
+    handled: Set<string>,
+    announced: Set<string>,
+    signal: AbortSignal,
+    say: (text: string) => void,
+  ): Promise<void> {
+    const run = await this.call((p) => p.getRun(session.agentId, runId)).catch(() => null);
+    const pending = run?.workingMemory?.pendingClientToolCalls;
+    if (!Array.isArray(pending)) return;
+    for (const p of pending) {
+      if (!p?.toolCallId || handled.has(p.toolCallId)) continue;
+      await this.runClientTool(session, runId, { toolCallId: p.toolCallId, tool: p.toolName, arguments: p.parameters }, handled, announced, signal, say);
+    }
+  }
+
+  /**
+   * The run waits on an approval (an ask-first tool, an approval rule):
+   * asked here, through the editor's permission prompt, and decided as
+   * the user answers. A request the user may not decide stays for almyty.
+   */
+  private async decideApprovals(
+    session: Session,
+    runId: string,
+    handled: Set<string>,
+    signal: AbortSignal,
+    say: (text: string) => void,
+  ): Promise<void> {
+    let approvals;
+    try {
+      approvals = (await this.call((p) => p.listApprovals())).filter((a) => a.runId === runId && a.status === 'pending' && !handled.has(a.id));
+    } catch (err) {
+      say(`\n\nThe agent is waiting for an approval in almyty, which could not be read here: ${userMessage(err)}\n\n`);
+      return;
+    }
+    for (const approval of approvals) {
+      handled.add(approval.id);
+      const payload = approval.payload ?? {};
+      const tool = String(payload.tool ?? payload.toolName ?? payload._gate?.toolName ?? '');
+      const params = (payload.parameters ?? payload.params ?? payload._gate?.parameters) as Record<string, unknown> | undefined;
+      const title = approval.reason || (tool ? `Approve: ${toolTitle(tool, params)}` : 'Approve the agent’s request');
+      let answer: string;
+      try {
+        answer = await this.clientTools.askPermission(
+          session,
+          {
+            toolCallId: approval.toolCallId || `approval-${approval.id}`,
+            title,
+            kind: toolKind(tool),
+            ...(params && typeof params === 'object' ? { rawInput: params } : {}),
+          },
+          signal,
+          null,
+        );
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+        say(`\n\nCould not ask for the approval in the editor: ${err?.message ?? err}\n\n`);
+        continue;
+      }
+      if (answer === 'cancelled') return;
+      const decision = answer === 'reject' ? 'reject' : 'approve';
+      try {
+        await this.call((p) => p.decideApproval(approval.id, decision, 'Decided in the editor'));
+      } catch (err) {
+        say(`\n\nYour answer could not be recorded (${userMessage(err)}). Decide it in almyty: Approvals.\n\n`);
+      }
     }
   }
 
@@ -787,32 +984,33 @@ export class AlmytyAcpAgent {
 
     for (let i = 0; i < MAX_POLLS; i++) {
       if (signal.aborted) {
-        throw new Error('Cancelled');
+        throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
       }
 
-      const run = await this.backend().getRun(agentId, runId);
+      const run = await this.call((p) => p.getRun(agentId, runId));
 
-      if (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_input') {
+      if (['completed', 'failed', 'cancelled', 'timeout', 'waiting_input'].includes(run.status)) {
         return run;
       }
 
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
     }
 
-    throw new Error('Run polling timed out');
+    throw new Error('The run did not finish within 5 minutes; it is still going in almyty.');
   }
 
   private handleSessionCancel(params: Record<string, unknown>): void {
     const sessionId = params.sessionId as string;
     if (sessionId) {
       process.stderr.write(`[acp] Cancelling session: ${sessionId}\n`);
-      this.sessions.cancel(sessionId);
+      const session = this.sessions.get(sessionId);
+      session?.abortController?.abort();
     }
   }
 
   private handleSessionSetMode(params: Record<string, unknown>): Record<string, unknown> {
     const sessionId = params.sessionId as string;
-    const mode = params.mode as string | undefined;
+    const mode = (params.modeId ?? params.mode) as string | undefined;
 
     if (sessionId && mode) {
       this.sessions.update(sessionId, { userMode: mode });
@@ -846,7 +1044,7 @@ export class AlmytyAcpAgent {
     this.send({
       jsonrpc: '2.0',
       id,
-      error: { code, message, data },
+      error: { code, message, ...(data !== undefined ? { data } : {}) },
     });
   }
 
@@ -858,25 +1056,14 @@ export class AlmytyAcpAgent {
     });
   }
 
+  /**
+   * Send a session/update in the spec's shape: the variant named by
+   * `sessionUpdate`, a chunk's text in its `content` block.
+   */
   private sendSessionUpdate(sessionId: string, update: SessionUpdatePayload): void {
-    // Transform internal format to ACP spec format:
-    // - "type" -> "sessionUpdate"
-    // - text content wrapped in { type: 'text', text }
-    const specUpdate: Record<string, unknown> = { ...update };
-    if ('type' in specUpdate) {
-      specUpdate.sessionUpdate = specUpdate.type;
-      delete specUpdate.type;
-    }
-    // Wrap bare text in content object for message/thought chunks
-    if (specUpdate.sessionUpdate === 'agent_message_chunk' || specUpdate.sessionUpdate === 'agent_thought_chunk') {
-      if ('text' in specUpdate && !('content' in specUpdate)) {
-        specUpdate.content = { type: 'text', text: specUpdate.text };
-        delete specUpdate.text;
-      }
-    }
     this.sendNotification('session/update', {
       sessionId,
-      update: specUpdate,
+      update: toSpecUpdate(update),
     });
   }
 
@@ -884,21 +1071,54 @@ export class AlmytyAcpAgent {
    * Clean up all sessions. Called during shutdown.
    */
   shutdown(): void {
+    this.rpc.rejectAll('The ACP server is shutting down.');
     this.sessions.closeAll();
   }
 }
 
 // ── Helpers ──────────────────────────────────────────────────────
 
+/** An internal update payload as ACP sends it. */
+export function toSpecUpdate(update: SessionUpdatePayload): Record<string, unknown> {
+  const { type, ...rest } = update as SessionUpdatePayload & Record<string, unknown>;
+  if (type === 'agent_message_chunk' || type === 'agent_thought_chunk' || type === 'user_message_chunk') {
+    return { sessionUpdate: type, content: { type: 'text', text: (rest as { text: string }).text } };
+  }
+  const out: Record<string, unknown> = { sessionUpdate: type };
+  for (const [k, v] of Object.entries(rest)) if (v !== undefined) out[k] = v;
+  return out;
+}
+
+/** The session's working directory: the absolute path the client gave, else this process's. */
+function workingDirectory(cwd: unknown): string {
+  return typeof cwd === 'string' && isAbsolute(cwd) ? cwd : process.cwd();
+}
+
+/** The first message of a session with editor tools: where the user works, said once. */
+function withWorkspaceNote(input: string, cwd: string): string {
+  return (
+    `[The user is in their editor, in the workspace ${cwd}. ` +
+    'Use the editor_* tools to read and change its files and run commands there; paths are relative to the workspace root.]\n\n' +
+    input
+  );
+}
+
 /**
- * Extract plain text from an array of ACP ContentBlocks.
+ * Extract plain text from an array of ACP ContentBlocks: text, embedded
+ * resources (the file's text, with its name), and links to resources.
  */
 function extractTextFromContent(content?: ContentBlock[]): string {
   if (!content || !Array.isArray(content)) return '';
-  return content
-    .filter((block) => block.type === 'text' && block.text)
-    .map((block) => block.text!)
-    .join('\n');
+  const parts: string[] = [];
+  for (const block of content) {
+    if (block.type === 'text' && block.text) parts.push(block.text);
+    else if (block.type === 'resource' && typeof block.resource?.text === 'string') {
+      parts.push(`Context from ${block.resource.uri ?? 'the editor'}:\n\`\`\`\n${block.resource.text}\n\`\`\``);
+    } else if (block.type === 'resource_link' && block.uri) {
+      parts.push(`(Referenced: ${block.name ? `${block.name} ` : ''}${block.uri})`);
+    }
+  }
+  return parts.join('\n');
 }
 
 /**

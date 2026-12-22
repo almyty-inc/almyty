@@ -22,6 +22,26 @@ class RecordingAgent implements MessageHandler {
 const req = (id: number | null, method: string): string =>
   JSON.stringify(id === null ? { jsonrpc: '2.0', method } : { jsonrpc: '2.0', id, method });
 
+describe('createLineHandler: responses from the client', () => {
+  it('hands a response to a request this server sent to the agent, and answers nothing', async () => {
+    const responses: any[] = [];
+    const agent: MessageHandler = {
+      handleMessage: vi.fn(async () => undefined),
+      handleResponse: (msg) => void responses.push(msg),
+    };
+    const send = vi.fn();
+    const handleLine = createLineHandler({ resolveAgent: async () => agent, send });
+    await handleLine(JSON.stringify({ jsonrpc: '2.0', id: 'almyty-1', result: { content: 'x' } }));
+    await handleLine(JSON.stringify({ jsonrpc: '2.0', id: 'almyty-2', error: { code: -32002, message: 'nope' } }));
+    expect(responses).toEqual([
+      { jsonrpc: '2.0', id: 'almyty-1', result: { content: 'x' } },
+      { jsonrpc: '2.0', id: 'almyty-2', error: { code: -32002, message: 'nope' } },
+    ]);
+    expect(agent.handleMessage).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 describe('createLineHandler', () => {
   it('resolves the agent once for a burst of lines and shares it', async () => {
     const agents: RecordingAgent[] = [];
