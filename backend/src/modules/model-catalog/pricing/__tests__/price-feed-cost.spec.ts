@@ -27,13 +27,21 @@ describe('LlmModelsHelper pricing with the feed', () => {
     helper = new LlmModelsHelper(makeEnvelopeCryptoMock(), feed as unknown as PriceFeedService);
   });
 
+  it('tells the feed where an Ollama provider runs, so Ollama Cloud is priced and a server someone runs is free', () => {
+    const at = (apiUrl: string) => ({ type: LlmProviderType.OLLAMA, configuration: { model: 'kimi-k3.1-pro', apiUrl } }) as unknown as LlmProvider;
+    helper.calculateProviderCost(at('https://ollama.com'), MILLION, MILLION);
+    expect(feed.lookup).toHaveBeenLastCalledWith(LlmProviderType.OLLAMA, 'kimi-k3.1-pro', { selfHosted: false });
+    helper.calculateProviderCost(at('http://10.0.0.5:11434'), MILLION, MILLION);
+    expect(feed.lookup).toHaveBeenLastCalledWith(LlmProviderType.OLLAMA, 'kimi-k3.1-pro', { selfHosted: true });
+  });
+
   it('prefers the feed quote and converts per-million to the per-1K unit', () => {
     // The seed table says $2.50/$10 for gpt-4o; the feed disagrees.
     feed.lookup.mockReturnValue(quote(2, 8));
 
     const cost = helper.calculateProviderCost(providerWith(LlmProviderType.OPENAI, 'gpt-4o'), MILLION, MILLION);
 
-    expect(feed.lookup).toHaveBeenCalledWith(LlmProviderType.OPENAI, 'gpt-4o');
+    expect(feed.lookup).toHaveBeenCalledWith(LlmProviderType.OPENAI, 'gpt-4o', {});
     expect(cost).toBeCloseTo(2 + 8, 6);
     expect(helper.getModelPricing('gpt-4o', LlmProviderType.OPENAI)).toEqual({ input: 0.002, output: 0.008, currency: 'USD' });
   });

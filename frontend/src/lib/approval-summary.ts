@@ -9,11 +9,23 @@
  * shown, not even in the raw view.
  */
 import { humanizeIdentifier } from '@/lib/tool-names'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime, pluralized } from '@/lib/utils'
 
 export interface ActionDetail {
   label: string
+  /** The value in words; for a list of objects, how many there are (the items say the rest). */
   value: string
+  /** A list of objects (two comments, three line items): each item's own fields, as rows. */
+  items?: ActionDetail[][]
+}
+
+/**
+ * Whether a value reads as text rather than as an id: it has a line break
+ * or is longer than a short id, a name or a date. Text is shown left-aligned
+ * in the normal font with its line breaks; short values stay compact.
+ */
+export function isLongValue(value: string): boolean {
+  return value.includes('\n') || value.length > 48
 }
 
 type Schema = Record<string, any> | null | undefined
@@ -49,16 +61,25 @@ function labelOf(key: string, schema: Schema): string {
   return title || humanizeIdentifier(key)
 }
 
-/** An array as one line: plain values joined, objects by their plain values. */
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+
+/** An object that says one short thing ({ email: 'a@x.example' }): a list of these still reads as one line. */
+function isOneShortValue(v: unknown): boolean {
+  if (!isPlainObject(v)) return false
+  const shown = Object.entries(v).filter(([k, x]) => !isInternal(k) && x !== null && x !== undefined && x !== '')
+  return shown.length === 1 && isPrimitive(shown[0][1]) && !isLongValue(String(shown[0][1]))
+}
+
+/** An array of plain values as one line; objects that say one short thing, by that thing. */
 function arrayText(items: unknown[]): string {
   return items
     .map((item) => {
-      if (isPrimitive(item)) return String(item)
-      if (item && typeof item === 'object' && !Array.isArray(item)) {
-        const parts = Object.entries(item as Record<string, unknown>)
-          .filter(([k, v]) => !isInternal(k) && isPrimitive(v) && v !== '')
-          .map(([, v]) => String(v))
-        return parts.length ? parts.join(' ') : JSON.stringify(withoutInternalFields(item))
+      if (isPrimitive(item)) return valueText(item)
+      if (isOneShortValue(item)) {
+        const [, v] = Object.entries(item as Record<string, unknown>).find(([k, x]) => !isInternal(k) && x !== null && x !== undefined && x !== '')!
+        return valueText(v as string | number | boolean)
       }
       return JSON.stringify(withoutInternalFields(item))
     })
@@ -112,7 +133,19 @@ function collect(args: Record<string, unknown>, schema: Schema, prefix: string, 
     if (isPrimitive(value)) {
       out.push({ label, value: valueText(value) })
     } else if (Array.isArray(value)) {
-      if (value.length) out.push({ label, value: arrayText(value) })
+      if (!value.length) continue
+      if (value.every(isPlainObject) && !value.every(isOneShortValue)) {
+        // A list of objects reads as a list: each item its own rows, never one joined line.
+        const itemSchema = sub?.items && typeof sub.items === 'object' ? (sub.items as Record<string, any>) : undefined
+        const items = value
+          .map((item) => {
+            const rows: ActionDetail[] = []
+            collect(item as Record<string, unknown>, itemSchema, '', depth + 1, rows)
+            return rows
+          })
+          .filter((rows) => rows.length > 0)
+        if (items.length) out.push({ label, value: pluralized(items.length, 'item'), items })
+      } else out.push({ label, value: arrayText(value) })
     } else if (typeof value === 'object') {
       // `start: { dateTime }` reads as "Start", not "Start › Date time".
       const shown = Object.entries(value as Record<string, unknown>).filter(([k, v]) => !isInternal(k) && v !== null && v !== undefined && v !== '')
@@ -147,6 +180,49 @@ export function actionDetailsOf(payload: unknown, schema?: Schema): ActionDetail
   return out
 }
 
+
+const plain = (v: unknown): string | null =>
+  (typeof v === 'string' && v.trim() && v.length <= 80) || typeof v === 'number' ? String(v).trim() : null
+
+/**
+ * What the call acts on, in a few words, from the arguments calls usually
+ * carry: a repository and an issue (`almyty-inc/northwind-shop-demo#1`), a
+ * recipient or channel, else a short title or name. Null when none.
+ */
+export function callTarget(payload: unknown): { word: 'on' | 'to' | null; text: string } | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
+  const args = argumentsOf(payload as Record<string, any>) as Record<string, any>
+  const flat: Record<string, unknown> = { ...args }
+  // Arguments grouped as { path, query, body } read as one set.
+  for (const group of ['path', 'query', 'body']) {
+    if (isPlainObject(args[group])) for (const [k, v] of Object.entries(args[group])) if (!(k in flat)) flat[k] = v
+  }
+  const owner = plain(flat.owner)
+  const repo = plain(flat.repo) ?? plain(flat.repository)
+  const number = plain(flat.issue_number) ?? plain(flat.pull_number) ?? plain(flat.number)
+  if (repo) {
+    const where = owner && !repo.includes('/') ? `${owner}/${repo}` : repo
+    return { word: 'on', text: number ? `${where}#${number}` : where }
+  }
+  for (const key of ['to', 'email', 'recipient', 'channel', 'phone']) {
+    const v = plain(flat[key])
+    if (v) return { word: 'to', text: v }
+  }
+  for (const key of ['title', 'subject', 'name', 'summary']) {
+    const v = plain(flat[key])
+    if (v) return { word: null, text: v }
+  }
+  return null
+}
+
+/** The call in one line for a list: its tool and what it acts on, "Create comment on almyty-inc/northwind-shop-demo#1". */
+export function callTitle(payload: unknown): string | null {
+  const tool = payload && typeof payload === 'object' && typeof (payload as any).tool === 'string' ? ((payload as any).tool as string).trim() : ''
+  if (!tool) return null
+  const target = callTarget(payload)
+  if (!target) return tool
+  return target.word ? `${tool} ${target.word} ${target.text}` : `${tool}: ${target.text}`
+}
 /** Who a step waits for, in words: one of them, or how many more. */
 function approverWords(role: string, remaining: number): string {
   const one: Record<string, string> = {

@@ -363,7 +363,7 @@ describe('PriceFeedService', () => {
       expect(service.lookup('', 'gpt-4o')).toBeNull();
     });
 
-    it('prices Ollama Cloud models as unknown, never zero; only a server someone runs is free', async () => {
+    it('prices an Ollama Cloud model its published list does not name as unknown, never zero; only a server someone runs is free', async () => {
       await service.refresh();
       expect(service.lookup('ollama', 'deepseek-v4-flash:0731', { selfHosted: false })).toBeNull();
       expect(service.lookup('ollama', 'llama3.2', { selfHosted: true })).toMatchObject({ inPerMTok: 0, outPerMTok: 0, source: 'native' });
@@ -388,6 +388,30 @@ describe('PriceFeedService', () => {
       expect(own.pricingSource).toBe('native');
       // The provider was read for its host; the save writes the card alone.
       for (const [row] of modelRepository.save.mock.calls) expect((row as any).provider).toBeUndefined();
+    });
+
+    it('prices Ollama Cloud models from its own published list, in USD, matching tagged ids by name', async () => {
+      await service.refresh();
+      expect(service.lookup('ollama', 'kimi-k3.1-pro', { selfHosted: false })).toMatchObject({ inPerMTok: 2, outPerMTok: 10, currency: 'USD', source: 'vendor_list' });
+      // A build tag and a -cloud suffix name the same model.
+      expect(service.lookup('ollama', 'deepseek-v4.1-flash:1214', { selfHosted: false })).toMatchObject({ inPerMTok: 0.3, outPerMTok: 1.2, source: 'vendor_list' });
+      expect(service.lookup('ollama', 'nemotron-3-ultra-cloud', { selfHosted: false })).toMatchObject({ inPerMTok: 0.1, outPerMTok: 3 });
+      for (const id of ['mistral-large-4', 'ergo', 'muse-spark-open']) {
+        expect(service.lookup('ollama', id, { selfHosted: false })?.source).toBe('vendor_list');
+      }
+      // A size tag is part of the name when the list prices sizes apart.
+      expect(service.lookup('ollama', 'gpt-oss:20b', { selfHosted: false })).toMatchObject({ inPerMTok: 0.07, outPerMTok: 0.3 });
+      expect(service.lookup('ollama', 'gpt-oss:120b-cloud', { selfHosted: false })).toMatchObject({ inPerMTok: 0.15, outPerMTok: 0.6 });
+      expect(service.lookup('ollama', 'gpt-oss', { selfHosted: false })).toBeNull();
+      // The same model on a server someone runs is free.
+      expect(service.lookup('ollama', 'kimi-k3.1-pro', { selfHosted: true })).toMatchObject({ inPerMTok: 0, outPerMTok: 0, source: 'native' });
+
+      const cloud = makeRow({ id: 'cloud', providerType: 'ollama', vendorModelId: 'deepseek-v4.1-flash:1214' });
+      (cloud as any).provider = Object.assign(new LlmProvider(), { type: LlmProviderType.OLLAMA, configuration: { apiUrl: 'https://ollama.com' } });
+      modelRepository.find.mockResolvedValue([cloud]);
+      await service.applyToCatalog();
+      expect(cloud.pricing).toEqual({ inPerMTok: 0.3, outPerMTok: 1.2, currency: 'USD' });
+      expect(cloud.pricingSource).toBe('vendor_list');
     });
 
     it('ensureFresh fetches when empty or a day old, and not when fresh', async () => {

@@ -20,6 +20,16 @@ export interface PairRow {
   value: string
 }
 
+export const RULE_KINDS = ['field', 'header'] as const
+export type RuleKind = (typeof RULE_KINDS)[number]
+
+/** One rule: a body field (path like action or issue.state) or a header, and the values it may hold, separated by commas. */
+export interface RuleRow {
+  kind: RuleKind
+  name: string
+  values: string
+}
+
 export interface StepForm {
   on: boolean
   operation: string
@@ -45,6 +55,9 @@ export interface CustomPushForm {
   renew: { on: boolean; everyMinutes: string; beforeExpiryMinutes: string; stopPrevious: boolean }
   stop: StepForm
   changes: StepForm & { itemsPath: string; cursorPath: string; nextPagePath: string; resetOnStatus: string; item: PairRow[] }
+  /** What builds the spec's rules: a body field or a header holding one of some values. */
+  checks: RuleRow[]
+  ignore: RuleRow[]
   summary: string
 }
 
@@ -69,6 +82,8 @@ export function emptyCustomForm(): CustomPushForm {
     renew: { on: false, everyMinutes: '', beforeExpiryMinutes: '', stopPrevious: false },
     stop: step(),
     changes: { ...step(), itemsPath: '', cursorPath: '', nextPagePath: '', resetOnStatus: '', item: [{ name: 'id', value: 'id' }] },
+    checks: [],
+    ignore: [],
     summary: '{{name}}: something changed',
   }
 }
@@ -96,6 +111,20 @@ export function argsFromRows(rows: ArgRow[]): Record<string, any> {
 
 function pairs(rows: PairRow[]): Record<string, string> {
   return Object.fromEntries(rows.filter((r) => r.name.trim() && r.value.trim()).map((r) => [r.name.trim(), r.value.trim()]))
+}
+
+/** Rule rows as the spec's rules; blank rows are skipped, a name without values is an error in words. */
+export function rulesFromRows(rows: RuleRow[]): Array<{ header?: string; field?: string; oneOf: string[] }> | string {
+  const out: Array<{ header?: string; field?: string; oneOf: string[] }> = []
+  for (const row of rows) {
+    const name = row.name.trim()
+    const oneOf = row.values.split(',').map((v) => v.trim()).filter(Boolean)
+    if (!name && !oneOf.length) continue
+    if (!name) return `Name the ${row.kind === 'field' ? 'body field' : 'header'} for the values ${oneOf.join(', ')}.`
+    if (!oneOf.length) return `Say which values ${name} may hold, separated by commas.`
+    out.push(row.kind === 'field' ? { field: name, oneOf } : { header: name, oneOf })
+  }
+  return out
 }
 
 function positive(text: string): number | null {
@@ -133,6 +162,12 @@ export function specFromCustomForm(f: CustomPushForm): { spec?: Record<string, a
     }
   }
   const spec: Record<string, any> = { verification, summary: f.summary.trim() || '{{name}}: something changed' }
+  const checks = rulesFromRows(f.checks)
+  if (typeof checks === 'string') return { error: checks }
+  const ignore = rulesFromRows(f.ignore)
+  if (typeof ignore === 'string') return { error: ignore }
+  if (checks.length) spec.checks = checks
+  if (ignore.length) spec.ignore = ignore
 
   const call = (s: StepForm, what: string) => {
     if (!s.operation) throw new Error(`Choose the tool for ${what}.`)

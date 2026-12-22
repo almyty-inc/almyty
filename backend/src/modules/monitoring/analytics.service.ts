@@ -22,6 +22,19 @@ import {
   inViewerScopeTool,
 } from './private-rows';
 
+/**
+ * Who made a logged request, for the request log's Client column: the MCP
+ * client's own name and version when it gave them (a modern request names
+ * itself in `_meta`, a legacy one only on `initialize`), else the
+ * User-Agent the request carried, else null.
+ */
+export function clientOfRequestLog(log: Pick<RequestLog, 'metadata' | 'userAgent'>): string | null {
+  const mcp = (log.metadata as any)?.mcp;
+  const name = typeof mcp?.clientName === 'string' && mcp.clientName !== 'unknown' ? mcp.clientName : null;
+  if (name) return typeof mcp.clientVersion === 'string' && mcp.clientVersion ? `${name} ${mcp.clientVersion}` : name;
+  return log.userAgent ? log.userAgent.slice(0, 200) : null;
+}
+
 export interface RequestLogQuery {
   organizationId: string;
   page: number;
@@ -275,6 +288,7 @@ export class AnalyticsService {
         // for a tools/call, which tool. Null for every other protocol.
         mcpMethod: (log.metadata as any)?.mcp?.method ?? null,
         mcpTool: (log.metadata as any)?.mcp?.tool ?? null,
+        client: clientOfRequestLog(log),
         gatewayId: log.gatewayId,
         toolId: log.toolId,
         userId: log.userId,

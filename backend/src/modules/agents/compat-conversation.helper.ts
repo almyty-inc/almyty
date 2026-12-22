@@ -191,19 +191,40 @@ export interface UnsupportedField {
   message: string;
 }
 
-const AGENT_RUNS_ITS_OWN_TOOLS =
-  'An almyty agent runs its own tools and returns the finished answer, so there is no turn at which one ' +
-  'could be handed back to you. Give the agent the tools instead.';
+/**
+ * The response header that says how many client-declared tools a request
+ * carried and this endpoint ignored. A coding harness (Claude Code, OpenCode,
+ * Pi) sends its own tools with every request; pointed at an almyty agent,
+ * the agent runs its own tools instead, so the harness's are set aside and
+ * this header says so. Never a tool call back for one of them.
+ */
+export const CLIENT_TOOLS_IGNORED_HEADER = 'x-almyty-client-tools-ignored';
+
+/**
+ * How many client-declared tools (and legacy functions) the request carried.
+ * They are ignored: an almyty agent runs its own tools and returns the
+ * finished answer, so there is no turn at which one could be handed back.
+ */
+export function clientToolsIgnored(body: any): number {
+  if (!body || typeof body !== 'object') return 0;
+  const tools = Array.isArray(body.tools) ? body.tools.length : 0;
+  const functions = Array.isArray(body.functions) ? body.functions.length : 0;
+  return tools + functions;
+}
 
 /**
  * The OpenAI request fields this endpoint cannot honour, refused by name.
  *
- * The sibling Anthropic route already settled the principle for client-declared
- * tools: accepting a field and returning a normal-looking answer leaves a caller
- * with a silent behaviour change and nothing to debug, which is worse than a
- * refusal that says which field and why. Everything listed here changes either
- * the answer or the response shape in a way the caller cannot detect, so it is
- * refused rather than dropped.
+ * Client-declared tools are not among them: a coding harness sends its own
+ * tools on every request, and refusing them made an almyty agent unusable
+ * from one. They are ignored instead (with `tools`, `functions`,
+ * `tool_choice`, `function_call` and `parallel_tool_calls`), and the
+ * response says how many through CLIENT_TOOLS_IGNORED_HEADER. Reasoning
+ * knobs (`reasoning_effort`, `reasoning`) are ignored too: which model runs
+ * each step, and how, is decided by the agent.
+ *
+ * What stays refused changes the answer or the response shape in a way the
+ * caller could not detect, so it is refused rather than dropped.
  *
  * `temperature` and `max_tokens` are deliberately absent: those are honoured,
  * via `withSamplingOverrides`. So are the OpenAI defaults a client library sends
@@ -212,25 +233,6 @@ const AGENT_RUNS_ITS_OWN_TOOLS =
  */
 export function unsupportedOpenAIField(body: any): UnsupportedField | null {
   if (!body || typeof body !== 'object') return null;
-
-  if (Array.isArray(body.tools) && body.tools.length > 0) {
-    return { param: 'tools', message: `This endpoint does not take client-declared tools. ${AGENT_RUNS_ITS_OWN_TOOLS}` };
-  }
-  if (Array.isArray(body.functions) && body.functions.length > 0) {
-    return { param: 'functions', message: `This endpoint does not take client-declared functions. ${AGENT_RUNS_ITS_OWN_TOOLS}` };
-  }
-  if (body.tool_choice !== undefined && body.tool_choice !== 'none') {
-    return {
-      param: 'tool_choice',
-      message: `This endpoint does not take a client tool_choice. ${AGENT_RUNS_ITS_OWN_TOOLS}`,
-    };
-  }
-  if (body.function_call !== undefined && body.function_call !== 'none') {
-    return {
-      param: 'function_call',
-      message: `This endpoint does not take a client function_call. ${AGENT_RUNS_ITS_OWN_TOOLS}`,
-    };
-  }
 
   if (body.response_format !== undefined) {
     const type = body.response_format?.type;
@@ -290,24 +292,19 @@ export function unsupportedOpenAIField(body: any): UnsupportedField | null {
  * The Anthropic Messages request fields this endpoint cannot honour, refused
  * by name for the same reason as unsupportedOpenAIField: accepted and
  * dropped, each would hand the caller a different answer than it asked for
- * with nothing to debug. The translator carried `top_p` and `stop_sequences`
- * out of the request and nothing read them; `top_k` and `thinking` it
- * dropped on the spot.
+ * with nothing to debug.
  *
- * `max_tokens`, `temperature` and `system` are honoured. `metadata`,
- * `tool_choice: {type: "none"}` and `thinking: {type: "disabled"}` change
- * nothing and are accepted. The Anthropic SDK sends no sampling defaults of
- * its own, so any `top_p` or `top_k` present was asked for.
+ * `max_tokens`, `temperature` and `system` are honoured. `metadata` changes
+ * nothing and is accepted. Client-declared `tools` and `tool_choice` are
+ * ignored (the agent runs its own tools; CLIENT_TOOLS_IGNORED_HEADER says how
+ * many were set aside), and so is `thinking`: Claude Code sends it on every
+ * request, and which model runs each step, and how, is the agent's to decide.
+ * The Anthropic SDK sends no sampling defaults of its own, so any `top_p` or
+ * `top_k` present was asked for.
  */
 export function unsupportedAnthropicField(body: any): UnsupportedField | null {
   if (!body || typeof body !== 'object') return null;
 
-  if (Array.isArray(body.tools) && body.tools.length > 0) {
-    return { param: 'tools', message: `This endpoint does not take client-declared tools. ${AGENT_RUNS_ITS_OWN_TOOLS}` };
-  }
-  if (body.tool_choice !== undefined && body.tool_choice !== null && body.tool_choice?.type !== 'none') {
-    return { param: 'tool_choice', message: `This endpoint does not take a client tool_choice. ${AGENT_RUNS_ITS_OWN_TOOLS}` };
-  }
   if (body.top_p !== undefined && body.top_p !== null) {
     return {
       param: 'top_p',
@@ -319,12 +316,6 @@ export function unsupportedAnthropicField(body: any): UnsupportedField | null {
   }
   if (Array.isArray(body.stop_sequences) && body.stop_sequences.length > 0) {
     return { param: 'stop_sequences', message: 'stop_sequences are not supported by this endpoint. The agent returns its run output whole.' };
-  }
-  if (body.thinking !== undefined && body.thinking !== null && body.thinking?.type !== 'disabled') {
-    return {
-      param: 'thinking',
-      message: 'Extended thinking is not configurable per request. Which model runs each step, and how, is decided by the agent.',
-    };
   }
   return null;
 }

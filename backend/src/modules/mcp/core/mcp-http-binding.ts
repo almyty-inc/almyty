@@ -75,7 +75,15 @@ function idOf(body: unknown): string | number | null {
   return null;
 }
 
-/** 403 for an `Origin` this server does not serve, else null. */
+/** The environment variable that allows another browser origin to call MCP. */
+export const MCP_ALLOWED_ORIGINS_ENV = 'MCP_ALLOWED_ORIGINS';
+
+/**
+ * 403 for an `Origin` this server does not serve, else null. The answer
+ * names the variable that would allow the origin, and the origin it read,
+ * so an operator can fix a refused web client from the response alone. It
+ * does not widen what is allowed.
+ */
 export function mcpOriginRefusal(
   req: { headers?: HeaderBag },
   allowed: ReadonlySet<string> = mcpAllowedOrigins(),
@@ -89,7 +97,11 @@ export function mcpOriginRefusal(
     body: {
       jsonrpc: '2.0',
       id: null as any,
-      error: { code: JsonRpcErrorCode.INVALID_REQUEST, message: 'Forbidden: Origin not allowed' },
+      error: {
+        code: JsonRpcErrorCode.INVALID_REQUEST,
+        message: `Forbidden: Origin not allowed. To allow it, add the origin to ${MCP_ALLOWED_ORIGINS_ENV} on the server.`,
+        data: { origin: (origin ?? raw).slice(0, 256), allowWith: MCP_ALLOWED_ORIGINS_ENV },
+      },
     },
   };
 }
@@ -336,10 +348,27 @@ export interface McpRequestRecord {
   outcome?: 'ok' | 'error' | 'tool_error' | 'refused' | 'notification';
 }
 
-function methodOf(body: unknown): string {
+/**
+ * What the request log's Call column says for a request that carried no
+ * JSON-RPC: the HTTP housekeeping every Streamable HTTP client does. A
+ * client opens a GET stream (this server has none, 405), ends its session
+ * with a DELETE (there is none to end, 405) and a browser sends a CORS
+ * preflight. None of them is malformed, so none is logged as one.
+ */
+const HOUSEKEEPING_LABELS: Record<string, string> = {
+  GET: 'GET (no stream)',
+  DELETE: 'session end',
+  OPTIONS: 'preflight',
+  HEAD: 'HEAD',
+};
+
+function methodOf(body: unknown, httpMethod?: string): string {
+  const verb = typeof httpMethod === 'string' ? httpMethod.toUpperCase() : 'POST';
+  if (verb !== 'POST') return HOUSEKEEPING_LABELS[verb] ?? verb.slice(0, 16);
   if (Array.isArray(body)) return 'batch';
   const method = body && typeof body === 'object' ? (body as any).method : undefined;
-  return typeof method === 'string' ? method.slice(0, 64) : 'invalid';
+  // A POST whose body names no method: not JSON-RPC at all.
+  return typeof method === 'string' ? method.slice(0, 64) : 'not JSON-RPC';
 }
 
 /**
@@ -377,7 +406,7 @@ export function recordMcpRequest(req: unknown, ctx: McpCallContext | null, body:
   const record: McpRequestRecord = {
     protocolVersion: ctx?.version ?? 'refused',
     era: ctx?.era ?? 'refused',
-    method: methodOf(body),
+    method: methodOf(body, (req as { method?: string } | null)?.method),
     ...(mcpToolNameOf(body) ? { tool: mcpToolNameOf(body) } : {}),
     clientName: typeof clientInfo?.name === 'string' ? clientInfo.name.slice(0, 128) : 'unknown',
     clientVersion: typeof clientInfo?.version === 'string' ? clientInfo.version.slice(0, 64) : null,

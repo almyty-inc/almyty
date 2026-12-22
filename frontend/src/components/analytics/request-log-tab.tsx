@@ -6,7 +6,9 @@ import { Button } from '@/components/ui/button'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { ProtocolBadge } from '@/components/ui/protocol-badge'
 import { QueryError } from '@/components/ui/query-error'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { analyticsApi } from '@/lib/api'
+import { gatewaysQuery } from '@/lib/list-queries'
 import { cn, formatDateTime } from '@/lib/utils'
 import { useOrganizationStore } from '@/store/organization'
 import type { RequestLog } from '@/types'
@@ -14,10 +16,30 @@ import type { RequestLog } from '@/types'
 import { TABLE_HEAD_CLASS as TH, statusColors } from './constants'
 import { formatMs } from './format'
 
-export function RequestLogTab() {
+const ALL_GATEWAYS = 'all'
+const GATEWAY_POLL_MS = 15_000
+
+interface RequestLogTabProps {
+  /**
+   * Show one gateway's requests only, as the gateway page's Events tab does.
+   * The gateway filter is then fixed, and the Path and Protocol columns,
+   * the same on every row, are left out.
+   */
+  gatewayId?: string
+}
+
+export function RequestLogTab({ gatewayId: fixedGatewayId }: RequestLogTabProps = {}) {
   const { currentOrganization } = useOrganizationStore()
   const [logPage, setLogPage] = useState(1)
   const [statusFilter, setStatusFilter] = useState('')
+  const [gatewayFilter, setGatewayFilter] = useState(ALL_GATEWAYS)
+  const gatewayId = fixedGatewayId ?? (gatewayFilter === ALL_GATEWAYS ? '' : gatewayFilter)
+  const oneGateway = !!fixedGatewayId
+
+  const { data: gateways } = useQuery({
+    ...gatewaysQuery(currentOrganization?.id),
+    enabled: !!currentOrganization && !oneGateway,
+  })
 
   const {
     data: requestLogs,
@@ -26,18 +48,21 @@ export function RequestLogTab() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ['analytics-requests', currentOrganization?.id, logPage, statusFilter],
+    queryKey: ['analytics-requests', currentOrganization?.id, logPage, statusFilter, gatewayId],
     queryFn: async () => {
       const params: Record<string, string> = { page: String(logPage), limit: '25' }
       if (statusFilter) params.status = statusFilter
+      if (gatewayId) params.gatewayId = gatewayId
       return analyticsApi.getRequestLogs(params)
     },
     enabled: !!currentOrganization,
+    // On a gateway page the log is watched while a client is connected.
+    refetchInterval: oneGateway ? GATEWAY_POLL_MS : false,
   })
 
   return (
     <div>
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <span className="text-xs text-muted-foreground">Filter:</span>
         <div className="flex gap-1">
           {[
@@ -58,6 +83,27 @@ export function RequestLogTab() {
             </Button>
           ))}
         </div>
+        {!oneGateway && (
+          <Select
+            value={gatewayFilter}
+            onValueChange={(v) => {
+              setGatewayFilter(v)
+              setLogPage(1)
+            }}
+          >
+            <SelectTrigger className="h-9 w-56" aria-label="Gateway">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_GATEWAYS}>All gateways</SelectItem>
+              {(gateways?.items ?? []).map((g: { id: string; name: string }) => (
+                <SelectItem key={g.id} value={g.id}>
+                  {g.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
       </div>
 
       {loadingLogs ? (
@@ -77,11 +123,12 @@ export function RequestLogTab() {
                 <tr className="border-b text-left bg-muted">
                   <th className={TH}>Time</th>
                   <th className={TH}>Method</th>
-                  <th className={TH}>Path</th>
+                  {!oneGateway && <th className={TH}>Path</th>}
                   <th className={TH}>Call</th>
                   <th className={TH}>Status</th>
                   <th className={`${TH} text-right`}>Duration</th>
-                  <th className={TH}>Protocol</th>
+                  {!oneGateway && <th className={TH}>Protocol</th>}
+                  <th className={TH}>Client</th>
                   <th className={TH}>IP</th>
                 </tr>
               </thead>
@@ -92,9 +139,11 @@ export function RequestLogTab() {
                       {formatDateTime(log.timestamp)}
                     </td>
                     <td className="px-4 py-3 font-mono font-medium">{log.method}</td>
-                    <td className="px-4 py-3 font-mono text-muted-foreground max-w-[300px] truncate">
-                      {log.path}
-                    </td>
+                    {!oneGateway && (
+                      <td className="px-4 py-3 font-mono text-muted-foreground max-w-[300px] truncate">
+                        {log.path}
+                      </td>
+                    )}
                     <td className="px-4 py-3" data-testid="mcp-call">
                       {log.mcpMethod ? (
                         <div className="min-w-0">
@@ -115,12 +164,21 @@ export function RequestLogTab() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right text-muted-foreground">{formatMs(log.responseTime)}</td>
-                    <td className="px-4 py-3">
-                      {log.protocol ? (
-                        <ProtocolBadge protocol={log.protocol} className="text-[10px] px-1.5 py-0" />
-                      ) : (
-                        <span className="text-muted-foreground">--</span>
-                      )}
+                    {!oneGateway && (
+                      <td className="px-4 py-3">
+                        {log.protocol ? (
+                          <ProtocolBadge protocol={log.protocol} className="text-[10px] px-1.5 py-0" />
+                        ) : (
+                          <span className="text-muted-foreground">--</span>
+                        )}
+                      </td>
+                    )}
+                    <td
+                      className="px-4 py-3 text-muted-foreground max-w-[200px] truncate"
+                      title={log.client ?? undefined}
+                      data-testid="request-client"
+                    >
+                      {log.client || '--'}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground font-mono">{log.ipAddress || '--'}</td>
                   </tr>
@@ -150,9 +208,13 @@ export function RequestLogTab() {
       ) : (
         <div className="text-center py-12">
           <Globe className="h-10 w-10 text-muted-foreground mx-auto mb-3" />
-          <p className="text-sm font-medium text-muted-foreground">No request logs yet</p>
+          <p className="text-sm font-medium text-muted-foreground">
+            {oneGateway ? 'No requests to this gateway yet' : 'No request logs yet'}
+          </p>
           <p className="text-xs text-muted-foreground mt-1">
-            Logs are recorded automatically as API requests come in.
+            {oneGateway
+              ? 'Every call a client makes to this gateway is listed here, newest first.'
+              : 'Logs are recorded automatically as API requests come in.'}
           </p>
         </div>
       )}

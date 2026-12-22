@@ -209,6 +209,31 @@ describe('push wakes on the always-on page', () => {
     expect(input.secret).toBeUndefined()
   })
 
+  it('a custom service can wake only for some events: a body field rule is edited in the form', async () => {
+    renderSection()
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a service' }))
+    await userEvent.click(screen.getByLabelText('Watch'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Another service that pushes changes' }))
+    await userEvent.type(screen.getByLabelText('Signing key'), 'whsec_123')
+    const checks = screen.getByTestId('custom-push-checks')
+    await userEvent.click(within(checks).getByRole('button', { name: 'Add rule' }))
+    await userEvent.type(within(checks).getByLabelText('Only wake when 1 name'), 'action')
+    await userEvent.type(within(checks).getByLabelText('Only wake when 1 values'), 'opened, reopened')
+    await userEvent.click(within(checks).getByRole('button', { name: 'Add rule' }))
+    await userEvent.click(within(checks).getByLabelText('Only wake when 2 kind'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Header' }))
+    await userEvent.type(within(checks).getByLabelText('Only wake when 2 name'), 'X-GitHub-Event')
+    await userEvent.type(within(checks).getByLabelText('Only wake when 2 values'), 'issues')
+    await userEvent.click(screen.getByRole('button', { name: 'Save and subscribe' }))
+    await waitFor(() => expect(pushWakesApi.create).toHaveBeenCalled())
+    const [, input] = vi.mocked(pushWakesApi.create).mock.calls[0]
+    expect(input.spec.checks).toEqual([
+      { field: 'action', oneOf: ['opened', 'reopened'] },
+      { header: 'X-GitHub-Event', oneOf: ['issues'] },
+    ])
+    expect(input.spec).not.toHaveProperty('ignore')
+  })
+
   it('Edit as JSON starts from the form and is used instead of it', async () => {
     renderSection()
     await userEvent.click(await screen.findByRole('button', { name: 'Add a service' }))

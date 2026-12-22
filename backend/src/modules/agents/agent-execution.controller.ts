@@ -20,7 +20,7 @@ import { AgentsService } from './agents.service';
 import { AgentExecutionEngine, StreamEvent } from './agent-execution.engine';
 import { AgentRuntimeService } from './agent-runtime.service';
 import { AgentNotActive, agentIsTryable, runsOnAutonomousRuntime } from './agent-invocation';
-import { InvokeAgentDto } from './dto/invoke-agent.dto';
+import { InvokeAgentDto, autonomousInputProblem } from './dto/invoke-agent.dto';
 import { callbackUrlOf } from './run-callback.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -96,12 +96,17 @@ export class AgentExecutionController {
       // runtime (the ReAct loop) instead so the agent actually runs and can
       // reach its built-in tools (wait, ask_user, request_approval, memory).
       if (runsOnAutonomousRuntime(agent)) {
+        const problem = autonomousInputProblem(invokeDto.input);
+        if (problem) {
+          throw new HttpException({ success: false, message: problem, error: 'INVALID_INPUT' }, HttpStatus.BAD_REQUEST);
+        }
+        const source = typeof invokeDto.metadata?.source === 'string' ? invokeDto.metadata.source.slice(0, 64) : 'api';
         const run = await this.runtimeService.startRun(
           id,
           organizationId,
           userId,
           invokeDto.input,
-          { principal, ...(callbackUrl ? { callbackUrl } : {}) },
+          { principal, metadata: { source }, ...(callbackUrl ? { callbackUrl } : {}) },
         );
         return {
           success: true,

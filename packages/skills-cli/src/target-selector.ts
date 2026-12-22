@@ -30,6 +30,7 @@ import {
   AgentTarget,
   detectAgents,
   detectHomeAgents,
+  findAgentConfig,
   getDefaultTargets,
 } from './agents.js';
 import type { AlmytyConfig } from './config.js';
@@ -119,11 +120,6 @@ function dedupeBySkillsDir(targets: AgentTarget[]): AgentTarget[] {
   return out;
 }
 
-function matchAgentName(filter: string, candidate: string): boolean {
-  const norm = (s: string) => s.toLowerCase().replace(/[\s-]/g, '');
-  return norm(candidate).includes(norm(filter));
-}
-
 /**
  * Resolve targets for non-interactive paths. Returns null when the
  * caller must fall through to the interactive picker (TTY + no
@@ -186,7 +182,7 @@ export function selectInstallTargetsAuto(
     const targets: AgentTarget[] = [];
     const unmatched: string[] = [];
     for (const filter of agentFlag) {
-      const cfg = AGENT_CONFIGS.find((c) => matchAgentName(filter, c.name));
+      const cfg = findAgentConfig(filter, AGENT_CONFIGS);
       if (!cfg) {
         unmatched.push(filter);
         continue;
@@ -231,7 +227,7 @@ export function selectInstallTargetsAuto(
   if (config.agents && config.agents.length > 0) {
     const matched: AgentTarget[] = [];
     for (const filter of config.agents) {
-      const cfg = AGENT_CONFIGS.find((c) => matchAgentName(filter, c.name));
+      const cfg = findAgentConfig(filter, AGENT_CONFIGS);
       if (cfg) matched.push(projectAgentTarget(projectDir, cfg.name)!);
     }
     if (matched.length > 0) {

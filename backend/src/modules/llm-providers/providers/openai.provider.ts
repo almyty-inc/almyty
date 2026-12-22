@@ -11,6 +11,8 @@ import { toOpenAIContent } from '../content-parts';
 import { providerProfile } from '../provider-profile';
 import { customChatUrl } from './google.provider';
 import { openAiResponseFormat } from '../structured-output';
+import { replyText } from '../reply-text';
+import { providerCallTimeout } from '../call-timeout';
 
 
 /**
@@ -126,7 +128,7 @@ export async function callOpenAI(
     url: chatCompletionsUrl(provider),
     headers,
     data: openaiRequest,
-    timeout: provider.configuration.timeout || 30000,
+    timeout: providerCallTimeout(provider, request),
     // Propagate the caller's cancellation context down to the
     // socket so a disconnected client doesn't leave the provider
     // call hanging for the full 30s timeout.
@@ -172,7 +174,9 @@ export async function callOpenAI(
   return {
     message: {
       role: MessageRole.ASSISTANT,
-      content: choice.message.content,
+      // A list of chunks (Mistral) is read as its text (reply-text.ts);
+      // a tool-call turn with no text keeps its null.
+      content: choice.message.content == null ? choice.message.content : replyText(choice.message.content),
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       finishReason: choice.finish_reason,
     },
@@ -340,10 +344,12 @@ export async function callOpenAIStream(
           const delta = parsed.choices?.[0]?.delta;
           if (!delta) continue;
 
-          // Content delta
-          if (delta.content) {
-            contentAccumulator += delta.content;
-            onChunk({ content: delta.content });
+          // A delta's content can be a list of chunks (Mistral's
+          // reasoning models): only its text is the reply (reply-text.ts).
+          const piece = delta.content ? replyText(delta.content) : '';
+          if (piece) {
+            contentAccumulator += piece;
+            onChunk({ content: piece });
           }
 
           // Tool call deltas

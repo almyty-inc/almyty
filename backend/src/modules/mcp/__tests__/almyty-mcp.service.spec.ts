@@ -1029,7 +1029,8 @@ describe('AlmytyMcpService', () => {
       mockAgentsService.getAgent.mockResolvedValueOnce({ id: 'agent-2', name: 'Auto', mode: 'autonomous', status: 'active' });
       const res = await callTool('invoke_agent', { agentId: 'agent-2', input: { message: 'go' } });
       // The org's own MCP endpoint acts as its caller ('user-1' is not a user id: nobody).
-      expect(mockRuntimeService.startRun).toHaveBeenCalledWith('agent-2', 'org-1', 'user-1', { message: 'go' }, { principal: { kind: 'user', userId: null, source: 'system_gateway' } });
+      // Marked as an MCP run, as the compat routes mark theirs.
+      expect(mockRuntimeService.startRun).toHaveBeenCalledWith('agent-2', 'org-1', 'user-1', { message: 'go' }, { principal: { kind: 'user', userId: null, source: 'system_gateway' }, metadata: { source: 'mcp' } });
       expect(mockExecutionEngine.execute).not.toHaveBeenCalled();
       const parsed = parse(res);
       expect(parsed.mode).toBe('autonomous');

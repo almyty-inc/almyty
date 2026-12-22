@@ -692,6 +692,25 @@ describe('push wakes: agents on the same connection and resource share one subsc
     const two = await w.service.create(AGENT2, ORG, { spec, secret: 'k2' }, OWNER);
     expect(two.subscriptionId).not.toBe(one.subscriptionId);
   });
+
+  it('a body field check lets only the events it names wake the agent (issue opened, not labeled)', async () => {
+    const w = pushWorld({});
+    const spec = {
+      verification: { method: 'hmac', headerName: 'x-sig', algorithm: 'sha256', encoding: 'hex', signedContent: '{{body}}' },
+      checks: [{ field: 'action', oneOf: ['opened', 'reopened'] }],
+      summary: 'x',
+    };
+    const view = await w.service.create(AGENT, ORG, { spec, secret: 'k1' }, OWNER);
+    const send = (action: string) => {
+      const body = JSON.stringify({ action, issue: { number: 3 } });
+      return w.service.receive(view.subscriptionId, { headers: { 'x-sig': createHmac('sha256', 'k1').update(body).digest('hex') }, rawBody: body });
+    };
+    expect(await send('labeled')).toBe('ignored');
+    expect(await send('edited')).toBe('ignored');
+    expect(w.queue.added.filter((j) => j.name === PUSH_WAKE_CHANGES_JOB)).toHaveLength(0);
+    expect(await send('opened')).toBe('accepted');
+    expect(w.queue.added.filter((j) => j.name === PUSH_WAKE_CHANGES_JOB)).toHaveLength(1);
+  });
 });
 
 describe('push wake presets are only data', () => {

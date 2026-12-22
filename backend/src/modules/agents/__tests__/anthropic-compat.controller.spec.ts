@@ -171,21 +171,34 @@ describe('POST /v1/messages', () => {
     expect(res.text).toContain('event: message_stop');
   });
 
-  it('refuses client-declared tools, because an agent runs its own', async () => {
-    // Nothing in the execution path produces tool calls for a caller to
-    // run: a tool_call node executes inside the agent and the run returns
-    // the finished answer. Accepting these and answering normally leaves
-    // a client whose tools never fire and nothing to debug.
-    const { body: res } = await post(
+  it('accepts client-declared tools, ignores them, and says how many', async () => {
+    // Claude Code declares its own tools on every request. The agent runs
+    // its own instead; refusing made an agent unusable from a harness.
+    const res = await post(
       body({
         tools: [{ name: 'weather', description: 'look up weather', input_schema: { type: 'object', properties: {} } }],
         tool_choice: { type: 'auto' },
+        thinking: { type: 'enabled', budget_tokens: 2048 },
       }),
-    ).expect(400)
+    ).expect(200)
 
-    expect(res.error.type).toBe('invalid_request_error')
-    expect(res.error.message).toMatch(/runs its own tools/i)
-    expect(engine.execute).not.toHaveBeenCalled()
+    expect(res.headers['x-almyty-client-tools-ignored']).toBe('1')
+    expect(res.body.content[0]).toEqual({ type: 'text', text: 'hello back' })
+    expect(engine.execute).toHaveBeenCalled()
+  })
+
+  it('never hands a client that declared tools a tool_use for them', async () => {
+    execution = {
+      id: 'e6',
+      status: 'completed',
+      output: { content: 'done', toolCalls: [{ id: 'toolu_9', name: 'weather', arguments: '{}' }] },
+      totalTokens: 2,
+    }
+    const { body: res } = await post(
+      body({ tools: [{ name: 'weather', input_schema: { type: 'object', properties: {} } }] }),
+    ).expect(200)
+    expect(res.content.some((b: any) => b.type === 'tool_use')).toBe(false)
+    expect(res.stop_reason).toBe('end_turn')
   })
 
   it('returns tool_use blocks and stop_reason tool_use when the run called a tool', async () => {

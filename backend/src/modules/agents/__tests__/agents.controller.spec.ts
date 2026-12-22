@@ -409,7 +409,7 @@ describe('AgentsController', () => {
         'user-1',
         invokeDto.input,
         // The caller's own scope ('user-1' is not a user id, so: nobody).
-        { principal: userPrincipal('user-1') },
+        { principal: userPrincipal('user-1'), metadata: { source: 'api' } },
       );
       // The pipeline engine must NOT be used for autonomous agents — that path
       // returns an empty "completed" run and the agent never actually runs.

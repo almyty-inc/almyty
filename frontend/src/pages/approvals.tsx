@@ -13,6 +13,7 @@ import {
 } from '@/components/approvals/approval-inspector'
 
 import { approvalsApi } from '@/lib/api'
+import { callTitle } from '@/lib/approval-summary'
 import { cn, formatRelativeTime, pluralized } from '@/lib/utils'
 
 export { decisionMessage, isChangeSet, isUnknownOutcome } from '@/components/approvals/approval-inspector'
@@ -28,7 +29,8 @@ function requesterName(row: Pick<ApprovalRequest, 'agentId' | 'agentName'>): str
 /** What is asked, in a few words, for the queue. */
 function queueLine(row: Pick<ApprovalRequest, 'payload'>): string {
   if (isChangeSet(row)) return pluralized((row.payload!.changeSet as unknown[]).length, 'change')
-  return typeof row.payload?.tool === 'string' ? row.payload.tool : 'A tool call'
+  // The tool and what it acts on ("Create comment on almyty-inc/northwind-shop-demo#1"), not the spec's description.
+  return callTitle(row.payload) ?? 'A tool call'
 }
 
 export function ApprovalsPage() {

@@ -131,9 +131,45 @@ function labelOf(key: string): string {
 }
 
 function valueText(v: unknown, max = 160): string {
-  const s = typeof v === 'string' ? v : v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)
+  // A list of words (a memory's tags) reads as words, not a JSON array.
+  const words = Array.isArray(v) && v.every((x) => typeof x === 'string' || typeof x === 'number') ? v.join(', ') : null
+  const s = words !== null ? words : typeof v === 'string' ? v : v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)
   const line = s.replace(/\s+/g, ' ').trim()
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
+/**
+ * The memories a recall_memory call handed back, as plain text. Its answer
+ * is a numbered or dashed list, and older runs prefixed each line with the
+ * memory's tier and score ("1. [long] (score: 0.38) ..."): those are left
+ * out, so the step reads like the run's own "Recalled from memory" step.
+ * Null when the call is not recall_memory or its answer is not a list.
+ */
+export function recalledByTool(step: Step): string[] | null {
+  if (obj(step.input).tool !== 'recall_memory' || typeof step.output !== 'string') return null
+  const items: string[] = []
+  for (const raw of step.output.split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    const item = /^(?:\d+\.|-)\s+(.*)$/.exec(line)
+    if (item) {
+      items.push(item[1].replace(/^\[[^\]]*\]\s*/, '').replace(/^\(score:\s*[-\d.]+\)\s*/i, '').trim())
+    } else if (items.length) {
+      // A memory that runs over more than one line.
+      items[items.length - 1] = `${items[items.length - 1]} ${line}`
+    } else {
+      return null
+    }
+  }
+  const texts = items.filter(Boolean)
+  return texts.length ? texts : null
+}
+
+/** "Looked up in memory: pottery shop next step". */
+export function memoryLookupSummary(step: Step): string {
+  const params = obj(obj(step.input).parameters ?? obj(step.input).arguments)
+  const query = typeof params.query === 'string' ? params.query.replace(/\s+/g, ' ').trim() : ''
+  return query ? `Looked up in memory: ${query}` : 'Looked up in memory'
 }
 
 /** A tool step's tool and its inputs as label and value, ids left out. */
@@ -283,6 +319,25 @@ export function StepBody({
       )
     }
     case 'tool_call': {
+      // A memory lookup the model made reads like the run's own lookup:
+      // what it searched for and the memories, as plain sentences.
+      if (obj(step.input).tool === 'recall_memory') {
+        const texts = hideOutput ? null : recalledByTool(step)
+        return (
+          <>
+            <div className="text-sm" data-testid={`${id}-summary`}>{memoryLookupSummary(step)}</div>
+            {texts ? (
+              <ul className="mt-1 space-y-0.5 text-sm" data-testid={`${id}-memories`}>
+                {texts.map((t, i) => (
+                  <li key={i}>{t}</li>
+                ))}
+              </ul>
+            ) : (
+              !hideOutput && <StepOutputValue output={step.output} testId={`${id}-output`} />
+            )}
+          </>
+        )
+      }
       const call = toolCallOf(step)
       return (
         <>

@@ -2,6 +2,7 @@ import {
   flattenContent,
   renderConversation,
   unsupportedOpenAIField,
+  clientToolsIgnored,
   withSamplingOverrides,
 } from '../compat-conversation.helper';
 
@@ -173,11 +174,26 @@ describe('compat conversation helper', () => {
   describe('unsupportedOpenAIField — refuse by name rather than drop silently', () => {
     const base = { model: 'agent:1', messages: [{ role: 'user', content: 'hi' }] };
 
+    it('accepts client-declared tools and tool choices, which are ignored, not refused', () => {
+      // A coding harness (OpenCode, Pi) sends its own tools on every request.
+      for (const extra of [
+        { tools: [{ type: 'function', function: { name: 'f' } }] },
+        { functions: [{ name: 'f' }] },
+        { tool_choice: 'auto' },
+        { function_call: 'auto' },
+        { parallel_tool_calls: true },
+        { reasoning_effort: 'high' },
+      ]) {
+        expect(unsupportedOpenAIField({ ...base, ...(extra as any) })).toBeNull();
+      }
+    });
+
+    it('counts the client tools it ignores', () => {
+      expect(clientToolsIgnored({ ...base, tools: [{}, {}], functions: [{}] })).toBe(3);
+      expect(clientToolsIgnored(base)).toBe(0);
+    });
+
     it.each([
-      ['tools', { tools: [{ type: 'function', function: { name: 'f' } }] }],
-      ['functions', { functions: [{ name: 'f' }] }],
-      ['tool_choice', { tool_choice: 'auto' }],
-      ['function_call', { function_call: 'auto' }],
       ['response_format', { response_format: { type: 'json_object' } }],
       ['n', { n: 3 }],
       ['top_p', { top_p: 0.1 }],
