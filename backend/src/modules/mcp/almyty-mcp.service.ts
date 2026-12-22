@@ -498,7 +498,8 @@ export class AlmytyMcpService {
     if (runsOnAutonomousRuntime(agent)) {
       const run = await get(AgentRuntimeService).startRun(agent.id, orgId, userId, args.input, {
         principal,
-        ...(runMetadata ? { metadata: runMetadata } : {}),
+        // Where it came from, as the compat routes record theirs (openai_compat, anthropic_messages).
+        metadata: { ...(runMetadata ?? {}), source: 'mcp' },
       });
       return { kind: 'autonomous', run };
     }
@@ -506,7 +507,7 @@ export class AlmytyMcpService {
       agent,
       orgId,
       userId,
-      { input: args.input, variables: args.variables, metadata: args.metadata, principal },
+      { input: args.input, variables: args.variables, metadata: { ...(args.metadata ?? {}), source: 'mcp' }, principal },
     );
     return {
       kind: 'workflow',

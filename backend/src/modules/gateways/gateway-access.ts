@@ -19,6 +19,19 @@ export function normalizeGatewayAccess(scope: AccessScope | undefined | null, te
 export function hasEndpointAccessScope(gateway: EndpointScopeLike): boolean {
   return !gateway.type || ['mcp', 'utcp', 'skills'].includes(gateway.type) || (gateway.type === 'a2a' && gateway.metadata?.agentApiTarget === true);
 }
+
+/**
+ * Whether a gateway key can sign in to this gateway at all. An MCP, UTCP or
+ * Skills endpoint (or an agent's API access target) whose access is
+ * members-only -- private, team, org -- admits signed-in members only
+ * (GatewayAuthService.authenticateMember) and ignores keys; so does an open
+ * one, which admits everyone. Only an `external_protected` endpoint, a system
+ * gateway, or a gateway without endpoint access scoping checks its keys.
+ */
+export function gatewayAcceptsKeys(gateway: EndpointScopeLike & { isSystem?: boolean | null }): boolean {
+  if (!hasEndpointAccessScope(gateway) || gateway.isSystem || !gateway.accessScope) return true;
+  return gateway.accessScope === 'external_protected';
+}
 /** An external endpoint may serve only org-published content, regardless of dashboard visibility. */
 export function endpointVisibility(gateway: EndpointScopeLike): ResourceVisibility {
   const scope = hasEndpointAccessScope(gateway) ? gateway.accessScope : undefined;

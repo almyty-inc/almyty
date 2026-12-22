@@ -58,6 +58,7 @@ export class SkillRendererHelper {
     const method = this.httpMethod(tool);
     const endpoint = tool.operation?.endpoint || '';
     const isApiTool = !!tool.operation && !!tool.operation?.method && !!endpoint;
+    const viaGateway = !!(context?.orgSlug && context?.gatewaySlug && skillName);
 
     const lines: string[] = [];
 
@@ -97,13 +98,18 @@ export class SkillRendererHelper {
     lines.push(this.generateWhenToUse(tool));
     lines.push('');
 
-    // API endpoint (for API tools with operation data)
-    if (isApiTool) {
+    // API endpoint (for API tools with operation data). Not for a skill
+    // served through a gateway: it is called through the gateway (the
+    // Invocation section below), which holds the API's credentials, so the
+    // upstream address is neither needed nor something to hand out, and a
+    // raw curl to it would skip the gateway (and fail without its auth).
+    if (isApiTool && !viaGateway) {
       lines.push('## HTTP endpoint');
       lines.push('');
       lines.push(markdownFence(`${method} ${singleLine(this.fullUrl(tool), 2048)}`));
       lines.push('');
-
+    }
+    if (isApiTool) {
       // Protocol-specific guidance for non-REST APIs.
       const apiType = (tool.operation?.api as any)?.type;
       const opName = tool.operation?.name;
@@ -151,7 +157,7 @@ export class SkillRendererHelper {
     // Example
     lines.push('## Example');
     lines.push('');
-    if (isApiTool) {
+    if (isApiTool && !viaGateway) {
       lines.push(this.generateCurlExample(tool, properties, required));
     } else {
       lines.push(this.generateJsonExample(tool, properties, required));

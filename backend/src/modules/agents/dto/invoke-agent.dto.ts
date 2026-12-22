@@ -22,3 +22,22 @@ export class InvokeAgentDto {
   @MaxLength(2048)
   callbackUrl?: string;
 }
+
+/**
+ * Why an autonomous agent cannot start on this `input`, or null when it can.
+ * An autonomous run starts from a task: `input.message`, or any other field
+ * that says what to do. A missing `input` (the whole body sent as the input,
+ * `{ message }` instead of `{ input: { message } }`) failed deep in the run
+ * start with "Cannot read properties of undefined (reading 'filter')", and an
+ * empty object started a run with nothing to do.
+ */
+export function autonomousInputProblem(input: unknown): string | null {
+  const example = 'Send the task as { "input": { "message": "..." } }.';
+  if (input === undefined || input === null) return `input is required. ${example}`;
+  if (typeof input === 'string') return input.trim() ? null : `input must not be empty. ${example}`;
+  if (typeof input !== 'object' || Array.isArray(input)) return `input must be an object. ${example}`;
+  const values = Object.values(input as Record<string, unknown>).filter(
+    (v) => v !== undefined && v !== null && !(typeof v === 'string' && !v.trim()),
+  );
+  return values.length ? null : `input is empty, so the agent has no task. ${example}`;
+}

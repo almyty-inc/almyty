@@ -445,7 +445,8 @@ export class AgentRuntimeService implements OnModuleInit {
     // Persist initial user message
     const userMessage = Message.createUserMessage(
       savedConversation.id,
-      withAttachedFiles(typeof input === 'string' ? input : JSON.stringify(input), options?.attachments),
+      // ?? {}: JSON.stringify(undefined) is undefined, not a string.
+      withAttachedFiles(typeof input === 'string' ? input : JSON.stringify(input ?? {}), options?.attachments),
     );
     await this.messageRepository.save(userMessage);
 

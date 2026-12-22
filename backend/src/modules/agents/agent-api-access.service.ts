@@ -65,7 +65,8 @@ export class AgentApiAccessService {
   if (!gateway?.agentId || !gateway.metadata?.agentApiTarget) return null;
   const agent = await this.agents.findOne({ where: { id: gateway.agentId, organizationId: key.organizationId, apiGatewayId: gateway.id } });
   if (!agent) return null;
-  const wanted = ref.trim().toLowerCase();
+  // The readable id /v1/models lists carries the organization: agent:<org>/<slug>.
+  const wanted = ref.slice(ref.indexOf('/') + 1).trim().toLowerCase();
   if (wanted !== agentSlug(agent.name) && wanted !== agent.name.trim().toLowerCase()) throw new NotFoundException(`Agent not found: agent:${ref}`);
   return agent;
  }
