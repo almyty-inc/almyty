@@ -27,8 +27,14 @@ describe('GATEWAY_TYPE_FOR_CHANNEL', () => {
     expect(GATEWAY_TYPE_FOR_CHANNEL[ChannelType.A2A]).toBe(GatewayType.A2A);
   });
 
-  it('has nothing to stand up for the downloads', () => {
-    for (const type of [ChannelType.TUI, ChannelType.DESKTOP]) expect(servesOverGateway(type)).toBe(false);
+  it('has nothing to stand up for the desktop app, which opens the web chat', () => {
+    expect(servesOverGateway(ChannelType.DESKTOP)).toBe(false);
+  });
+
+  it('serves a terminal app over its own hosted chat, while a hosted chat still maps back to the web chat', () => {
+    expect(GATEWAY_TYPE_FOR_CHANNEL[ChannelType.TUI]).toBe(GatewayType.HOSTED_CHAT);
+    expect(servesOverGateway(ChannelType.TUI)).toBe(true);
+    expect(channelTypeForGatewayType(GatewayType.HOSTED_CHAT)).toBe(ChannelType.WEB);
   });
 
   it('serves every messaging platform over a gateway, and maps back', () => {
@@ -95,7 +101,12 @@ describe('checkPublish', () => {
   });
 
   it('refuses a download, which has nothing to publish, without asking about the agent', () => {
-    expect(checkPublish(ChannelType.TUI, { mode: 'workflow' }).refusals.map((r) => r.code)).toEqual(['NOT_SERVED']);
+    expect(checkPublish(ChannelType.DESKTOP, { mode: 'workflow' }).refusals.map((r) => r.code)).toEqual(['NOT_SERVED']);
+  });
+
+  it('serves a terminal app, and only for an agent that holds a conversation', () => {
+    expect(checkPublish(ChannelType.TUI, { mode: 'autonomous' }).ok).toBe(true);
+    expect(checkPublish(ChannelType.TUI, { mode: 'workflow' }).refusals.map((r) => r.code)).toEqual(['AGENT_NOT_CONVERSATIONAL']);
   });
 });
 

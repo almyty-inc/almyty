@@ -21,6 +21,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import type { AppBuild } from '../../entities/app-build.entity';
+import { ChannelType } from '../../entities/agent-channel.entity';
 import { maskChannelConfigSecrets } from '../gateways/channels/channel-config.helper';
 import { AgentChannelsService, Caller } from './agent-channels.service';
 import { AppBuildsService } from './app-builds.service';
@@ -338,6 +339,13 @@ export class AgentChannelsController {
   ) {
     await this.channels.manageableAgent(this.org(req), agentId, this.caller(req));
     const channel = await this.channels.get(this.org(req), agentId, channelId, this.caller(req));
+    // A terminal app talks to the agent as a visitor through the channel's
+    // own gateway, so building one puts the channel live, under the same
+    // checks a publish runs (a cost cap and rate limits when anyone may use
+    // it). Idempotent: a rebuild re-syncs the gateway.
+    if (channel.type === ChannelType.TUI) {
+      await this.channels.publish(this.org(req), agentId, channelId, this.caller(req));
+    }
     return {
       success: true,
       data: publicBuild(

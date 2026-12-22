@@ -256,10 +256,96 @@ describe('the model pass-through', () => {
   });
 
   it('reads usage in each protocol\'s fields', () => {
-    expect(usageOf('anthropic_messages', { usage: { input_tokens: 5, cache_read_input_tokens: 10, output_tokens: 2 } })).toEqual({ inputTokens: 15, outputTokens: 2 });
-    expect(usageOf('openai_chat', { usage: { prompt_tokens: 4, completion_tokens: 3 } })).toEqual({ inputTokens: 4, outputTokens: 3 });
-    expect(usageOfEvent('openai_responses', { type: 'response.completed', response: { usage: { input_tokens: 9, output_tokens: 1 } } })).toEqual({ inputTokens: 9, outputTokens: 1 });
+    // Cache reads and writes are counted apart from the input at the full price.
+    expect(usageOf('anthropic_messages', { usage: { input_tokens: 5, cache_read_input_tokens: 10, output_tokens: 2 } })).toEqual({ inputTokens: 5, cacheReadTokens: 10, cacheWriteTokens: 0, outputTokens: 2 });
+    expect(usageOf('openai_chat', { usage: { prompt_tokens: 4, completion_tokens: 3 } })).toEqual({ inputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 3 });
+    expect(usageOfEvent('openai_responses', { type: 'response.completed', response: { usage: { input_tokens: 9, output_tokens: 1 } } })).toEqual({ inputTokens: 9, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 1 });
     expect(upstreamBinding({ type: LlmProviderType.ANTHROPIC }, 'responses')).toBeUndefined();
     expect(upstreamBinding({ type: LlmProviderType.OPENAI }, 'responses')?.path).toBe('/responses');
+  });
+});
+
+/**
+ * A hosted-environment trial (2026-12-22): Claude Code in the pod spent
+ * through the pass-through, and the spend was neither on the run that
+ * launched it (`agentId: null`) nor priced right: Claude Code reads most of
+ * its prompt from Anthropic's cache, and every cached token was billed at
+ * the full input price.
+ */
+describe('pass-through spend: cache prices and the run it is for', () => {
+  const RUN = '77777777-7777-4777-8777-777777777777';
+  const AGENT = '88888888-8888-4888-8888-888888888888';
+  const sonnet = () =>
+    card('m-sonnet', 'p-anthropic', 'claude-sonnet-4-5', { pricing: { inPerMTok: 3, outPerMTok: 15, currency: 'USD', cacheReadPerMTok: 0.3, cacheWritePerMTok: 3.75 } } as any);
+
+  function withWorkspace(workspace: any, run: any) {
+    const providers = [provider('p-anthropic', LlmProviderType.ANTHROPIC)];
+    const cards = [sonnet()];
+    const providerRepo = { find: jest.fn(async () => providers) };
+    const modelRepo = { find: jest.fn(async () => cards) };
+    const calls = { insert: jest.fn(async () => ({ identifiers: [{ id: 'call-1' }] })) };
+    const workspaces = { findOne: jest.fn(async () => workspace) };
+    const runs = { findOne: jest.fn(async () => run) };
+    const service = new ModelPassThroughService(
+      modelRepo as any, providerRepo as any, calls as any, { withResolvedSecrets: async (p: any) => p } as any,
+      undefined, undefined, undefined, undefined, workspaces as any, runs as any,
+    );
+    return { service, calls, workspaces, runs };
+  }
+
+  const answer = { usage: { input_tokens: 1_000, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 10_000, output_tokens: 2_000 } };
+  const request = { model: 'claude-sonnet-4-5', max_tokens: 100, messages: [{ role: 'user', content: 'go' }] };
+
+  it('prices cache reads and writes at the card\'s cache prices', async () => {
+    const t = withWorkspace(null, null);
+    httpCall.mockResolvedValue({ status: 200, data: answer, headers: {} });
+    await t.service.forward(podKey, 'anthropic_messages', request, fakeReq(), fakeRes());
+    // 1k input at $3, 100k read at $0.30, 10k written at $3.75, 2k out at $15 (per million).
+    const expected = (1_000 * 3 + 100_000 * 0.3 + 10_000 * 3.75 + 2_000 * 15) / 1_000_000;
+    const row = (t.calls.insert.mock.calls[0] as any)[0];
+    expect(row.totalCost).toBeCloseTo(expected, 10);
+    // Billed all at the input price it read $0.363; at the cache prices it is $0.1005.
+    expect(row.totalCost).toBeCloseTo(0.1005, 10);
+    expect(row).toEqual(expect.objectContaining({ inputTokens: 111_000, cacheReadTokens: 100_000, cacheWriteTokens: 10_000, outputTokens: 2_000 }));
+  });
+
+  it('a card without cache prices prices cached input as input, never less', async () => {
+    const t = withWorkspace(null, null);
+    const plain = card('m-sonnet', 'p-anthropic', 'claude-sonnet-4-5');
+    const { priceOfUsage } = jest.requireActual('../model-pass-through.service');
+    const usage = { inputTokens: 1_000, cacheReadTokens: 100_000, cacheWriteTokens: 10_000, outputTokens: 2_000 };
+    expect(priceOfUsage(plain.effectivePricing(), usage)).toBeCloseTo((111_000 * 3 + 2_000 * 15) / 1_000_000, 10);
+    expect(t.calls.insert).not.toHaveBeenCalled();
+  });
+
+  it('OpenAI\'s cached prompt tokens come out of the input count', () => {
+    expect(usageOf('openai_chat', { usage: { prompt_tokens: 1_000, prompt_tokens_details: { cached_tokens: 800 }, completion_tokens: 5 } }))
+      .toEqual({ inputTokens: 200, cacheReadTokens: 800, cacheWriteTokens: 0, outputTokens: 5 });
+  });
+
+  it('records the call for the run holding a job workspace, and its agent', async () => {
+    const t = withWorkspace({ id: WS, runId: RUN, agentId: AGENT, leaseHolder: null, leaseJob: false, leaseUntil: null }, { id: RUN, agentId: AGENT });
+    httpCall.mockResolvedValue({ status: 200, data: answer, headers: {} });
+    await t.service.forward(podKey, 'anthropic_messages', request, fakeReq({ 'user-agent': 'claude-cli/2.1.3 (external, cli)' }), fakeRes());
+    expect(t.workspaces.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id: WS, organizationId: ORG } }));
+    expect(t.calls.insert).toHaveBeenCalledWith(expect.objectContaining({ runId: RUN, agentId: AGENT, client: 'Claude Code' }));
+  });
+
+  it('a persistent workspace is the run whose job holds its lease', async () => {
+    const t = withWorkspace(
+      { id: WS, runId: null, agentId: null, leaseHolder: RUN, leaseJob: true, leaseUntil: new Date(Date.now() + 60_000) },
+      { id: RUN, agentId: AGENT },
+    );
+    httpCall.mockResolvedValue({ status: 200, data: answer, headers: {} });
+    await t.service.forward(podKey, 'anthropic_messages', request, fakeReq(), fakeRes());
+    expect(t.calls.insert).toHaveBeenCalledWith(expect.objectContaining({ runId: RUN, agentId: AGENT }));
+  });
+
+  it('an expired lease, or a call nobody\'s run holds, is spend without a run', async () => {
+    const t = withWorkspace({ id: WS, runId: null, agentId: null, leaseHolder: RUN, leaseJob: true, leaseUntil: new Date(Date.now() - 1_000) }, { id: RUN, agentId: AGENT });
+    httpCall.mockResolvedValue({ status: 200, data: answer, headers: {} });
+    await t.service.forward(podKey, 'anthropic_messages', request, fakeReq(), fakeRes());
+    expect(t.calls.insert).toHaveBeenCalledWith(expect.objectContaining({ runId: null, agentId: null }));
+    expect(t.runs.findOne).not.toHaveBeenCalled();
   });
 });

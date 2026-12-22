@@ -16,6 +16,19 @@ const SERVER_SETTINGS: HostedSettings = {
 const entitlement = { enabled: false, isLoading: false }
 vi.mock('@/hooks/use-entitlement', () => ({ useEntitlement: () => entitlement }))
 vi.mock('@/lib/api', () => ({ organizationsApi: { getTeams: vi.fn().mockResolvedValue([{ id: 't1', name: 'Platform', isDefault: false }]) } }))
+// The Credentials page's list, and the services they are of (GET /credentials, GET /credentials/services).
+vi.mock('@/lib/connections-api', () => ({
+  connectionsApi: {
+    list: vi.fn().mockResolvedValue([
+      { id: 'cred-gh', name: 'GitHub token', connectorKey: 'other', connectorDisplayName: 'Other service', kind: 'tool_source', owner: 'user', health: { state: 'healthy' }, createdAt: '2026-12-01T00:00:00.000Z' },
+    ]),
+  },
+  connectorsApi: {
+    list: vi.fn().mockResolvedValue([
+      { key: 'other', kind: 'tool_source', displayName: 'Other service', connect: [{ type: 'api_key', schema: { type: 'object', properties: { apiKey: { type: 'string', title: 'Key', 'x-secret': true } } } }] },
+    ]),
+  },
+}))
 
 const saved: HostedEnvironment = {
   id: 'e1',
@@ -74,7 +87,8 @@ describe('EnvironmentForm', () => {
     await user.click(screen.getByRole('button', { name: 'Create environment' }))
     expect(submit).toHaveBeenCalledWith({
       name: 'web-app',
-      repo: { url: 'https://github.com/acme/web', ref: null },
+      repo: { url: 'https://github.com/acme/web', ref: null, connectionId: null },
+      envBindings: [],
       image: { base: 'standard' },
       setupScript: 'npm ci',
       egress: { allowHosts: ['github.com', 'registry.npmjs.org'] },
@@ -83,6 +97,60 @@ describe('EnvironmentForm', () => {
       visibility: 'private',
       teamId: null,
     })
+  })
+
+  it('picks the repository credential and sends it with the repository', async () => {
+    const user = userEvent.setup()
+    const submit = vi.fn()
+    render(<EnvironmentForm organizationId="o1" settings={SERVER_SETTINGS} submitLabel="Create environment" onSubmit={submit} />)
+    await user.type(screen.getByLabelText('Name'), 'web-app')
+    // Only a repository needs access.
+    expect(screen.queryByLabelText(/^Repository access/)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText(/^Repository$|^Repository \(optional\)/), 'https://github.com/acme/web')
+    await user.click(screen.getByRole('combobox', { name: /^Repository access/ }))
+    await user.click(await screen.findByRole('option', { name: /GitHub token/ }))
+    await user.click(screen.getByRole('button', { name: 'Create environment' }))
+    expect(submit.mock.calls[0][0].repo).toEqual({ url: 'https://github.com/acme/web', ref: null, connectionId: 'cred-gh' })
+  })
+
+  it('adds a secret variable from a credential, inline, and sends it as an env binding', async () => {
+    const user = userEvent.setup()
+    const submit = vi.fn()
+    render(<EnvironmentForm organizationId="o1" settings={SERVER_SETTINGS} submitLabel="Create environment" onSubmit={submit} />)
+    await user.type(screen.getByLabelText('Name'), 'web-app')
+    await user.click(screen.getByTestId('env-binding-add'))
+    await user.type(screen.getByLabelText('Variable'), 'gh_token')
+    expect(screen.getByLabelText('Variable')).toHaveValue('GH_TOKEN')
+    await user.click(screen.getByRole('combobox', { name: 'From credential' }))
+    await user.click(await screen.findByRole('option', { name: /GitHub token/ }))
+    await user.click(screen.getByRole('button', { name: 'Create environment' }))
+    // The field comes from the credential's service: "Other service" keeps its key in apiKey.
+    expect(submit.mock.calls[0][0].envBindings).toEqual([{ connectionId: 'cred-gh', field: 'apiKey', envVar: 'GH_TOKEN' }])
+  })
+
+  it('refuses a variable almyty sets itself, and one without a credential', async () => {
+    const user = userEvent.setup()
+    const submit = vi.fn()
+    render(<EnvironmentForm organizationId="o1" settings={SERVER_SETTINGS} submitLabel="Create environment" onSubmit={submit} />)
+    await user.type(screen.getByLabelText('Name'), 'web-app')
+    await user.click(screen.getByTestId('env-binding-add'))
+    await user.type(screen.getByLabelText('Variable'), 'ALMYTY_GIT_TOKEN')
+    await user.click(screen.getByRole('button', { name: 'Create environment' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/not ALMYTY_/)
+    await user.clear(screen.getByLabelText('Variable'))
+    await user.type(screen.getByLabelText('Variable'), 'NPM_TOKEN')
+    expect(screen.getByRole('alert')).toHaveTextContent('Pick the credential it comes from.')
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('keeps saved secret variables when saving an edit', async () => {
+    const user = userEvent.setup()
+    const submit = vi.fn()
+    const bindings = [{ connectionId: 'cred-gh', field: 'apiKey', envVar: 'GH_TOKEN' }]
+    render(<EnvironmentForm organizationId="o1" settings={SERVER_SETTINGS} initial={{ ...saved, envBindings: bindings }} submitLabel="Save" onSubmit={submit} />)
+    expect(screen.getByLabelText('Variable')).toHaveValue('GH_TOKEN')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(submit.mock.calls[0][0].envBindings).toEqual(bindings)
   })
 
   it('offers the images the install lists', async () => {

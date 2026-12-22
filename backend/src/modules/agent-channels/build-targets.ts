@@ -148,8 +148,42 @@ export const TARGET_PLATFORMS: Partial<Record<ChannelType, string[]>> = {
   [ChannelType.DESKTOP]: ['linux-x64', 'windows-x64', 'macos-arm64', 'macos-x64'],
 };
 
+/**
+ * What an unsigned terminal app meets on macOS, and how past it.
+ *
+ * Not "right-click and choose Open": that is Finder's answer for an app
+ * bundle, and a terminal program is started from a shell, where there is
+ * nothing to right-click.
+ */
+export const MACOS_TERMINAL_UNSIGNED =
+  'macOS blocks a downloaded program that is not notarised. Before the first run, people mark it executable and clear the quarantine flag in Terminal (chmod +x, then xattr -d com.apple.quarantine), or run it once, then choose Allow Anyway under System Settings > Privacy & Security and run it again.';
+
+/** A terminal app on Linux: nothing to sign, but a download is never executable. */
+export const LINUX_TERMINAL_UNSIGNED =
+  'Runs normally once it is marked executable (chmod +x). Linux does not expect signed binaries.';
+
+/**
+ * How a terminal app differs from the desktop defaults in BUILD_PLATFORMS:
+ * it is one bare executable (an .exe on Windows), never an AppImage or a
+ * zipped bundle, and what an unsigned one needs is a shell command.
+ */
+const TERMINAL_PLATFORM: Record<string, Partial<BuildPlatform>> = {
+  'linux-x64': { extension: '', unsignedConsequence: LINUX_TERMINAL_UNSIGNED },
+  'linux-arm64': { extension: '', unsignedConsequence: LINUX_TERMINAL_UNSIGNED },
+  'windows-x64': { extension: 'exe' },
+  'macos-arm64': { extension: '', unsignedConsequence: MACOS_TERMINAL_UNSIGNED },
+  'macos-x64': { extension: '', unsignedConsequence: MACOS_TERMINAL_UNSIGNED },
+};
+
+/** One platform as a target produces it, or undefined for a platform that does not exist. */
+export function platformFor(target: ChannelType | string, platformId: string): BuildPlatform | undefined {
+  const platform = BUILD_PLATFORMS[platformId];
+  if (!platform) return undefined;
+  return target === ChannelType.TUI ? { ...platform, ...(TERMINAL_PLATFORM[platformId] ?? {}) } : platform;
+}
+
 export function platformsFor(target: ChannelType | string): BuildPlatform[] {
-  return (TARGET_PLATFORMS[target as ChannelType] ?? []).map((id) => BUILD_PLATFORMS[id]);
+  return (TARGET_PLATFORMS[target as ChannelType] ?? []).map((id) => platformFor(target, id)!);
 }
 
 /**
@@ -224,16 +258,15 @@ export function describeOutcome(
   platformId: string,
   willBeSigned: boolean,
   macPackaging: MacPackaging = 'zip',
+  target: ChannelType | string = ChannelType.DESKTOP,
 ): { artifact: string; caveat: string | null } {
-  const platform = BUILD_PLATFORMS[platformId];
+  const platform = platformFor(target, platformId);
   if (!platform) return { artifact: 'Unknown platform', caveat: null };
 
-  // Only macOS has a packaging choice; everywhere else the extension is
-  // simply what that platform expects.
-  const extension = platformId.startsWith('macos-')
-    ? MAC_PACKAGING[macPackaging].extension
-    : platform.extension;
-  const artifact = `${platform.label} .${extension}`;
+  // The file is what the target produces: only a desktop app on macOS has
+  // a packaging choice, and a terminal app on unix is a bare executable.
+  const extension = artifactExtension(target, platformId, macPackaging);
+  const artifact = extension ? `${platform.label} .${extension}` : `${platform.label} executable`;
   if (platform.signing === 'none' || willBeSigned) return { artifact, caveat: null };
   return { artifact, caveat: platform.unsignedConsequence };
 }

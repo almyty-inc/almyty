@@ -12,6 +12,8 @@ import { explainError, DEFAULT_APP_URL, type ErrorContext } from './errors.js';
 import { EXIT, exitCodeForError } from './exit-codes.js';
 import { readStdin, runHeadless } from './headless.js';
 import { VERSION } from './version.js';
+import { readAppConfig } from './app-config.js';
+import { runApp } from './visitor-app.js';
 
 export { VERSION };
 
@@ -31,6 +33,14 @@ async function main(): Promise<void> {
   if (args.error) {
     console.error(args.error);
     process.exit(EXIT.USAGE);
+  }
+
+  // Built as a channel's terminal app: that one agent, as a visitor, with
+  // no almyty login (app-config.ts, visitor-app.tsx).
+  const app = readAppConfig();
+  if (app) {
+    await runApp(app, args);
+    return;
   }
   if (args.version) {
     console.log(VERSION);

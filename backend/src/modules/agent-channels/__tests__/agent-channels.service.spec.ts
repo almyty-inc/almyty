@@ -390,7 +390,7 @@ describe('AgentChannelsService', () => {
 
     it.each([
       ['a platform whose keys are missing', ChannelType.SLACK, {}, /still needs its keys/],
-      ['a download, which has nothing to publish', ChannelType.TUI, {}, /file people download/],
+      ['a download, which has nothing to publish', ChannelType.DESKTOP, {}, /file people download/],
     ])('refuses %s', async (_label, type, configuration, message) => {
       const service = build();
       const view = await service.add(ORG, 'agent-1', ME, { type, configuration });

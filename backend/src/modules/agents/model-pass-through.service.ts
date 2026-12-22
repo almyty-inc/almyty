@@ -9,7 +9,10 @@ import { AuditAction, AuditResource } from '../../entities/audit-log.entity';
 import { HostedModelCall, HostedModelCallProtocol } from '../../entities/hosted-model-call.entity';
 import { LlmProvider, LlmProviderStatus } from '../../entities/llm-provider.entity';
 import { LlmProviderType } from '../../entities/llm-provider-type';
-import { Model } from '../../entities/model.entity';
+import { Model, type ModelPricing } from '../../entities/model.entity';
+import { AgentRun } from '../../entities/agent-run.entity';
+import { Workspace } from '../../entities/workspace.entity';
+import { clientOfUserAgent } from './machine-spend';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { BudgetsService } from '../budgets/budgets.service';
 import { BudgetExceededException } from '../budgets/budget-exceeded.exception';
@@ -49,7 +52,10 @@ interface Resolved {
 }
 
 interface Usage {
+  /** Input at the full input price (cache reads and writes not included). */
   inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
   outputTokens: number;
 }
 
@@ -84,6 +90,9 @@ export class ModelPassThroughService {
     @Optional() private readonly router?: ModelRouterService,
     @Optional() private readonly auditLog?: AuditLogService,
     @Optional() private readonly settings?: HostedRunnerSettingsService,
+    // Which run a pod's call is for: the one holding its workspace.
+    @Optional() @InjectRepository(Workspace) private readonly workspaces?: Repository<Workspace>,
+    @Optional() @InjectRepository(AgentRun) private readonly runs?: Repository<AgentRun>,
   ) {}
   /** The models a pod may name (org-wide providers, and its owner's granted ones), as `/v1/models` lists them. */
   /** The organization-wide providers' models a pod may name, as `/v1/models` lists them. */
@@ -180,7 +189,7 @@ export class ModelPassThroughService {
     const onClose = () => abort.abort();
     req.on?.('close', onClose);
     let status = 0;
-    let usage: Usage = { inputTokens: 0, outputTokens: 0 };
+    let usage: Usage = emptyUsage();
     try {
       const config = { method: 'POST' as const, url, headers, data, timeout, signal: abort.signal, validateStatus: () => true };
       if (stream) {
@@ -212,20 +221,25 @@ export class ModelPassThroughService {
       req.off?.('close', onClose);
     }
     if (opts.countTokens) return;
-    await this.record(apiKey, protocol, resolved, status, stream, usage, Date.now() - started);
+    await this.record(apiKey, protocol, resolved, status, stream, usage, Date.now() - started, clientOfUserAgent(req.headers?.['user-agent']));
   }
 
   /** Spend, route and attribution for one forwarded call. Never throws. */
-  private async record(apiKey: ApiKey, protocol: HostedModelCallProtocol, r: Resolved, status: number, stream: boolean, usage: Usage, durationMs: number): Promise<void> {
+  private async record(apiKey: ApiKey, protocol: HostedModelCallProtocol, r: Resolved, status: number, stream: boolean, usage: Usage, durationMs: number, client: string | null = null): Promise<void> {
     const a = hostedAttributionOf(apiKey)!;
     const pricing = r.card.effectivePricing();
-    const amount = pricing ? (usage.inputTokens * pricing.inPerMTok + usage.outputTokens * pricing.outPerMTok) / 1_000_000 : 0;
+    const amount = priceOfUsage(pricing, usage);
     const charge: Charge = { amount, currency: normaliseCurrency(pricing?.currency) };
     const cost = usdPart(charge);
+    // Every input token the call read, cached or not, as before.
+    const inputTokens = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+    const job = await this.jobOf(apiKey.organizationId, a.workspaceId);
     try {
       await this.calls.insert({
         organizationId: apiKey.organizationId,
-        agentId: null,
+        agentId: job.agentId,
+        runId: job.runId,
+        client,
         userId: apiKey.userId ?? null,
         hostedRunnerId: a.hostedRunnerId,
         environmentId: a.environmentId,
@@ -236,8 +250,10 @@ export class ModelPassThroughService {
         protocol,
         status,
         stream,
-        inputTokens: usage.inputTokens,
+        inputTokens,
         outputTokens: usage.outputTokens,
+        cacheReadTokens: usage.cacheReadTokens,
+        cacheWriteTokens: usage.cacheWriteTokens,
         // The price per currency, never converted; totalCost is its USD
         // entry for the older reads (common/money.ts).
         totalCost: cost,
@@ -259,7 +275,7 @@ export class ModelPassThroughService {
         tried: [],
         rejected: [],
       },
-      { userId: apiKey.userId ?? undefined, cost, tokens: usage.inputTokens + usage.outputTokens },
+      { userId: apiKey.userId ?? undefined, cost, tokens: inputTokens + usage.outputTokens },
     );
     if (status > 0 && status < 300) void this.router?.recordLatency(r.card, durationMs);
     void this.auditLog
@@ -279,11 +295,44 @@ export class ModelPassThroughService {
           vendorModelId: r.card.vendorModelId,
           providerId: r.provider.id,
           status,
-          inputTokens: usage.inputTokens,
+          inputTokens,
+          cacheReadTokens: usage.cacheReadTokens,
+          cacheWriteTokens: usage.cacheWriteTokens,
           outputTokens: usage.outputTokens,
+          ...(job.runId ? { runId: job.runId, agentId: job.agentId } : {}),
         },
       } as any)
       .catch(() => undefined);
+  }
+
+  /**
+   * The run and agent a pod's call is for: the run holding the pod's
+   * workspace. A job workspace names its run; a persistent one is held by
+   * its job's top-level run while that job works in it (workspace lease).
+   * Both are the job's top-level run (RunWorkspaceService.jobOf,
+   * WorkspaceLeaseService.holderFor). Nulls when nobody's run holds it, or
+   * when it cannot be read: the call is still recorded as spend.
+   */
+  private async jobOf(organizationId: string, workspaceId: string): Promise<{ runId: string | null; agentId: string | null }> {
+    const none = { runId: null, agentId: null };
+    if (!this.workspaces || !workspaceId) return none;
+    try {
+      const ws = await this.workspaces.findOne({
+        where: { id: workspaceId, organizationId },
+        select: { id: true, runId: true, agentId: true, leaseHolder: true, leaseJob: true, leaseUntil: true },
+      });
+      if (!ws) return none;
+      const leased = ws.leaseJob && ws.leaseHolder && (!ws.leaseUntil || new Date(ws.leaseUntil).getTime() > Date.now()) ? ws.leaseHolder : null;
+      const runId = ws.runId ?? leased;
+      if (!runId) return { runId: null, agentId: ws.agentId ?? null };
+      const run = this.runs ? await this.runs.findOne({ where: { id: runId, organizationId }, select: { id: true, agentId: true } }) : null;
+      // A lease held by a workflow execution is not an agent run: no run to charge.
+      if (!run) return { runId: null, agentId: ws.agentId ?? null };
+      return { runId: run.id, agentId: run.agentId ?? ws.agentId ?? null };
+    } catch (err: any) {
+      this.logger.warn(`could not tell which run a pod's model call is for: ${err?.message ?? err}`);
+      return none;
+    }
   }
 
   private async enforceBudgets(organizationId: string): Promise<void> {
@@ -347,34 +396,58 @@ export function upstreamBinding(provider: Pick<LlmProvider, 'type'>, protocol: P
   return undefined;
 }
 
-/** Tokens a non-streamed answer reports, in each protocol's own fields. */
+/**
+ * Tokens a non-streamed answer reports, in each protocol's own fields.
+ * `inputTokens` is the input read at the full price; prompt-cache reads
+ * and writes are counted apart, so each is priced at its own rate.
+ * Anthropic reports them beside `input_tokens`; OpenAI counts cached
+ * tokens inside `prompt_tokens` / `input_tokens` and says how many.
+ */
 export function usageOf(protocol: HostedModelCallProtocol, body: any): Usage {
   const u = body?.usage ?? {};
-  if (protocol === 'openai_chat') return { inputTokens: num(u.prompt_tokens), outputTokens: num(u.completion_tokens) };
+  if (protocol === 'openai_chat') return openAiUsage(u.prompt_tokens, u.prompt_tokens_details?.cached_tokens, u.completion_tokens);
+  if (protocol === 'openai_responses') return openAiUsage(u.input_tokens, u.input_tokens_details?.cached_tokens, u.output_tokens);
   return {
-    inputTokens: num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens),
+    inputTokens: num(u.input_tokens),
+    cacheReadTokens: num(u.cache_read_input_tokens),
+    cacheWriteTokens: num(u.cache_creation_input_tokens),
     outputTokens: num(u.output_tokens),
   };
+}
+
+function openAiUsage(input: unknown, cached: unknown, output: unknown): Usage {
+  const read = Math.min(num(cached), num(input));
+  return { inputTokens: num(input) - read, cacheReadTokens: read, cacheWriteTokens: 0, outputTokens: num(output) };
 }
 
 /** The usage carried by one server-sent event of a stream, if any. */
 export function usageOfEvent(protocol: HostedModelCallProtocol, event: any): Partial<Usage> {
   if (!event || typeof event !== 'object') return {};
   if (protocol === 'anthropic_messages') {
-    if (event.type === 'message_start') {
-      const u = event.message?.usage ?? {};
-      return { inputTokens: num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens), outputTokens: num(u.output_tokens) };
-    }
+    if (event.type === 'message_start') return usageOf(protocol, event.message);
     if (event.type === 'message_delta') return { outputTokens: num(event.usage?.output_tokens) };
     return {};
   }
-  if (protocol === 'openai_chat') {
-    return event.usage ? { inputTokens: num(event.usage.prompt_tokens), outputTokens: num(event.usage.completion_tokens) } : {};
-  }
-  if (event.type === 'response.completed' && event.response?.usage) {
-    return { inputTokens: num(event.response.usage.input_tokens), outputTokens: num(event.response.usage.output_tokens) };
-  }
+  if (protocol === 'openai_chat') return event.usage ? usageOf(protocol, event) : {};
+  if (event.type === 'response.completed' && event.response?.usage) return usageOf(protocol, event.response);
   return {};
+}
+
+/**
+ * What a call cost at the card's prices: input at the input price, cache
+ * reads and writes at the card's cache prices where the price feed has
+ * them (else at the input price, never less), output at the output price.
+ */
+export function priceOfUsage(pricing: ModelPricing | null | undefined, usage: Usage): number {
+  if (!pricing) return 0;
+  const read = typeof pricing.cacheReadPerMTok === 'number' ? pricing.cacheReadPerMTok : pricing.inPerMTok;
+  const write = typeof pricing.cacheWritePerMTok === 'number' ? pricing.cacheWritePerMTok : pricing.inPerMTok;
+  return (
+    usage.inputTokens * pricing.inPerMTok +
+    usage.cacheReadTokens * read +
+    usage.cacheWriteTokens * write +
+    usage.outputTokens * pricing.outPerMTok
+  ) / 1_000_000;
 }
 
 /**
@@ -382,7 +455,7 @@ export function usageOfEvent(protocol: HostedModelCallProtocol, event: any): Par
  * usage from its events on the way. Resolves when the stream ends.
  */
 function relay(source: NodeJS.ReadableStream, res: Response, protocol: HostedModelCallProtocol, parse: boolean): Promise<Usage> {
-  const usage: Usage = { inputTokens: 0, outputTokens: 0 };
+  const usage: Usage = emptyUsage();
   let pending = '';
   return new Promise((resolve, reject) => {
     source.on('data', (chunk: Buffer | string) => {
@@ -396,9 +469,7 @@ function relay(source: NodeJS.ReadableStream, res: Response, protocol: HostedMod
         const payload = line.slice('data:'.length).trim();
         if (!payload || payload === '[DONE]') continue;
         try {
-          const found = usageOfEvent(protocol, JSON.parse(payload));
-          if (found.inputTokens !== undefined) usage.inputTokens = found.inputTokens;
-          if (found.outputTokens !== undefined) usage.outputTokens = found.outputTokens;
+          Object.assign(usage, usageOfEvent(protocol, JSON.parse(payload)));
         } catch {
           // Not JSON: forwarded all the same.
         }
@@ -410,6 +481,10 @@ function relay(source: NodeJS.ReadableStream, res: Response, protocol: HostedMod
     });
     source.on('error', (err) => reject(err));
   });
+}
+
+function emptyUsage(): Usage {
+  return { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 };
 }
 
 function num(v: unknown): number {

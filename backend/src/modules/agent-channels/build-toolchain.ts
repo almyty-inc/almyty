@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 
 /**
@@ -141,6 +142,117 @@ export const BUN_TARGETS: Record<string, string> = {
 };
 
 /**
+ * Where bun finds the runtimes it embeds in a cross-compiled executable.
+ *
+ * A compile for another platform needs that platform's bun runtime, which
+ * bun downloads on first use into BUN_INSTALL_CACHE_DIR (by default under
+ * $HOME/.bun). The API image runs on a read-only root filesystem, so that
+ * download failed with "Failed to extract executable for
+ * bun-darwin-aarch64" two seconds into every macOS build. The image now
+ * fetches every runtime we build for into this directory when it is built;
+ * a read-only cache that already holds the runtime is all bun needs.
+ */
+export const PREFETCHED_BUN_RUNTIMES_ENV = 'APP_BUILD_BUN_RUNTIMES';
+
+/**
+ * Where a build host without the prefetched runtimes lets bun download
+ * them: under the temp directory, the one place a read-only container can
+ * write, and shared between builds so a runtime is fetched once per pod.
+ */
+export function bunScratchCache(base: string = tmpdir()): string {
+  return join(base, 'almyty-bun-cache');
+}
+
+/** Whether `dir` holds bun's runtime for `bunTarget`, which bun names `<target>-v<version>`. */
+export async function hasBunRuntime(
+  dir: string,
+  bunTarget: string,
+  readdir: (path: string) => Promise<string[]> = (path) => fs.readdir(path),
+): Promise<boolean> {
+  const entries = await readdir(dir).catch(() => [] as string[]);
+  return entries.some((name) => name.startsWith(`${bunTarget}-v`));
+}
+
+/**
+ * The environment one bun compile runs with.
+ *
+ * Every directory bun might write to is named, and each is writable: the
+ * runtime cache (BUN_INSTALL_CACHE_DIR), its install root and HOME (which
+ * it falls back to for both), the temp directory, and XDG's cache. The
+ * transpiler cache is switched off rather than pointed somewhere, since a
+ * build compiles once and never reads it back.
+ */
+export function bunEnv(paths: { cacheDir: string; home: string; tmp: string }): Record<string, string> {
+  return {
+    HOME: paths.home,
+    BUN_INSTALL: join(paths.home, '.bun'),
+    BUN_INSTALL_CACHE_DIR: paths.cacheDir,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
+    XDG_CACHE_HOME: join(paths.home, '.cache'),
+    TMPDIR: paths.tmp,
+    TMP: paths.tmp,
+    TEMP: paths.tmp,
+    DO_NOT_TRACK: '1',
+  };
+}
+
+/**
+ * Set up the directories for one compile and return its environment.
+ *
+ * The prefetched runtimes when they hold this target, read-only as they
+ * are; otherwise the shared scratch cache, created on demand. HOME and the
+ * temp directory live in the build's own scratch directory, removed with it.
+ */
+export async function prepareBunEnv(
+  bunTarget: string,
+  workDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+  scratchBase: string = tmpdir(),
+): Promise<{ env: Record<string, string>; cacheDir: string; prefetched: boolean }> {
+  const prefetchedDir = env[PREFETCHED_BUN_RUNTIMES_ENV];
+  const prefetched = !!prefetchedDir && (await hasBunRuntime(prefetchedDir, bunTarget));
+  const cacheDir = prefetched ? prefetchedDir! : bunScratchCache(scratchBase);
+  if (!prefetched) await fs.mkdir(cacheDir, { recursive: true });
+
+  const home = join(workDir, 'home');
+  const tmp = join(workDir, 'tmp');
+  await fs.mkdir(home, { recursive: true });
+  await fs.mkdir(tmp, { recursive: true });
+  return { env: bunEnv({ cacheDir, home, tmp }), cacheDir, prefetched };
+}
+
+/**
+ * Why bun could not get the runtimes for `bunTargets`, or null when it can.
+ *
+ * Fine when every runtime is prefetched. Otherwise bun downloads into the
+ * scratch cache, so that has to be writable: probed with a real write,
+ * because a directory that exists on a read-only filesystem looks fine
+ * until the download fails in the middle of a build.
+ */
+export async function bunCacheProblem(
+  bunTargets: string[],
+  env: NodeJS.ProcessEnv = process.env,
+  scratchBase: string = tmpdir(),
+): Promise<string | null> {
+  const prefetchedDir = env[PREFETCHED_BUN_RUNTIMES_ENV];
+  if (prefetchedDir) {
+    const present = await Promise.all(bunTargets.map((target) => hasBunRuntime(prefetchedDir, target)));
+    if (present.every(Boolean)) return null;
+  }
+
+  const cacheDir = bunScratchCache(scratchBase);
+  const probe = join(cacheDir, `.write-probe-${process.pid}-${Date.now()}`);
+  try {
+    await fs.mkdir(cacheDir, { recursive: true });
+    await fs.writeFile(probe, '');
+    await fs.rm(probe, { force: true });
+    return null;
+  } catch (err: any) {
+    return `bun has nowhere to keep the runtimes it builds with: the temp directory is not writable (${err?.code ?? 'unknown error'}). Give the build host a writable temp directory, or prefetch the runtimes into ${PREFETCHED_BUN_RUNTIMES_ENV}.`;
+  }
+}
+
+/**
  * Whether this host can build a target at all, and what is missing.
  *
  * Checked before queueing rather than inside the job, so an operator
@@ -150,6 +262,7 @@ export const BUN_TARGETS: Record<string, string> = {
 export async function toolchainReadiness(
   target: string,
   runner: ToolchainRunner,
+  options: { bunCache?: () => Promise<string | null> } = {},
 ): Promise<{ ready: boolean; missing: string[]; reason: string | null }> {
   const tool = TOOL_FOR_TARGET[target];
   if (!tool) {
@@ -168,28 +281,93 @@ export async function toolchainReadiness(
       reason: `This deployment cannot build the ${targetLabel(target)} because ${tool} is not installed on the build host.`,
     };
   }
+
+  if (tool === 'bun') {
+    const problem = await (options.bunCache ?? (() => bunCacheProblem(Object.values(BUN_TARGETS))))();
+    if (problem) return { ready: false, missing: [], reason: problem };
+  }
   return { ready: true, missing: [], reason: null };
 }
 
 /**
- * Modules the bundler must not try to resolve.
+ * Modules the terminal client's bundle gets as an empty stand-in.
  *
- * ink imports react-devtools-core at the top of a devtools module that
- * only runs when DEV is set. Bun resolves imports statically, so it
- * fails the whole build over a dependency the artifact never loads.
- * Marking it external leaves the import in place and unreached.
+ * ink imports react-devtools-core from a devtools module it only loads
+ * when DEV=true. Bun resolves imports statically, so the build failed
+ * over a package the client never installs; marking it external let the
+ * build through and then the binary died on launch with "Cannot find
+ * package 'react-devtools-core'", because the compiled bundle resolves
+ * the external import when it loads. A stub module satisfies both: the
+ * import resolves, and the code that would use it never runs.
  */
-export const BUNDLE_EXTERNALS: readonly string[] = Object.freeze(['react-devtools-core']);
+export const BUNDLE_STUBS: readonly string[] = Object.freeze(['react-devtools-core']);
 
-/** Arguments for compiling the terminal client to a single executable. */
+/** What a stubbed module exports: enough of devtools' surface that nothing calling it throws. */
+export const STUB_MODULE_SOURCE = 'export default { initialize() {}, connectToDevTools() {} };';
+
+/**
+ * The script bun runs to compile the terminal app.
+ *
+ * The bun CLI has no way to swap a module for a stub, so the compile goes
+ * through Bun.build with a resolver plugin. Written into the build's
+ * scratch directory and run there; it takes the entry, the target and
+ * the output path as arguments and holds no customer input. `.env` and
+ * bunfig autoloading are off: the binary runs on someone else's machine,
+ * and a `.env` in whatever directory they start it from must not
+ * configure it.
+ */
+export function bunBuildScript(stubs: readonly string[] = BUNDLE_STUBS): string {
+  const filter = `^(${stubs.map((name) => name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|')})$`;
+  return `// Written by the almyty build processor. Usage: bun build.mjs <entry> <target> <outfile>
+const [entry, target, outfile] = process.argv.slice(2);
+const stubs = {
+  name: 'almyty-stubs',
+  setup(build) {
+    build.onResolve({ filter: new RegExp(${JSON.stringify(filter)}) }, (args) => ({ path: args.path, namespace: 'almyty-stub' }));
+    build.onLoad({ filter: /.*/, namespace: 'almyty-stub' }, () => ({ contents: ${JSON.stringify(STUB_MODULE_SOURCE)}, loader: 'js' }));
+  },
+};
+const result = await Bun.build({
+  entrypoints: [entry],
+  compile: { target, outfile, autoloadDotenv: false, autoloadBunfig: false },
+  plugins: [stubs],
+});
+if (!result.success) {
+  for (const log of result.logs) console.error(String(log));
+  process.exit(1);
+}
+console.log('compiled ' + target);
+`;
+}
+
+/** The file name the build script is written under, in the build's scratch directory. */
+export const BUN_BUILD_SCRIPT = 'build.mjs';
+
+/** Arguments for compiling the terminal client to a single executable through the build script. */
 export function bunCompileArgs(
+  script: string,
   entry: string,
   bunTarget: string,
   outfile: string,
 ): string[] {
-  const args = ['build', entry, '--compile', `--target=${bunTarget}`, '--outfile', outfile];
-  for (const external of BUNDLE_EXTERNALS) args.push('--external', external);
-  return args;
+  return [script, entry, bunTarget, outfile];
+}
+
+/**
+ * The entry a terminal app is compiled from: its baked configuration,
+ * then the client.
+ *
+ * Two imports in this order rather than one file, because imports are
+ * evaluated before the importing module's own code: the configuration
+ * module runs first, so the client sees it from its first line. The
+ * configuration is data serialised with JSON.stringify, which is a valid
+ * JavaScript expression; nothing from the channel is spliced in as code.
+ */
+export function appEntrySources(config: unknown, clientEntry: string): { entry: string; config: string } {
+  return {
+    config: `globalThis.__ALMYTY_APP__ = Object.freeze(${JSON.stringify(config)});\n`,
+    entry: `import './app-config.mjs';\nimport ${JSON.stringify(clientEntry)};\n`,
+  };
 }
 
 /**
