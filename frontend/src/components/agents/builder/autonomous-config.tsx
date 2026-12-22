@@ -2,7 +2,7 @@
  * AutonomousConfig: the configuration sections of an autonomous agent.
  *
  * In order: Work mode (the mode first, then the model slots it needs),
- * Personality & style, Instructions, the verifier panel when there is one,
+ * Instructions, Personality & style, the verifier panel when there is one,
  * Memory, Capabilities, Run limits and Always on. All state is owned by
  * the parent (AgentBuilderPage) and threaded via props.
  */
@@ -66,19 +66,6 @@ export function AutonomousConfig({
           written as sentences. */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Personality & style</CardTitle>
-          <CardDescription>Personality, tone and boundaries: who the agent is.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Textarea value={personality} onChange={(e) => onPersonalityChange(e.target.value)}
-            aria-label="Personality and style"
-            placeholder="You are a friendly, professional assistant. You never share personal opinions on politics or religion. You always cite your sources."
-            className="min-h-[120px] text-sm leading-6" />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
           <CardTitle className="text-base">Instructions</CardTitle>
           <CardDescription>What the agent should do: its goals, tasks and steps.</CardDescription>
         </CardHeader>
@@ -87,6 +74,19 @@ export function AutonomousConfig({
             aria-label="Instructions"
             placeholder="You are a helpful assistant that..."
             className="min-h-[200px] text-sm leading-6" />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Personality & style</CardTitle>
+          <CardDescription>Personality, tone and boundaries: who the agent is.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Textarea value={personality} onChange={(e) => onPersonalityChange(e.target.value)}
+            aria-label="Personality and style"
+            placeholder="Optional: tone and style, like 'warm, brief, no jargon'"
+            className="min-h-[120px] text-sm leading-6" />
         </CardContent>
       </Card>
 

@@ -7,6 +7,7 @@ import { ChatRequest, ChatResponse, StreamChunk, stepKindSignal } from '../dto/l
 import { callLlmProviderHttp, callLlmProviderHttpStream, llmCallOptionsFor } from './safe-request';
 import { requireModel } from '../model-errors';
 import { fileFallbackText } from '../content-parts';
+import { providerCallTimeout } from '../call-timeout';
 
 /**
  * Perplexity's Agent API.
@@ -194,7 +195,7 @@ export async function callPerplexity(
     url: `${apiUrl}/responses`,
     headers,
     data: body,
-    timeout: provider.configuration.timeout || 30000,
+    timeout: providerCallTimeout(provider, request),
     signal: request.signal,
   };
 

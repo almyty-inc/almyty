@@ -61,8 +61,8 @@ const newAgent = (name: string, model: RegExp, personality: string, instructions
   press('Autonomous'),
   { fill: { placeholder: 'Agent name' }, value: name },
   { select: { role: 'combobox', name: 'Model' }, option: model },
-  { fill: { label: 'Personality and style' }, value: personality },
   { fill: { label: 'Instructions' }, value: instructions },
+  { fill: { label: 'Personality and style' }, value: personality },
 ]
 
 const pickApiTools = (name: string, key: string): Step => ({

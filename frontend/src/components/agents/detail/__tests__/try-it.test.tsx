@@ -10,7 +10,7 @@ import { OverviewTab, isLongAnswer } from '../overview-tab'
 import type { Agent } from '@/types'
 
 vi.mock('@/store/app', () => ({ useNotifications: () => ({ success: vi.fn(), error: vi.fn() }) }))
-vi.mock('@/lib/api', () => ({ agentsApi: { invoke: vi.fn() } }))
+vi.mock('@/lib/api', () => ({ agentsApi: { invoke: vi.fn(), sendRunInput: vi.fn(), getRun: vi.fn() } }))
 vi.mock('../integration-snippets', () => ({ IntegrationSnippets: () => null }))
 vi.mock('../agent-config-panel', () => ({ AgentConfigPanel: () => null }))
 
@@ -62,6 +62,35 @@ describe('Try it', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
     expect(answer.className).not.toContain('max-h-')
     expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument()
+  })
+
+  it('shows the question a waiting run asks as the agent message and answers it in the same run', async () => {
+    const auto = { ...agent, mode: 'autonomous' } as unknown as Agent
+    vi.mocked(agentsApi.invoke).mockResolvedValue({
+      id: 'run-9', mode: 'autonomous', status: 'waiting_input',
+      steps: [{ type: 'llm_call', output: { status: 'waiting_input', question: 'Which day suits you?' } }],
+    } as any)
+    vi.mocked(agentsApi.sendRunInput).mockResolvedValue({ id: 'run-9', mode: 'autonomous', status: 'running' } as any)
+    vi.mocked(agentsApi.getRun).mockResolvedValue({ id: 'run-9', mode: 'autonomous', status: 'completed', output: 'Booked for Tuesday.' } as any)
+    renderWithProviders(<OverviewTab agent={auto} executions={[]} executionsError={null} versions={[]}
+      entityVersions={[]} auditLog={[]} webhookUrl="" setWebhookUrl={vi.fn()} />)
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(box, { target: { value: 'Book me a pottery class' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+
+    const asked = await screen.findByTestId('try-it-agent-question')
+    expect(asked).toHaveTextContent('Which day suits you?')
+    // Not the error box, and no pointer to the Runs tab.
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/Open it on the Runs tab/)).toBeNull()
+
+    fireEvent.change(box, { target: { value: 'Tuesday' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    // The resumed run is polled after a second, as Try it polls every run.
+    expect(await screen.findByText('Booked for Tuesday.', undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect(agentsApi.sendRunInput).toHaveBeenCalledWith('a-1', 'run-9', 'Tuesday')
+    expect(agentsApi.invoke).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('try-it-your-answer')).toHaveTextContent('Tuesday')
   })
 
   it('offers Show all only for a long answer', () => {

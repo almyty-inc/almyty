@@ -203,7 +203,9 @@ describe('an access key minted for one agent runs that agent only', () => {
   it('lists only its own agent', async () => {
     const { models } = openai();
     const r = await models('support-only');
-    expect(r.body.data.map((m: any) => m.id)).toEqual([`agent:${SUPPORT}`]);
+    // By id, and by its readable agent:<slug>: still only its own agent.
+    expect(r.body.data.map((m: any) => m.id)).toEqual([`agent:${SUPPORT}`, 'agent:support']);
+    expect(new Set(r.body.data.map((m: any) => m.root))).toEqual(new Set([`agent:${SUPPORT}`]));
   });
 });
 

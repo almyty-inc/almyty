@@ -64,7 +64,7 @@ import { AlwaysOnCard } from './always-on-card'
 import { AccessCard } from './access-card'
 import { AssistantMarkdown } from '@/components/hosted-chat/assistant-markdown'
 import { modelsApi } from '@/lib/models-api'
-import { invokeAndSettle, runOutcome } from '@/lib/agent-run'
+import { answerAndSettle, invokeAndSettle, runOutcome } from '@/lib/agent-run'
 import { useNavigate } from 'react-router-dom'
 import { UnverifiedNote } from './verify-step'
 import { inputSchemaOf, messageInput } from '../step-values'
@@ -178,6 +178,10 @@ export function OverviewTab({
   const [testInput, setTestInput] = useState('')
   // What was sent: shown above the answer after the box clears.
   const [testQuestion, setTestQuestion] = useState<string | null>(null)
+  // A run that stopped on a question (ask_user): the next message answers it.
+  const [testWaiting, setTestWaiting] = useState<{ runId: string } | null>(null)
+  // What the agent asked and what was answered after the first message.
+  const [testThread, setTestThread] = useState<Array<{ from: 'agent' | 'you'; text: string }>>([])
   const [testOutput, setTestOutput] = useState<string | null>(null)
   // The run Try it made, for its verdict.
   const [testRun, setTestRun] = useState<unknown>(null)
@@ -213,6 +217,20 @@ export function OverviewTab({
     }
   }
 
+  // A run settled: its answer, the question it waits on, or why there is none.
+  const showSettled = (run: any) => {
+    const outcome = runOutcome(run)
+    if (outcome.question && typeof run?.id === 'string') {
+      setTestWaiting({ runId: run.id })
+      setTestThread((turns) => [...turns, { from: 'agent', text: outcome.question as string }])
+    } else if (outcome.question) {
+      setTestError('The run is waiting for someone. Open it on the Runs tab.')
+    } else if (outcome.error) setTestError(outcome.error)
+    else setTestOutput(tryItAnswer(run, outcome.output))
+    setTestRun(run)
+    setTestInput('')
+  }
+
   const handleTest = () => {
     const message = testInput
     setTestLoading(true)
@@ -220,19 +238,26 @@ export function OverviewTab({
     setTestRun(null)
     setTestError(null)
     setOutputExpanded(false)
-    setTestQuestion(message)
-    // The message goes in the field the agent's input step declares (an
-    // agent that starts with "invoices" is given {invoices}, not {message}).
-    const input = messageInput(agent.mode === 'autonomous' ? undefined : inputSchemaOf(agent.pipeline?.nodes as any), message)
-    // An autonomous run is answered while it is still going; wait for it.
-    invokeAndSettle(agent.id, input)
-      .then((run: any) => {
-        const outcome = runOutcome(run)
-        if (outcome.error) setTestError(outcome.error)
-        else setTestOutput(tryItAnswer(run, outcome.output))
-        setTestRun(run)
-        setTestInput('')
-      })
+    let settled: Promise<any>
+    if (testWaiting) {
+      // The run asked a question: this message answers it, and the same
+      // run carries on (the Runs tab's answer endpoint).
+      setTestThread((turns) => [...turns, { from: 'you', text: message }])
+      setTestInput('')
+      const { runId } = testWaiting
+      setTestWaiting(null)
+      settled = answerAndSettle(agent.id, runId, message)
+    } else {
+      setTestQuestion(message)
+      setTestThread([])
+      // The message goes in the field the agent's input step declares (an
+      // agent that starts with "invoices" is given {invoices}, not {message}).
+      const input = messageInput(agent.mode === 'autonomous' ? undefined : inputSchemaOf(agent.pipeline?.nodes as any), message)
+      // An autonomous run is answered while it is still going; wait for it.
+      settled = invokeAndSettle(agent.id, input)
+    }
+    settled
+      .then(showSettled)
       .catch((err: unknown) => {
         const msg = getApiErrorMessage(err, 'The run failed')
         setTestError(msg)
@@ -273,7 +298,7 @@ export function OverviewTab({
                 <Textarea
                   ref={testInputRef}
                   aria-label="Message"
-                  placeholder="Type a message to test this agent..."
+                  placeholder={testWaiting ? 'Type your answer...' : 'Type a message to test this agent...'}
                   value={testInput}
                   onChange={(e) => setTestInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -303,6 +328,23 @@ export function OverviewTab({
                   <p className="whitespace-pre-wrap break-words">{testQuestion}</p>
                 </div>
               )}
+              {/* What the agent asked while the run went on, and what was answered. */}
+              {testThread.map((turn, i) =>
+                turn.from === 'agent' ? (
+                  <div key={i} data-testid="try-it-agent-question" className="bg-muted rounded-lg p-3 text-sm">
+                    <p className="mb-1 text-xs font-medium text-muted-foreground">The agent asks</p>
+                    <AssistantMarkdown>{turn.text}</AssistantMarkdown>
+                  </div>
+                ) : (
+                  <div key={i} data-testid="try-it-your-answer" className="rounded-lg border p-3 text-sm">
+                    <p className="mb-1 text-xs font-medium text-muted-foreground">You answered</p>
+                    <p className="whitespace-pre-wrap break-words">{turn.text}</p>
+                  </div>
+                ),
+              )}
+              {testWaiting && !testLoading && (
+                <p className="text-xs text-muted-foreground">The run waits for your answer. Type it above; the run carries on.</p>
+              )}
               {testError && (
                 <div role="alert" className="bg-destructive/10 text-destructive rounded-lg p-3 text-sm whitespace-pre-wrap">
                   {testError}
@@ -326,7 +368,7 @@ export function OverviewTab({
                   )}
                 </div>
               )}
-              {!testOutput && !testError && !testQuestion && (
+              {!testOutput && !testError && !testQuestion && !testThread.length && (
                 <p className="text-xs text-muted-foreground">Send a message to run this agent and see the response.</p>
               )}
             </div>

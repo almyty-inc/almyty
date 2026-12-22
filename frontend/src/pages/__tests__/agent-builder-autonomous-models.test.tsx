@@ -159,15 +159,15 @@ describe('the autonomous agent page', () => {
     if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = vi.fn()
   })
 
-  it('shows the work mode first, above personality and instructions, then memory and capabilities, and nothing in a dialog', async () => {
+  it('shows the work mode first, then instructions above personality, then memory and capabilities, and nothing in a dialog', async () => {
     openAgent({ strategy: 'single', roles: [MAIN] })
     const headings = await screen.findAllByText(/^(Personality & style|Instructions|Work mode|Memory|Capabilities|Run limits|Always on)$/, {
       selector: '.text-base',
     })
     expect(headings.map((h) => h.textContent)).toEqual([
       'Work mode',
-      'Personality & style',
       'Instructions',
+      'Personality & style',
       'Memory',
       'Capabilities',
       'Run limits',
@@ -178,6 +178,14 @@ describe('the autonomous agent page', () => {
       expect(screen.queryByText(old)).not.toBeInTheDocument()
     }
     expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('puts the instructions box before the personality box, whose placeholder is one short optional line', async () => {
+    openAgent({ strategy: 'single', roles: [MAIN] })
+    const instructions = await screen.findByLabelText('Instructions')
+    const personality = screen.getByLabelText('Personality and style')
+    expect(instructions.compareDocumentPosition(personality) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(personality).toHaveAttribute('placeholder', "Optional: tone and style, like 'warm, brief, no jargon'")
   })
 
   it('offers the five work modes in one dropdown, and says what the chosen one does', async () => {

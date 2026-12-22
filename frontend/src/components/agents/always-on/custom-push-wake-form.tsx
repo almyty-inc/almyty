@@ -17,7 +17,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Field } from '@/components/layout/form-page'
 import { VERIFY_LABELS, pushWakesApi, type PushVerifyMethod } from '@/lib/push-wakes'
-import { ARG_PARTS, type ArgPart, type ArgRow, type CustomPushForm, type PairRow, type StepForm } from './custom-push-wake'
+import { ARG_PARTS, type ArgPart, type ArgRow, type CustomPushForm, type PairRow, type RuleKind, type RuleRow, type StepForm } from './custom-push-wake'
 
 function PairRows({
   id,
@@ -51,6 +51,58 @@ function PairRows({
         <div key={i} className="flex items-center gap-2">
           <Input aria-label={`${label} ${i + 1} name`} placeholder={namePlaceholder} value={row.name} onChange={(e) => set(i, { name: e.target.value })} className="min-w-0 flex-1" />
           <Input aria-label={`${label} ${i + 1} value`} placeholder={valuePlaceholder} value={row.value} onChange={(e) => set(i, { value: e.target.value })} className="min-w-0 flex-1 font-mono text-xs" />
+          <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${label.toLowerCase()} ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}>
+            <Trash2 className="h-3 w-3" />
+          </Button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Rules on the push itself: a body field (a path like action) or a header
+ * that must hold one of some values. "Only wake when" are checks; "Never
+ * wake when" are ignored pushes.
+ */
+function RuleRows({ id, label, hint, rows, onChange }: { id: string; label: string; hint: string; rows: RuleRow[]; onChange: (rows: RuleRow[]) => void }) {
+  const set = (i: number, patch: Partial<RuleRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  return (
+    <div className="space-y-2" data-testid={id}>
+      <div className="flex items-center justify-between">
+        <Label>{label}</Label>
+        <Button type="button" variant="ghost" size="sm" onClick={() => onChange([...rows, { kind: 'field', name: '', values: '' }])}>
+          <Plus className="mr-1 h-3 w-3" />
+          Add rule
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">{hint}</p>
+      {rows.map((row, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <Select value={row.kind} onValueChange={(v) => set(i, { kind: v as RuleKind })}>
+            <SelectTrigger className="w-32" aria-label={`${label} ${i + 1} kind`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="field">Body field</SelectItem>
+              <SelectItem value="header">Header</SelectItem>
+            </SelectContent>
+          </Select>
+          <Input
+            aria-label={`${label} ${i + 1} name`}
+            placeholder={row.kind === 'field' ? 'action' : 'X-Event'}
+            value={row.name}
+            onChange={(e) => set(i, { name: e.target.value })}
+            className="min-w-0 flex-1 font-mono text-xs"
+          />
+          <span className="shrink-0 text-xs text-muted-foreground">is one of</span>
+          <Input
+            aria-label={`${label} ${i + 1} values`}
+            placeholder="opened, reopened"
+            value={row.values}
+            onChange={(e) => set(i, { values: e.target.value })}
+            className="min-w-0 flex-1 font-mono text-xs"
+          />
           <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${label.toLowerCase()} ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}>
             <Trash2 className="h-3 w-3" />
           </Button>
@@ -373,6 +425,23 @@ export function CustomPushWakeForm({
           valuePlaceholder="title"
         />
       </Step>
+
+      <div className="space-y-4 rounded-md border p-3" data-testid="custom-push-rules">
+        <RuleRows
+          id="custom-push-checks"
+          label="Only wake when"
+          hint="Every rule has to hold, or the push is acknowledged and the agent is not woken. A body field is a path into the JSON the service sends, like action or issue.state; values are separated by commas."
+          rows={form.checks}
+          onChange={(checks) => set({ checks })}
+        />
+        <RuleRows
+          id="custom-push-ignore"
+          label="Never wake when"
+          hint="A push matching any of these is acknowledged and ignored, for example a heartbeat, or a change the agent made itself."
+          rows={form.ignore}
+          onChange={(ignore) => set({ ignore })}
+        />
+      </div>
 
       <Field id="push-wake-summary" label="The line the wake shows" hint="{{count}}, {{last.field}} and {{name}} are filled in.">
         <Input id="push-wake-summary" className="font-mono text-xs" value={form.summary} onChange={(e) => set({ summary: e.target.value })} />

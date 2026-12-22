@@ -1,3 +1,4 @@
+import { replyText } from '../llm-providers/reply-text';
 import { Injectable, Logger, Inject, Optional, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -475,7 +476,7 @@ export class AgentCollaborationHelper {
     }
 
     const result = this.callModel(run, collab, p, input, limits.timeoutMs, signal, defaultRole).then((response) => ({
-      output: response?.message?.content || 'No output',
+      output: replyText(response?.message?.content) || 'No output',
       cost: response?.cost || 0,
       costs: spentCosts(response),
       tokens: response?.usage?.totalTokens || 0,
