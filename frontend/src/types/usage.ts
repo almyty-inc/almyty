@@ -452,6 +452,8 @@ export interface RequestLog {
   // MCP requests only: the JSON-RPC method, and the tool a tools/call named.
   mcpMethod?: string | null
   mcpTool?: string | null
+  // Who called: the MCP client's name and version, else the User-Agent.
+  client?: string | null
   ipAddress?: string
   timestamp: string
 }
