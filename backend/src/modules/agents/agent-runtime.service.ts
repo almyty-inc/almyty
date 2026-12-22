@@ -101,7 +101,7 @@ export const BUILT_IN_TOOLS = {
   },
   request_approval: {
     name: 'request_approval',
-    description: 'Pause execution and request human approval before proceeding. The run halts at WAITING_APPROVAL until an authorized user approves or rejects via the UI. On approval, this tool resolves with { approved: true, decided_by, decision_reason } (who approved, and their note); on rejection the run terminates as cancelled.',
+    description: 'Pause execution and request human approval before proceeding. The run halts at WAITING_APPROVAL until an authorized user approves or rejects via the UI. On approval, this tool resolves with { approved: true, decided_by, decision_reason } (who approved, and their note); on rejection the run terminates as cancelled. Not for a tool that already asks a person first on its own (listed under ASKING FIRST): call that tool directly, or the person is asked twice.',
     parameters: {
       type: 'object',
       properties: {

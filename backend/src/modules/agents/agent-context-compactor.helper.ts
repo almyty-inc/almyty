@@ -28,6 +28,152 @@ export interface CompactionConfig {
    * always-on standing thread uses 2000 (ALWAYS_ON_COMPACTION).
    */
   earlierToolResultChars?: number;
+  /**
+   * Whether a tool call changes something (a side-effecting action), for the
+   * list of actions already taken that compaction keeps (actionsTaken). Set
+   * per step by the caller from the run's tools; not part of the stored
+   * config. Absent: every call but the built-ins that only read or wait.
+   */
+  isAction?: (toolName: string, args: Record<string, any>) => boolean;
+}
+
+/**
+ * One side-effecting tool call the run already made, kept word for word
+ * when compaction folds it into the summary: a summary can lose "already
+ * posted the comment", and a trial agent then labelled the issue and
+ * drafted the comment again after its context went from 28 to 9 messages.
+ */
+export interface TakenAction {
+  tool: string;
+  /** Its key arguments, short: `owner=almyty-inc, issue_number=1, body="Thanks for…"`. */
+  args: string;
+  /** What it returned that names the result (an id, a number, a URL), when it did. */
+  result?: string;
+  failed?: boolean;
+}
+
+/** Most actions kept; the oldest go first. */
+const MAX_TAKEN_ACTIONS = 40;
+
+/** Built-ins that do not change anything outside the run. */
+const NOT_ACTIONS = new Set(['wait', 'ask_user', 'request_approval', 'recall_memory', 'store_memory', 'search_tools', 'get_tool', 'list_tools']);
+
+/**
+ * Which calls change something, from the run's tools: a tool marked
+ * read-only does not; any other tool does; a name that is not one of the
+ * tools is a built-in, and counts unless it only reads or waits.
+ */
+export function actionPredicate(tools: Array<{ name: string; sideEffect?: string | null }>): NonNullable<CompactionConfig['isAction']> {
+  const byName = new Map<string, string | null | undefined>();
+  for (const t of tools) {
+    byName.set(t.name, t.sideEffect);
+    byName.set(t.name.replace(/[^a-zA-Z0-9_-]/g, '_'), t.sideEffect);
+  }
+  return (name) => (byName.has(name) ? byName.get(name) !== 'read' : !NOT_ACTIONS.has(name) && name !== 'run_code');
+}
+
+function parseMaybeJson(value: unknown): any {
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+function shortValue(v: unknown): string {
+  const s = typeof v === 'string' ? v : String(v);
+  const one = s.replace(/\s+/g, ' ').trim();
+  const cut = one.length > 60 ? `${one.slice(0, 57)}…` : one;
+  return typeof v === 'string' && (cut !== s || /[\s,=]/.test(cut)) ? `"${cut}"` : cut;
+}
+
+/** A call's arguments as a short line: its plain values, to two levels (`body.title=…`), at most eight. */
+export function keyArguments(args: unknown): string {
+  const out: string[] = [];
+  const walk = (value: unknown, prefix: string, depth: number) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (out.length >= 8 || k.startsWith('_')) continue;
+      const name = prefix ? `${prefix}.${k}` : k;
+      if (v === null || v === undefined || v === '') continue;
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out.push(`${name}=${shortValue(v)}`);
+      else if (Array.isArray(v)) {
+        if (v.length && v.every((x) => typeof x === 'string' || typeof x === 'number')) out.push(`${name}=[${v.slice(0, 5).map(shortValue).join(', ')}${v.length > 5 ? ', …' : ''}]`);
+      } else if (depth < 2) walk(v, name, depth + 1);
+    }
+  };
+  walk(args, '', 1);
+  return out.join(', ');
+}
+
+/** What a result names it by: an id, a number, a URL, from the top level or `data`. */
+function resultName(content: unknown): { result?: string; failed?: boolean } {
+  const parsed = parseMaybeJson(content);
+  if (!parsed || typeof parsed !== 'object') {
+    const text = typeof content === 'string' ? content : '';
+    return /^\s*(error|failed)\b/i.test(text) ? { failed: true } : {};
+  }
+  const failed = parsed.success === false || (typeof parsed.error === 'string' && parsed.error.length > 0);
+  const found: string[] = [];
+  for (const at of [parsed, parsed.data, parsed.result]) {
+    if (!at || typeof at !== 'object' || Array.isArray(at)) continue;
+    for (const key of ['id', 'number', 'html_url', 'url', 'key', 'name']) {
+      const v = at[key];
+      if ((typeof v === 'string' || typeof v === 'number') && String(v).length <= 200 && !found.some((f) => f.startsWith(`${key} `))) found.push(`${key} ${v}`);
+    }
+    if (found.length) break;
+  }
+  return { ...(found.length ? { result: found.slice(0, 3).join(', ') } : {}), ...(failed ? { failed: true } : {}) };
+}
+
+/**
+ * The side-effecting tool calls in these messages, with what each returned
+ * (the tool message answering it). Messages stored before `since` (an
+ * earlier run of the thread) are left out: the list is this run's.
+ */
+export function actionsTaken(
+  messages: any[],
+  isAction: CompactionConfig['isAction'],
+  since?: Date | string,
+): TakenAction[] {
+  const from = since ? new Date(since).toISOString() : null;
+  const results = new Map<string, unknown>();
+  for (const m of messages) if (m?.role === 'tool' && m.toolCallId) results.set(String(m.toolCallId), m.content);
+  const out: TakenAction[] = [];
+  for (const m of messages) {
+    if (m?.role !== 'assistant' || !Array.isArray(m.toolCalls)) continue;
+    const at = m[MESSAGE_AT];
+    if (from && typeof at === 'string' && at < from) continue;
+    for (const call of m.toolCalls) {
+      const name = typeof call?.name === 'string' ? call.name : '';
+      if (!name) continue;
+      const rawArgs = parseMaybeJson(call.parameters ?? call.arguments ?? call.input ?? {});
+      const args = rawArgs && typeof rawArgs === 'object' ? (rawArgs as Record<string, any>) : {};
+      // A tool run through call_tool is named by the tool it runs.
+      const tool = name === 'call_tool' && typeof args.name === 'string' ? args.name : name;
+      const toolArgs = name === 'call_tool' ? parseMaybeJson(args.arguments ?? args.args ?? {}) : args;
+      const counts = isAction ? isAction(tool, toolArgs ?? {}) : !NOT_ACTIONS.has(tool) && name !== 'run_code';
+      if (!counts) continue;
+      const answer = call.id !== undefined && results.has(String(call.id)) ? results.get(String(call.id)) : call.result ?? (call.error ? `Error: ${call.error}` : undefined);
+      out.push({ tool, args: keyArguments(toolArgs), ...(answer !== undefined ? resultName(answer) : {}) });
+    }
+  }
+  return out;
+}
+
+/** The kept actions as the section the model reads, beside the summary. */
+export function takenActionsSection(actions: TakenAction[] | undefined): string {
+  if (!actions?.length) return '';
+  const lines = actions.map((a) => {
+    const outcome = a.failed ? ' -> failed' : a.result ? ` -> ${a.result}` : ' -> done';
+    return `- ${a.tool}(${a.args})${outcome}`;
+  });
+  return (
+    `[ACTIONS ALREADY TAKEN IN THIS RUN]\n` +
+    `Earlier in this run you already did these; they happened and must not be done again ` +
+    `(a failed one may be retried if it still needs doing):\n${lines.join('\n')}`
+  );
 }
 
 /**
@@ -53,6 +199,10 @@ export interface ContextSummaryCache {
   nextKey?: string;
   /** How many messages have been folded into `text` over the run, and the runs of the conversation it was carried from (carriedContextSummary). Only grows. */
   foldedTotal?: number;
+  /** This run's side-effecting calls folded so far (actionsTaken), shown verbatim beside the summary. */
+  actions?: TakenAction[];
+  /** The run `actions` belong to: a summary carried into the next run of the thread carries no actions. */
+  actionsRunId?: string;
 }
 
 export interface CompactionResult {
@@ -207,9 +357,9 @@ export class AgentContextCompactor {
     if (cache.coveredCount > history.length) cache = { coveredCount: 0, text: '' };
 
     const render = (c: ContextSummaryCache) => {
-      const sys = c.text
-        ? { ...system, content: `${system.content}\n\n[EARLIER CONVERSATION SUMMARY]\n${c.text}` }
-        : system;
+      const taken = c.actionsRunId === run.id ? takenActionsSection(c.actions) : '';
+      const extra = [c.text ? `[EARLIER CONVERSATION SUMMARY]\n${c.text}` : '', taken].filter(Boolean).join('\n\n');
+      const sys = extra ? { ...system, content: `${system.content}\n\n${extra}` } : system;
       return [sys, ...history.slice(c.coveredCount)];
     };
 
@@ -263,12 +413,17 @@ export class AgentContextCompactor {
       }
     }
 
+    // The side-effecting calls being folded are kept word for word, not left
+    // to the summary: the model must not do them again.
+    const earlier = cache.actionsRunId === run.id ? cache.actions ?? [] : [];
+    const actions = [...earlier, ...actionsTaken(toCompact, config.isAction, run.createdAt)].slice(-MAX_TAKEN_ACTIONS);
     const newCache: ContextSummaryCache = {
       coveredCount: boundary,
       text: newText,
       lastKey: messageKey(history[boundary - 1]),
       nextKey: messageKey(history[boundary]),
       foldedTotal,
+      ...(actions.length ? { actions, actionsRunId: run.id } : {}),
     };
     run.workingMemory = { ...(run.workingMemory || {}), contextSummary: newCache };
 

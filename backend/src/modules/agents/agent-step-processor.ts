@@ -16,7 +16,7 @@ import { ToolExecutionOptions, ToolExecutionResult } from '../tools/tool-executo
 import { Agent } from '../../entities/agent.entity';
 import { AgentVerifierHelper, CheckerConfig, VerifyPanelResult, checkerNotesOf, checkerOutputLimit, checkerVerdicts, evidenceBudget, runEvidence } from './agent-verifier.helper';
 import { RunToolResult, toolResultsFromMessages } from './checker-evidence';
-import { ALWAYS_ON_COMPACTION, AgentContextCompactor, carriedContextSummary } from './agent-context-compactor.helper';
+import { ALWAYS_ON_COMPACTION, AgentContextCompactor, actionPredicate, carriedContextSummary } from './agent-context-compactor.helper';
 import { checkRunLimits, costCapOf, describeLimitTrip, formatToolError } from './run-limits';
 import { AgentConstraintsService } from '../agent-constraints/agent-constraints.service';
 import { findModelNotFound, isModelNotFoundError } from '../llm-providers/model-errors';
@@ -640,7 +640,7 @@ export class AgentStepProcessor {
         const compacted = await this.compactor.compact(
           messages,
           run,
-          { ...compaction, providerId: compaction.providerId ?? agent.modelConfig?.providerId },
+          { ...compaction, providerId: compaction.providerId ?? agent.modelConfig?.providerId, isAction: actionPredicate(tools) },
           run.organizationId,
           principalOfRun(run),
         );

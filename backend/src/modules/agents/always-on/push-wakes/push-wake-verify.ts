@@ -2,8 +2,8 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { createRemoteJWKSet, customFetch, decodeJwt, jwtVerify, type JWTVerifyGetKey } from 'jose';
 
 import { safeFetch } from '../../../../common/security/safe-fetch';
-import { renderText } from './push-wake-template';
-import { hmacToleranceSeconds, type PushHeaderRule, type PushVerification, type PushWakeSpec } from './push-wake.types';
+import { renderText, selectOne } from './push-wake-template';
+import { hmacToleranceSeconds, type PushRule, type PushVerification, type PushWakeSpec } from './push-wake.types';
 
 /**
  * Checking that a push came from the service (push-wake.types.ts). Every
@@ -127,20 +127,56 @@ export async function verifyPush(
   }
 }
 
-/** Whether the push passes the header rules; the first rule it fails, or null. */
-export function failedRule(rules: PushHeaderRule[] | undefined, push: InboundPush, templateContext: Record<string, unknown>): PushHeaderRule | null {
+/**
+ * The push body as JSON, parsed once per push: a JSON body, or the JSON in
+ * a form-encoded `payload` field (how GitHub sends a hook set to
+ * application/x-www-form-urlencoded). Anything else has no fields.
+ */
+const parsedBodies = new WeakMap<InboundPush, unknown>();
+export function pushBody(push: InboundPush): unknown {
+  if (parsedBodies.has(push)) return parsedBodies.get(push);
+  let body: unknown = undefined;
+  const raw = (push.rawBody ?? '').trim();
+  if (raw) {
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      try {
+        const payload = new URLSearchParams(raw).get('payload');
+        body = payload ? JSON.parse(payload) : undefined;
+      } catch {
+        body = undefined;
+      }
+    }
+  }
+  parsedBodies.set(push, body);
+  return body;
+}
+
+/** What a rule reads from the push: the header, or the body field as text (undefined when absent). */
+function ruleValue(rule: PushRule, push: InboundPush): string | undefined {
+  if (rule.header) return header(push, rule.header);
+  if (!rule.field) return undefined;
+  const v = selectOne(pushBody(push), rule.field);
+  if (v === undefined || v === null || typeof v === 'object') return undefined;
+  return String(v);
+}
+
+function matches(rule: PushRule, push: InboundPush, templateContext: Record<string, unknown>): boolean {
+  const value = ruleValue(rule, push);
+  if (value === undefined) return false;
+  return rule.oneOf.map((t) => renderText(t, templateContext)).filter(Boolean).includes(value);
+}
+
+/** Whether the push passes the rules (headers and body fields); the first rule it fails, or null. */
+export function failedRule(rules: PushRule[] | undefined, push: InboundPush, templateContext: Record<string, unknown>): PushRule | null {
   for (const rule of rules ?? []) {
-    const value = header(push, rule.header);
-    const accepted = rule.oneOf.map((t) => renderText(t, templateContext)).filter(Boolean);
-    if (value === undefined || !accepted.includes(value)) return rule;
+    if (!matches(rule, push, templateContext)) return rule;
   }
   return null;
 }
 
 /** Whether a push is one the spec says to acknowledge and ignore. */
 export function ignored(spec: Pick<PushWakeSpec, 'ignore'>, push: InboundPush, templateContext: Record<string, unknown>): boolean {
-  return (spec.ignore ?? []).some((rule) => {
-    const value = header(push, rule.header);
-    return value !== undefined && rule.oneOf.map((t) => renderText(t, templateContext)).includes(value);
-  });
+  return (spec.ignore ?? []).some((rule) => matches(rule, push, templateContext));
 }
