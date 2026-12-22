@@ -35,3 +35,19 @@ describe('readableToolName', () => {
     expect(readableToolName({ name: 'x', operation: { name: 'GET /refunds/{id}' } })).toBe('x');
   });
 });
+
+describe('readableToolName for an approval: the name chosen for people, never the spec\'s generic text', () => {
+  it('reads metadata.displayName first, as the dashboard does', () => {
+    expect(readableToolName({ name: 'github_issues_issues_get', metadata: { displayName: 'Get issue' }, operation: { name: 'issues/get' } })).toBe('Get issue');
+  });
+
+  it('without a summary, names the operation from its id before reaching for its description', () => {
+    expect(
+      readableToolName({
+        name: 'github_issues_issues_create_comment',
+        api: { name: 'GitHub issues' },
+        operation: { name: 'issues/create-comment', operationId: 'issues/create-comment', method: 'POST', endpoint: '/repos/{owner}/{repo}/issues/{issue_number}/comments', description: 'You can use the REST API to create comments on issues and pull requests.' },
+      }),
+    ).toBe('Create comment');
+  });
+});

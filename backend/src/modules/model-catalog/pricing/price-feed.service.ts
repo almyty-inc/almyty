@@ -9,7 +9,7 @@ import { LlmProviderType, isSelfHostedOllama } from '../../../entities/llm-provi
 import { AuditAction, AuditResource } from '../../../entities/audit-log.entity';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { callLlmProviderHttp } from '../../llm-providers/providers/safe-request';
-import { providerProfile, vendorListPrice } from '../../llm-providers/provider-profile';
+import { ollamaCloudPrice, providerProfile, vendorListPrice } from '../../llm-providers/provider-profile';
 
 /**
  * Automatic model prices for the catalog.
@@ -418,10 +418,15 @@ export class PriceFeedService implements OnModuleInit {
     const fetchedAt = this.fetchedAt ?? new Date(0);
 
     if (providerType === LlmProviderType.OLLAMA) {
-      // Free only on a server someone runs. Ollama Cloud bills by plan and
-      // is in neither feed, so its price is unknown, never zero. Callers
-      // that do not know the host (cost estimates) keep the old zero.
-      if (opts.selfHosted === false) return null;
+      // Free on a server someone runs. Ollama Cloud is in neither feed and
+      // bills per token at its own published rates (ollama.com/pricing):
+      // a model its list names is priced from it, any other is unknown,
+      // never zero. Callers that do not know the host keep the old zero.
+      if (opts.selfHosted === false) {
+        const listed = ollamaCloudPrice(vendorModelId);
+        if (!listed) return null;
+        return { inPerMTok: listed.inPerMTok, outPerMTok: listed.outPerMTok, currency: listed.currency, source: 'vendor_list', fetchedAt: new Date(listed.checked) };
+      }
       return { inPerMTok: 0, outPerMTok: 0, currency: 'USD', source: 'native', fetchedAt };
     }
 

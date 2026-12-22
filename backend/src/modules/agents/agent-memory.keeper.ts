@@ -19,7 +19,7 @@ import { runMayWriteSharedMemory } from './memory-autosave.policy';
 import { principalOfRun } from '../../common/authorization/execution-access.service';
 import type { AgentAccountUse } from '../memory/canonical/memory-accounts.service';
 import type { EarlierItem } from './answer-checks';
-import { Costs, costsOf, subtractCosts } from '../../common/money';
+import { Costs, addCosts, costsOf, subtractCosts } from '../../common/money';
 import { newMemories, sameMemory } from '../memory/canonical/memory-dedupe.helper';
 
 /** The most facts one run adds. */
@@ -204,13 +204,28 @@ export function pendingMemoriesOf(run: Pick<AgentRun, 'workingMemory'>): Pending
 }
 
 /**
- * The memories a run was given at its start (recallAtStart), as text: kept
- * already, so neither the model's save nor the run's facts write them again.
+ * The memories a run was given (recallAtStart, and recall_memory calls
+ * after it), as text: kept already, so neither the model's save nor the
+ * run's facts write them again, and recall_memory does not hand them back.
  */
 export function recalledMemoriesOf(run: Pick<AgentRun, 'workingMemory'>): string[] {
   const texts = run.workingMemory?.memoryRecall?.texts;
+  const atStart = Array.isArray(texts) ? texts.filter((t: unknown): t is string => typeof t === 'string' && t.trim().length > 0) : [];
+  return [...atStart, ...recalledByToolOf(run)];
+}
+
+/** What recall_memory calls gave the run beyond the memories it started with. */
+export function recalledByToolOf(run: Pick<AgentRun, 'workingMemory'>): string[] {
+  const texts = run.workingMemory?.recalledByTool;
   return Array.isArray(texts) ? texts.filter((t: unknown): t is string => typeof t === 'string' && t.trim().length > 0) : [];
 }
+
+/** recall_memory's answer when it found nothing the run was not given already. */
+export const ALREADY_RECALLED =
+  'No other memories: the relevant ones are already in your context (Relevant Memories). There is no need to search memory again for them.';
+
+/** The line under a "Relevant Memories" heading: these were looked up already. */
+export const RECALL_NOTE = 'Looked up in memory for this request already; call recall_memory only for something these do not cover.';
 
 /** `text` without a "Relevant Memories" block (recallBlock): what the run was given, not what it learned. */
 export function withoutRecall(text: string): string {
@@ -221,7 +236,7 @@ export function withoutRecall(text: string): string {
       inBlock = true;
       continue;
     }
-    if (inBlock && line.startsWith('- ')) continue;
+    if (inBlock && (line.startsWith('- ') || line.trim() === RECALL_NOTE)) continue;
     inBlock = false;
     kept.push(line);
   }
@@ -286,7 +301,7 @@ export function recallText(item: Pick<MemoryItem, 'content'>): string {
 /** The "Relevant Memories" block a prompt carries, or '' when nothing was found. */
 export function recallBlock(ranked: Array<Pick<RankedItem, 'item'>>): string {
   if (ranked.length === 0) return '';
-  return '\n\n## Relevant Memories\n' + ranked.map((r) => `- [${recallLabel(r.item)}] ${recallText(r.item)}`).join('\n');
+  return `\n\n## Relevant Memories\n${RECALL_NOTE}\n` + ranked.map((r) => `- [${recallLabel(r.item)}] ${recallText(r.item)}`).join('\n');
 }
 
 /**
@@ -443,18 +458,24 @@ export class AgentMemoryKeeper {
     return context;
   }
 
-  /** The recall_memory tool. */
+  /**
+   * The recall_memory tool. The run already carries the memories its start
+   * found (recallAtStart), and a model asked to recall again tended to,
+   * two to four times in one run, getting the same memories back. So only
+   * memories this run has not been given yet are returned, as plain lines;
+   * when there are none it is told they are in its context already.
+   */
   async recall(agent: Agent, run: AgentRun, params: Record<string, any>): Promise<{ result?: any; error?: string }> {
     const scope = memoryScopeFor(agent, run);
     if (!scope) return { result: null, error: 'There is no memory to search on this run' };
     try {
       const ranked = await this.search(agent, run, scope, String(params.query ?? ''), Number(params.limit) || 5);
       if (ranked.length === 0) return { result: 'No relevant memories found.' };
-      return {
-        result: ranked
-          .map((r, i) => `${i + 1}. [${recallLabel(r.item)}] (score: ${r.score.toFixed(2)}) ${recallText(r.item)}`)
-          .join('\n'),
-      };
+      const given = recalledMemoriesOf(run);
+      const fresh = ranked.map((r) => recallText(r.item)).filter((t) => t && !given.some((g) => sameMemory(g, t)));
+      if (fresh.length === 0) return { result: ALREADY_RECALLED };
+      run.workingMemory = { ...(run.workingMemory ?? {}), recalledByTool: [...recalledByToolOf(run), ...fresh] };
+      return { result: fresh.map((t) => `- ${t}`).join('\n') };
     } catch (err: any) {
       return { result: null, error: `Failed to recall memory: ${err?.message ?? err}` };
     }
@@ -502,14 +523,15 @@ export class AgentMemoryKeeper {
    * delivered (not empty) and its check did not fail: otherwise it would
    * tell later runs something was reported that nobody was given, or that
    * the checks refuted. Other saves (a preference the person stated) are
-   * kept. Recorded as a `memory_save` step. Never throws.
+   * kept. Recorded as a `memory_save` step, which it hands back (null when
+   * it recorded none). Never throws.
    */
-  async commitPending(agent: Agent, run: AgentRun, team: Team): Promise<void> {
+  async commitPending(agent: Agent, run: AgentRun, team: Team): Promise<AgentRun['steps'][number] | null> {
     const pending = pendingMemoriesOf(run);
-    if (!pending.length) return;
+    if (!pending.length) return null;
     run.workingMemory = { ...(run.workingMemory ?? {}), pendingMemories: [] };
     const scope = memoryScopeFor(agent, run);
-    if (!scope || !runMayWriteSharedMemory(run)) return;
+    if (!scope || !runMayWriteSharedMemory(run)) return null;
     const s = this.settings(agent);
     const answerStands = asText(run.output).trim().length > 0 && !verificationFailed(run);
     let saved = 0;
@@ -535,7 +557,7 @@ export class AgentMemoryKeeper {
         this.s.logger.warn(`Failed to save memory for run ${run.id}: ${err?.message ?? err}`);
       }
     }
-    run.steps.push({
+    const step: AgentRun['steps'][number] = {
       type: 'memory_save',
       role: stampOf(team.main),
       input: { save: 'store_memory', scope: scope.scope_type, account: s.account },
@@ -551,7 +573,9 @@ export class AgentMemoryKeeper {
       cost: 0,
       duration: 0,
       timestamp: new Date().toISOString(),
-    });
+    };
+    run.steps.push(step);
+    return step;
   }
 
   /**
@@ -643,7 +667,7 @@ export class AgentMemoryKeeper {
    */
   async afterRun(agent: Agent, run: AgentRun, team: Team, prepared?: PreparedSave | null): Promise<void> {
     const savedByModel = pendingMemoriesOf(run).map((m) => m.content);
-    await this.commitPending(agent, run, team);
+    const committed = await this.commitPending(agent, run, team);
     const p = prepared === undefined ? await this.prepareSave(agent, run, team) : prepared;
     if (!p) return;
     const s = this.settings(agent);
@@ -691,6 +715,16 @@ export class AgentMemoryKeeper {
         this.s.logger.warn(`Failed to save memory for run ${run.id}: ${err?.message ?? err}`);
       }
     }
+    const duration = p.duration + (Date.now() - startedAt);
+    // The model saved during the run and its facts add nothing new: one
+    // save step, not "Saved 1 new memory" followed by "Nothing new to save
+    // (1 already known)". The facts call's cost and time go on that step.
+    if (committed && saved === 0 && !p.dropped) {
+      committed.cost = (committed.cost ?? 0) + p.cost;
+      committed.costs = addCosts(committed.costs, p.costs);
+      committed.duration = (committed.duration ?? 0) + duration;
+      return;
+    }
     run.steps.push({
       type: 'memory_save',
       role: stampOf(team.main),
@@ -704,7 +738,7 @@ export class AgentMemoryKeeper {
       },
       cost: p.cost,
       costs: p.costs ?? {},
-      duration: p.duration + (Date.now() - startedAt),
+      duration,
       timestamp: new Date().toISOString(),
     });
   }

@@ -226,8 +226,8 @@ export function isOllamaCloudUrl(url: string | null | undefined): boolean {
 /**
  * An Ollama provider pointed at a server someone runs (their machine,
  * their cluster), as opposed to Ollama Cloud (ollama.com). Only the
- * former is free per token; Ollama Cloud bills by plan, so the price of
- * one of its models is unknown, and it is not local either. Works on a
+ * former is free per token; Ollama Cloud bills per token at its own
+ * published rates (OLLAMA_CLOUD_PRICES), and it is not local either. Works on a
  * plain row as well as an entity. The server root is read the way
  * getOllamaBaseUrl reads it (localhost when no URL is set).
  */

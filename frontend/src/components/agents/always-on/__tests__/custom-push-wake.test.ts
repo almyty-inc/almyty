@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { argsFromRows, customCallsTools, customNeedsSecret, emptyCustomForm, specFromCustomForm } from '../custom-push-wake'
+import { argsFromRows, customCallsTools, customNeedsSecret, emptyCustomForm, rulesFromRows, specFromCustomForm } from '../custom-push-wake'
 
 describe('the custom push wake form, as a spec', () => {
   it('builds the grouped arguments every API tool takes; a body name with dots nests', () => {
@@ -41,5 +41,25 @@ describe('the custom push wake form, as a spec', () => {
     expect(specFromCustomForm({ ...f, subscribe: { ...f.subscribe, on: false } }).error).toMatch(/needs the subscribe step/)
     expect(specFromCustomForm({ ...f, renew: { ...f.renew, beforeExpiryMinutes: '' } }).error).toMatch(/Say when to renew/)
     expect(specFromCustomForm({ ...f, changes: { ...f.changes, item: [] } }).error).toMatch(/each change/)
+  })
+
+  it('rules on a body field or a header become checks and ignored pushes; a half-filled rule says what is missing', () => {
+    const base = emptyCustomForm()
+    expect(specFromCustomForm(base).spec).not.toHaveProperty('checks')
+    const f = {
+      ...base,
+      checks: [
+        { kind: 'field' as const, name: ' action ', values: 'opened, reopened,' },
+        { kind: 'header' as const, name: 'X-GitHub-Event', values: 'issues' },
+        { kind: 'field' as const, name: '', values: '' },
+      ],
+      ignore: [{ kind: 'field' as const, name: 'sender.type', values: 'Bot' }],
+    }
+    expect(specFromCustomForm(f).spec).toMatchObject({
+      checks: [{ field: 'action', oneOf: ['opened', 'reopened'] }, { header: 'X-GitHub-Event', oneOf: ['issues'] }],
+      ignore: [{ field: 'sender.type', oneOf: ['Bot'] }],
+    })
+    expect(rulesFromRows([{ kind: 'field', name: 'action', values: ' ' }])).toBe('Say which values action may hold, separated by commas.')
+    expect(specFromCustomForm({ ...f, ignore: [{ kind: 'header', name: '', values: 'x' }] }).error).toBe('Name the header for the values x.')
   })
 })

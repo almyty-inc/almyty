@@ -3,6 +3,7 @@ import { AlmytyMcpService } from '../../mcp/almyty-mcp.service';
 import { Gateway, GatewayType } from '../../../entities/gateway.entity';
 import { Organization } from '../../../entities/organization.entity';
 import { refusingQueryBuilder } from './recording-query-builder';
+import { getProtocolContext } from '../../../common/interceptors/protocol-context';
 
 /**
  * MCP wire conformance of the unified endpoint's MCP delegation.
@@ -129,6 +130,28 @@ describe('UnifiedGatewayDelegation — MCP wire conformance', () => {
     expect(res.status).toHaveBeenCalledWith(405);
     expect(res.setHeader).toHaveBeenCalledWith('Allow', 'POST');
     expect(mcpService.handleJsonRpcMessage).not.toHaveBeenCalled();
+  });
+
+  // The request log used to show these as Call "invalid": every normal
+  // Streamable HTTP client opens with a GET and closes with a DELETE.
+  it.each([
+    ['GET', 'GET (no stream)'],
+    ['DELETE', 'session end'],
+  ])('logs a %s to a tenant gateway as %s, not invalid', async (method, label) => {
+    const res = makeRes();
+    const req = { ...makeReq({}), method, headers: {} };
+    await delegation.handleGatewayRequest(organization, gw(false), 'acme', 'mcp', req, res, {});
+
+    expect(getProtocolContext(req)?.mcp?.method).toBe(label);
+  });
+
+  it('logs a refused preflight as preflight, not invalid', async () => {
+    const res = makeRes();
+    const req = { ...makeReq({}), method: 'OPTIONS', headers: { origin: 'https://evil.example.com' } };
+    await delegation.handleGatewayRequest(organization, gw(false), 'acme', 'mcp', req, res, {});
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(getProtocolContext(req)?.mcp?.method).toBe('preflight');
   });
 
   it('refuses a foreign Origin with 403 before authenticating', async () => {

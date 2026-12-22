@@ -37,7 +37,9 @@ describe('agent memory recall', () => {
   it('the recall_memory tool returns documents too', async () => {
     const { keeper, agent, run } = build({ enabled: true });
     const out = await keeper.recall(agent, run(), { query: 'Norway' });
-    expect(out.result).toContain('[document] (score: 0.80) Shipping to Norway');
+    expect(out.result).toContain('- Shipping to Norway takes nine business days.');
+    // Plain lines: no tier or score for the model to read, or the run view to show.
+    expect(out.result).not.toMatch(/score|\[long\]|\[document\]/);
   });
 
   it("per person, a visitor's recall reads that visitor's own scope only", async () => {

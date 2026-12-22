@@ -315,6 +315,21 @@ function wakeLine(w: Pick<AgentWake, 'source' | 'summary' | 'payload' | 'created
   return `- ${clock(w.createdAt)}, ${w.summary}${sent}`;
 }
 
+
+/**
+ * What woke a run, as one line for the Runs list and the top of the run
+ * view (kept as `metadata.wokenBy`): "Woken by the timer (every 60
+ * minutes)", "Woken by Webhook "GitHub": opened, "Refund never arrived"".
+ * Every wake run's input begins with the same prompt, so without it every
+ * row read "You are always on, and something…".
+ */
+export function wokenByLine(wakes: Array<Pick<AgentWake, 'summary' | 'payload'>>): string {
+  if (!wakes.length) return 'Woken';
+  const first = wakes[0];
+  const owner = first.payload?.ownerMessage?.text;
+  const what = owner ? `your owner: ${bounded(String(owner), 120)}` : bounded(first.summary || 'a wake', 200);
+  return `Woken by ${what}${wakes.length > 1 ? ` (and ${wakes.length - 1} more)` : ''}`;
+}
 /** What the owner wrote in these wakes, oldest first: the only words a person wrote into a wake run. */
 export function ownerWordsOf(wakes: Array<Pick<AgentWake, 'payload'>>): string[] {
   return wakes
@@ -909,6 +924,7 @@ export class AlwaysOnService implements OnModuleInit, OnModuleDestroy {
           metadata: {
             triggerType: 'always_on',
             wakeIds: claimed.map((w) => w.id),
+            wokenBy: wokenByLine(claimed),
             replyTo: this.repliesOf(claimed),
             // The owner's own words, apart from the wake prompt the system
             // wrote: only these are what a person said (memory reads them).

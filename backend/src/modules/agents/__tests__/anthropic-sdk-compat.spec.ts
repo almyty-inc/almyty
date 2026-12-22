@@ -113,6 +113,28 @@ describe('the official anthropic SDK against /v1/messages', () => {
       const message = await bearer.messages.create({ model: `agent:${ID.echo}`, max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] });
       expect(message.content[0]).toMatchObject({ text: 'saw: hi' });
     });
+
+    it('takes a Claude Code request: its tools and thinking are ignored, and the answer is text only', async () => {
+      const raw = await client('member')
+        .messages.create({
+          model: `agent:${ID.echo}`,
+          max_tokens: 256,
+          messages: [{ role: 'user', content: 'hi' }],
+          tools: [
+            { name: 'Bash', input_schema: { type: 'object' } },
+            { name: 'Read', input_schema: { type: 'object' } },
+            { name: 'Edit', input_schema: { type: 'object' } },
+          ],
+          tool_choice: { type: 'auto' },
+          thinking: { type: 'enabled', budget_tokens: 1024 },
+        } as any)
+        .withResponse();
+      expect(raw.response.headers.get('x-almyty-client-tools-ignored')).toBe('3');
+      const message = raw.data as Anthropic.Message;
+      expect(message.content[0]).toMatchObject({ type: 'text', text: 'saw: hi' });
+      expect(message.content.some((b: any) => b.type === 'tool_use')).toBe(false);
+      expect(message.stop_reason).toBe('end_turn');
+    });
   });
 
   describe('streaming', () => {
@@ -268,12 +290,9 @@ describe('the official anthropic SDK against /v1/messages', () => {
     });
 
     it.each([
-      ['tools', { tools: [{ name: 'f', input_schema: { type: 'object' } }] }],
-      ['tool_choice', { tool_choice: { type: 'any' } }],
       ['top_p', { top_p: 0.5 }],
       ['top_k', { top_k: 5 }],
       ['stop_sequences', { stop_sequences: ['\n'] }],
-      ['thinking', { thinking: { type: 'enabled', budget_tokens: 1024 } }],
     ])('400 naming %s, before anything runs', async (param, over) => {
       const err = await failure(ask('hi', over));
       expect(err).toMatchObject({ status: 400, type: 'invalid_request_error' });

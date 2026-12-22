@@ -2,6 +2,7 @@
 
 import { resolveCredentials } from './auth.js';
 import { AlmytyClient, gatewayRefSlug, parseRef } from './client.js';
+import { renderAgentSkill, slugify as slugifyName } from './agent-skill.js';
 import { getAllTargets } from './agents.js';
 import { installSkills, removeSkills, listInstalledSkills } from './installer.js';
 import { loadConfig, resolveTargets } from './config.js';
@@ -78,6 +79,121 @@ function skillLabel(skill: any): string {
   return skill.skillRef || skill.name || skill.toolName;
 }
 
+/** What an install writes, and where it came from. */
+interface ResolvedInstall {
+  skills: { name: string; fileName: string; content: string }[];
+  gwName: string;
+  ref: string;
+  dryRun: boolean;
+  args: ParsedArgs;
+  projectDir: string;
+  config: ReturnType<typeof loadConfig>;
+  json: boolean;
+}
+
+/**
+ * Pick the targets and write the skills: the second half of `install`,
+ * shared with `install-agent`.
+ */
+async function installResolved({ skills, gwName, ref, dryRun, args, projectDir, config, json }: ResolvedInstall): Promise<void> {
+  if (skills.length === 0) {
+    fail('No skills found.', EXIT.NOT_FOUND);
+  }
+
+  const selection = {
+    projectDir,
+    config,
+    agentFlag: args.flags.agent as string | string[] | undefined,
+    pathFlag: args.flags.path as string | string[] | undefined,
+    all: args.flags.all === true,
+    // A dry run must never sit on a picker in a pipe, and --json has
+    // no way to render one.
+    yes: args.flags.yes === true || json,
+    global: args.flags.global === true,
+    interactive: isInteractive(),
+  };
+  let targets = selectInstallTargetsAuto(selection);
+  if (targets === null) {
+    // Interactive picker — TTY + no flags + no .almytyrc.
+    targets = await selectInstallTargetsInteractive(selection);
+  }
+
+  if (targets.length === 0) {
+    fail(
+      'No install targets resolved. Pass --agent / --path / --all, or run without flags in a terminal.',
+      EXIT.USAGE,
+    );
+  }
+
+  // Say where, before writing. Installing edits directories an
+  // editor reads on every session, so the paths belong on screen
+  // whether or not the user asked for a dry run.
+  if (!json) {
+    console.log('');
+    console.log(
+      dryRun
+        ? `${gwName} (${skills.length} skill(s)) — dry run, nothing will be written:`
+        : `${gwName} (${skills.length} skill(s)) — installing to:`,
+    );
+    for (const target of targets) {
+      console.log(`  ${target.name}: ${target.skillsDir}`);
+    }
+  }
+
+  const results = targets.map((target) => installSkills(skills, target, { dryRun }));
+
+  if (json) {
+    emitJson({
+      ref,
+      gateway: gwName,
+      dryRun,
+      skills: skills.map((s) => s.name),
+      targets: results.map((r) => ({
+        agent: r.agent,
+        skillsDir: r.skillsDir,
+        installed: r.installed,
+        skipped: r.skipped,
+        overwritten: r.overwritten,
+        files: r.files,
+      })),
+    });
+    return;
+  }
+
+  const totalInstalled = results.reduce((sum, r) => sum + r.installed, 0);
+  const totalSkipped = results.reduce((sum, r) => sum + r.skipped, 0);
+  const totalOverwritten = results.reduce((sum, r) => sum + r.overwritten, 0);
+
+  console.log('');
+  for (const result of results) {
+    console.log(
+      `  ${result.agent}: ${result.installed} skill file(s) ${dryRun ? 'would go to' : '->'} ${result.skillsDir}`,
+    );
+    if (dryRun) for (const file of result.files) console.log(`      ${file}`);
+  }
+
+  console.log('');
+  if (dryRun) {
+    console.log(
+      `Dry run: ${totalInstalled} skill file(s) across ${results.length} target(s), ${totalOverwritten} of them replacing an existing file.`,
+    );
+    console.log('Re-run without --dry-run to write them.');
+  } else {
+    console.log(
+      `Installed ${totalInstalled} skill file(s) across ${results.length} target(s).`,
+    );
+    if (totalOverwritten > 0) {
+      console.log(`${totalOverwritten} replaced a SKILL.md that was already there.`);
+    }
+    console.log('Your AI coding agent picks them up on its next session.');
+  }
+  // Said out loud: a skill refused for an unsafe name used to be
+  // counted as installed, so the total was the number offered.
+  if (totalSkipped > 0) {
+    console.log(`${totalSkipped} skill(s) were skipped — see the warnings above.`);
+  }
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
 
@@ -123,11 +239,14 @@ async function main(): Promise<void> {
       }
 
       console.log('\nYour gateways:\n');
+      const orgSlugs = await client.organizationSlugs();
+      const onlyOrg = orgSlugs.size === 1 ? [...orgSlugs.values()][0] : undefined;
       for (const gw of gateways) {
         const slug = gatewayRefSlug(gw);
+        const org = (gw.organizationId && orgSlugs.get(gw.organizationId)) || onlyOrg || '<org>';
         console.log(`  ${gw.name}`);
         console.log(`    Type: ${gw.type}`);
-        console.log(`    Use:  npx @almyty/skills install <org>/${slug}`);
+        console.log(`    Use:  npx @almyty/skills install ${org}/${slug}`);
         console.log('');
       }
       break;
@@ -225,6 +344,51 @@ async function main(): Promise<void> {
       break;
     }
 
+    case 'install-agent': {
+      // An almyty agent as a skill: the coding agent asks it through
+      // `npx @almyty/chat <org>/<agent> -m` (agent-skill.ts).
+      const ref = requireRef(args, 'install-agent');
+      const client = newClient(args, urlOverride);
+      const dryRun = args.flags['dry-run'] === true;
+      const slash = ref.indexOf('/');
+      const orgPart = slash >= 0 ? ref.slice(0, slash).replace(/^@/, '') : undefined;
+      const agentPart = slash >= 0 ? ref.slice(slash + 1) : ref;
+
+      const orgSlugs = await client.organizationSlugs();
+      const knownOrgs = [...orgSlugs.values()];
+      if (orgPart && knownOrgs.length && !knownOrgs.includes(orgPart)) {
+        fail(`You are not a member of an organization "${orgPart}". Yours: ${knownOrgs.join(', ')}.`, EXIT.NOT_FOUND);
+      }
+      const orgSlug = orgPart ?? (knownOrgs.length === 1 ? knownOrgs[0] : undefined);
+      if (!orgSlug) {
+        fail('Name the organization too: npx @almyty/skills install-agent <org>/<agent>', EXIT.USAGE);
+      }
+
+      const wanted = agentPart.trim().toLowerCase();
+      const agents = await client.listAgents();
+      const matches = agents.filter(
+        (a) => a.id === agentPart || slugifyName(a.name) === slugifyName(wanted) || a.name.trim().toLowerCase() === wanted,
+      );
+      if (matches.length === 0) {
+        fail(`No agent "${agentPart}" in ${orgSlug}. See yours with: npx @almyty/agents list`, EXIT.NOT_FOUND);
+      }
+      if (matches.length > 1) {
+        fail(`More than one agent is called "${agentPart}". Use its id: ${matches.map((a) => a.id).join(', ')}`, EXIT.USAGE);
+      }
+      const agent = matches[0];
+      if (agent.status && agent.status !== 'active') {
+        console.error(`Note: ${agent.name} is ${agent.status}; it answers only once it is active.`);
+      }
+      const skill = renderAgentSkill({
+        orgSlug: orgSlug!,
+        agentSlug: slugifyName(agent.name) || agent.id,
+        name: agent.name,
+        description: agent.description,
+      });
+      await installResolved({ skills: [skill], gwName: agent.name, ref, dryRun, args, projectDir, config, json });
+      break;
+    }
+
     case 'install': {
       const ref = requireRef(args, 'install');
       const client = newClient(args, urlOverride);
@@ -305,102 +469,7 @@ async function main(): Promise<void> {
         }
       }
 
-      if (skills.length === 0) {
-        fail('No skills found.', EXIT.NOT_FOUND);
-      }
-
-      const selection = {
-        projectDir,
-        config,
-        agentFlag: args.flags.agent as string | string[] | undefined,
-        pathFlag: args.flags.path as string | string[] | undefined,
-        all: args.flags.all === true,
-        // A dry run must never sit on a picker in a pipe, and --json has
-        // no way to render one.
-        yes: args.flags.yes === true || json,
-        global: args.flags.global === true,
-        interactive: isInteractive(),
-      };
-      let targets = selectInstallTargetsAuto(selection);
-      if (targets === null) {
-        // Interactive picker — TTY + no flags + no .almytyrc.
-        targets = await selectInstallTargetsInteractive(selection);
-      }
-
-      if (targets.length === 0) {
-        fail(
-          'No install targets resolved. Pass --agent / --path / --all, or run without flags in a terminal.',
-          EXIT.USAGE,
-        );
-      }
-
-      // Say where, before writing. Installing edits directories an
-      // editor reads on every session, so the paths belong on screen
-      // whether or not the user asked for a dry run.
-      if (!json) {
-        console.log('');
-        console.log(
-          dryRun
-            ? `${gwName} (${skills.length} skill(s)) — dry run, nothing will be written:`
-            : `${gwName} (${skills.length} skill(s)) — installing to:`,
-        );
-        for (const target of targets) {
-          console.log(`  ${target.name}: ${target.skillsDir}`);
-        }
-      }
-
-      const results = targets.map((target) => installSkills(skills, target, { dryRun }));
-
-      if (json) {
-        emitJson({
-          ref,
-          gateway: gwName,
-          dryRun,
-          skills: skills.map((s) => s.name),
-          targets: results.map((r) => ({
-            agent: r.agent,
-            skillsDir: r.skillsDir,
-            installed: r.installed,
-            skipped: r.skipped,
-            overwritten: r.overwritten,
-            files: r.files,
-          })),
-        });
-        return;
-      }
-
-      const totalInstalled = results.reduce((sum, r) => sum + r.installed, 0);
-      const totalSkipped = results.reduce((sum, r) => sum + r.skipped, 0);
-      const totalOverwritten = results.reduce((sum, r) => sum + r.overwritten, 0);
-
-      console.log('');
-      for (const result of results) {
-        console.log(
-          `  ${result.agent}: ${result.installed} skill file(s) ${dryRun ? 'would go to' : '->'} ${result.skillsDir}`,
-        );
-        if (dryRun) for (const file of result.files) console.log(`      ${file}`);
-      }
-
-      console.log('');
-      if (dryRun) {
-        console.log(
-          `Dry run: ${totalInstalled} skill file(s) across ${results.length} target(s), ${totalOverwritten} of them replacing an existing file.`,
-        );
-        console.log('Re-run without --dry-run to write them.');
-      } else {
-        console.log(
-          `Installed ${totalInstalled} skill file(s) across ${results.length} target(s).`,
-        );
-        if (totalOverwritten > 0) {
-          console.log(`${totalOverwritten} replaced a SKILL.md that was already there.`);
-        }
-        console.log('Your AI coding agent picks them up on its next session.');
-      }
-      // Said out loud: a skill refused for an unsafe name used to be
-      // counted as installed, so the total was the number offered.
-      if (totalSkipped > 0) {
-        console.log(`${totalSkipped} skill(s) were skipped — see the warnings above.`);
-      }
+      await installResolved({ skills, gwName, ref, dryRun, args, projectDir, config, json });
       break;
     }
 

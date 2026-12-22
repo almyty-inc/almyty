@@ -35,9 +35,16 @@ import {
   renderConversation,
   requestedMaxTokens,
   unsupportedOpenAIField,
+  clientToolsIgnored,
+  CLIENT_TOOLS_IGNORED_HEADER,
   withSamplingOverrides,
 } from './compat-conversation.helper';
-import { agentsForKey, authenticateCompatKey, resolveCompatAgent, touchCompatKeyLastUsed } from './compat-auth.helper';
+import { agentsForKey, authenticateCompatKey, readableModelId, resolveCompatAgent, touchCompatKeyLastUsed } from './compat-auth.helper';
+
+/** The slug of the key's organization, when the key row carries it. */
+function orgSlugOf(apiKey: ApiKey): string | null {
+  return ((apiKey as any)?.organization?.slug as string | undefined) ?? null;
+}
 import { ExecutionAccessService } from '../../common/authorization/execution-access.service';
 import { HOSTED_MODEL_TOKENS, type HostedModelTokens, presentedToken } from '../hosted-runners/hosted-model-token.contract';
 import { ModelPassThroughService } from './model-pass-through.service';
@@ -140,11 +147,12 @@ export class AgentOpenAICompatController {
       // 3. Validate messages
       this.validateMessages(body);
 
-      // 3b. Refuse, by name, the fields this endpoint cannot honour. The
-      //     Anthropic sibling already settled the principle for client-declared
-      //     tools: a field accepted and then dropped leaves a caller with a
-      //     silently different answer and nothing to debug, which is worse than
-      //     a refusal that says which field and why.
+      // 3b. Refuse, by name, the fields this endpoint cannot honour: a field
+      //     accepted and then dropped leaves a caller with a silently different
+      //     answer and nothing to debug. Client-declared tools are the
+      //     exception: a coding harness sends its own on every request, and
+      //     the agent runs its own instead. They are ignored, and the response
+      //     says how many (CLIENT_TOOLS_IGNORED_HEADER).
       const unsupported = unsupportedOpenAIField(body);
       if (unsupported) {
         this.logRequest(req, apiKeyLast4, agentId, requestStartTime, 400, `unsupported=${unsupported.param}`);
@@ -157,6 +165,8 @@ export class AgentOpenAICompatController {
           unsupported.param,
         );
       }
+      const ignoredTools = clientToolsIgnored(body);
+      if (ignoredTools > 0) res.setHeader(CLIENT_TOOLS_IGNORED_HEADER, String(ignoredTools));
 
       if (!this.executionAccess) throw new Error('Agent execution access check is not configured');
       const resolved = await resolveCompatAgent(this.agentsService, body.model, apiKey, this.executionAccess);
@@ -240,7 +250,7 @@ export class AgentOpenAICompatController {
 
       const agents = (apiKey as any).endpointAgent ? [(apiKey as any).endpointAgent].filter(a => a.status === 'active') : agentsForKey(await this.agentsService.findAllActive(apiKey.organizationId, apiKey.userId), apiKey).filter(a => !a.apiGatewayId);
 
-      return res.json({ object: 'list', data: agents.map((a) => this.toModel(a)) });
+      return res.json({ object: 'list', data: this.toModels(agents, orgSlugOf(apiKey)) });
     } catch (error) {
       if (error instanceof UnauthorizedException) {
         return this.sendOpenAIError(res, 401, error.message, 'authentication_error', 'invalid_api_key');
@@ -284,7 +294,7 @@ export class AgentOpenAICompatController {
       await this.touchApiKeyLastUsed(apiKey);
       if (!this.executionAccess) throw new Error('Agent execution access check is not configured');
       const agent = await resolveCompatAgent(this.agentsService, model, apiKey, this.executionAccess);
-      return res.json(this.toModel(agent));
+      return res.json(this.toModel(agent, orgSlugOf(apiKey)));
     } catch (error) {
       if (error instanceof UnauthorizedException) {
         return this.sendOpenAIError(res, 401, error.message, 'authentication_error', 'invalid_api_key');
@@ -297,22 +307,50 @@ export class AgentOpenAICompatController {
     }
   }
 
-  private toModel(agent: { id: string; createdAt: Date | string }) {
+  /**
+   * An agent in the OpenAI model shape. `id` is `agent:<uuid>` unless a
+   * readable id is given; `name` is the agent's own name, and `owned_by`
+   * its organization's slug, so a harness's model picker shows something a
+   * person recognises. `root` is always the uuid form.
+   */
+  private toModel(agent: { id: string; name?: string; createdAt: Date | string }, orgSlug?: string | null, id?: string) {
     return {
-      id: `agent:${agent.id}`,
+      id: id ?? `agent:${agent.id}`,
       object: 'model',
       created: Math.floor(new Date(agent.createdAt).getTime() / 1000),
-      owned_by: 'almyty',
+      owned_by: orgSlug || 'almyty',
+      ...(agent.name ? { name: agent.name } : {}),
       permission: [],
       root: `agent:${agent.id}`,
       parent: null,
     };
   }
 
+  /**
+   * Every agent twice: as `agent:<uuid>`, and as the readable
+   * `agent:<org-slug>/<agent-slug>` the completion routes also accept --
+   * left out for a slug two listed agents share, which would be ambiguous.
+   */
+  private toModels(agents: Array<{ id: string; name?: string; createdAt: Date | string }>, orgSlug?: string | null) {
+    const readable = agents.map((a) => readableModelId({ name: a.name ?? '' }, orgSlug));
+    const counts = new Map<string, number>();
+    for (const r of readable) if (r) counts.set(r, (counts.get(r) ?? 0) + 1);
+    const out: ReturnType<AgentOpenAICompatController['toModel']>[] = [];
+    agents.forEach((a, i) => {
+      out.push(this.toModel(a, orgSlug));
+      const r = readable[i];
+      if (r && counts.get(r) === 1) out.push(this.toModel(a, orgSlug, r));
+    });
+    return out;
+  }
+
   // ─── Request Validation ─────────────────────────────────────────────
 
   private validateRequestBodySize(body: any): void {
-    const bodySize = JSON.stringify(body || {}).length;
+    // Client-declared tools are ignored (see clientToolsIgnored), so they do
+    // not count: a coding harness's tool list alone can be hundreds of KB.
+    const { tools: _tools, functions: _functions, ...counted } = body || {};
+    const bodySize = JSON.stringify(counted).length;
     if (bodySize > MAX_BODY_SIZE_BYTES) {
       throw new BadRequestException(
         `Request body size (${bodySize} bytes) exceeds maximum allowed (${MAX_BODY_SIZE_BYTES} bytes)`,

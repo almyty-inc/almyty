@@ -32,10 +32,11 @@ print(response.choices[0].message.content)
 ```
 
 An agent is not a model: it runs its own pipeline and its own tools and hands
-back the finished answer. Fields that would change that (client-declared
-tools, a forced response format, more than one choice) are refused with a 400
-naming the field rather than accepted and ignored, because a caller whose
-tools never fire and who gets no error has nothing to debug.
+back the finished answer. Fields that would change the answer's shape (a
+forced response format, more than one choice) are refused with a 400 naming
+the field rather than accepted and ignored. Client-declared tools are the
+exception: a coding assistant sends its own on every request, so they are
+ignored and the response says how many (see [Client tools are ignored](#client-tools-are-ignored)).
 
 ## Endpoints
 
@@ -67,7 +68,11 @@ The organization and agent are resolved from the target; OpenAI-Organization and
 ## Which agents a key can call
 
 `GET /v1/models` lists exactly the agents a completion with the same key
-would run, each as `agent:<id>` in the OpenAI model shape, and
+would run, each twice in the OpenAI model shape: as `agent:<id>`, and as the
+readable `agent:<org-slug>/<agent-slug>` (the agent's name as a slug) that the
+completion routes accept as well, so a model picker shows something a person
+recognises. Each carries the agent's `name`, and `owned_by` is the
+organization's slug. A slug two agents share is listed only by id.
 `GET /v1/models/{model}` answers for the same set:
 
 - only **active** agents; a draft or paused agent is not listed, and a
@@ -112,9 +117,18 @@ curl -X POST https://api.almyty.com/v1/chat/completions \
 | `stream` | boolean | No | Stream the answer as SSE |
 | `stream_options` | object | No | `{ "include_usage": true }` adds a final usage-bearing chunk before `[DONE]` |
 
-`user`, `metadata`, `store` and `parallel_tool_calls` are accepted and have no
-effect. Limits: at most 100 messages, 100 KB per message, 1 MB per request
-body.
+`user`, `metadata`, `store`, `reasoning_effort` and `parallel_tool_calls` are
+accepted and have no effect. Limits: at most 100 messages, 100 KB per message,
+1 MB per request body (client tools not counted).
+
+### Client tools are ignored
+
+A coding assistant (OpenCode, Pi) sends its own tools with every request.
+`tools`, `functions`, `tool_choice` and `function_call` are accepted and
+ignored: the agent runs its own tools and answers with the finished text, and
+the response never carries `tool_calls` for a client tool. The
+`x-almyty-client-tools-ignored` response header says how many tools were set
+aside.
 
 ### Message roles
 
@@ -135,10 +149,9 @@ single user message with no system message is passed through unchanged.
 These come back as a `400` whose `error.param` names the field, before the
 agent runs:
 
-`tools`, `tool_choice` (other than `none`), `functions`, `function_call`, a
-`response_format` other than `text`, `n` other than `1`, `top_p` other than
-`1`, a non-zero `frequency_penalty` or `presence_penalty`, `stop`, `seed`,
-`logprobs`, `top_logprobs`.
+a `response_format` other than `text`, `n` other than `1`, `top_p` other
+than `1`, a non-zero `frequency_penalty` or `presence_penalty`, `stop`,
+`seed`, `logprobs`, `top_logprobs`.
 
 The defaults a client library sends without being asked to (`n: 1`,
 `top_p: 1`, zero penalties) are accepted, since their behaviour is already
@@ -147,10 +160,10 @@ what happens.
 ```json
 {
   "error": {
-    "message": "This endpoint does not take client-declared tools. An almyty agent runs its own tools and returns the finished answer, so there is no turn at which one could be handed back to you. Give the agent the tools instead.",
+    "message": "n must be 1. An agent run produces one answer, so a larger n would return fewer choices than you asked for.",
     "type": "invalid_request_error",
     "code": "unsupported_parameter",
-    "param": "tools"
+    "param": "n"
   }
 }
 ```
@@ -188,12 +201,11 @@ what happens.
 
 ### Token usage
 
-For a workflow agent `prompt_tokens` and `completion_tokens` are what the
-providers reported, summed over the run's LLM steps. An autonomous run records
-only its total, so the split comes back as `0`/`0` with a real
-`total_tokens`. The `x-almyty-usage-split` header says which you are looking
-at: `measured`, `unavailable`, or `in-stream` on a streamed response (read the
-final usage chunk).
+`prompt_tokens` and `completion_tokens` are what the providers reported,
+summed over the run's LLM steps (for an autonomous agent, over its steps), and
+`total_tokens` is the run's total. The `x-almyty-usage-split` header says which
+you are looking at: `measured`, `unavailable` (no step reported a split), or
+`in-stream` on a streamed response (read the final usage chunk).
 
 ### Streaming
 
@@ -281,8 +293,9 @@ the agent runs API for human-in-the-loop work.
 
 An agent runs its own tools. A `tool_call` node executes inside the run and
 the answer comes back finished, so there is no turn at which a tool could be
-handed back for you to run, and no `tool_calls` in the response. Give the
-agent the tools instead of declaring them on the request.
+handed back for you to run, and no `tool_calls` in the response. Tools a
+request declares are ignored (counted in `x-almyty-client-tools-ignored`).
+Give the agent the tools it needs instead.
 
 ## Errors
 
@@ -317,5 +330,5 @@ minute.
 - Token-by-token streaming covers the answer shapes listed under
   [Streaming](#streaming); any other agent streams its answer in one piece
   when the run finishes
-- Client-declared tools and structured-output modes are refused, not ignored
+- Structured-output modes are refused; client-declared tools are ignored
 - `/v1/responses`, embeddings and the other OpenAI endpoints are not served

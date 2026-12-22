@@ -94,6 +94,11 @@ export function gatewaySlugOf(gateway: ConnectableGateway): string {
 export const GATEWAY_PROTOCOLS = ['mcp', 'utcp', 'skills'] as const
 export type GatewayProtocol = (typeof GATEWAY_PROTOCOLS)[number]
 
+/** A tools gateway (MCP, UTCP, Skills), as opposed to a channel's gateway. */
+export function isToolGatewayType(type: string | undefined | null): type is GatewayProtocol {
+  return (GATEWAY_PROTOCOLS as readonly string[]).includes(type ?? '')
+}
+
 /** Which client snippets each protocol serves. */
 const SNIPPETS_BY_PROTOCOL: Record<GatewayProtocol, ClientSnippet['id'][]> = {
   mcp: ['terminal', 'editor', 'desktop', 'mcp'],

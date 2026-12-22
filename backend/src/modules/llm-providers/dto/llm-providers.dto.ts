@@ -156,6 +156,12 @@ export interface ChatRequest {
    * the reply tolerantly.
    */
   responseFormat?: { name: string; schema: Record<string, any> };
+  /**
+   * How long this call may wait for its whole reply, when that is longer
+   * than the provider's own timeout (call-timeout.ts). For a call that is
+   * not streamed and reads a large context; capped at the runner's ceiling.
+   */
+  timeoutMs?: number;
 }
 
 

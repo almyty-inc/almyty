@@ -1520,18 +1520,98 @@ export interface VendorListPrice {
 
 /**
  * The vendor's own price for a model, when its profile carries a price
- * list and the list names the model (ids compared case-insensitively).
+ * list and the list names the model (see listedPrice for how ids match).
  */
 export function vendorListPrice(type: string, vendorModelId: string): VendorListPrice | null {
   const prices = BY_KEY.get(type as LlmProviderType)?.prices;
   if (!prices || !vendorModelId) return null;
-  const wanted = vendorModelId.toLowerCase();
-  const hit = Object.entries(prices.models).find(([id]) => id.toLowerCase() === wanted);
-  if (!hit) return null;
-  warnIfPriceListStale(type);
-  return { ...hit[1], currency: prices.currency, source: prices.source, checked: prices.checked };
+  const hit = listedPrice(prices, vendorModelId);
+  if (hit) warnIfPriceListStale(type);
+  return hit;
 }
 
+/**
+ * A model id reduced to its name: lowercased, without a namespace
+ * ("moonshotai/"), a ":tag" ("deepseek-v4.1-flash:1214", ":latest") or a
+ * "-cloud" suffix ("glm-5.3:cloud", "gpt-oss:120b-cloud" is "gpt-oss").
+ */
+export function modelNameKey(id: string): string {
+  let name = id.trim().toLowerCase();
+  const slash = name.lastIndexOf('/');
+  if (slash >= 0) name = name.slice(slash + 1);
+  const colon = name.indexOf(':');
+  if (colon >= 0) name = name.slice(0, colon);
+  return name.replace(/-cloud$/, '');
+}
+
+/**
+ * A model's price from one price list. The id the vendor's /models lists
+ * first, case-insensitively; then the same id without a "-cloud" suffix or
+ * ":cloud" tag (how Ollama names its cloud models); then by name alone
+ * (modelNameKey), but only when that name picks exactly one entry, so
+ * "gpt-oss:20b" never takes the price of "gpt-oss:120b".
+ */
+export function listedPrice(list: VendorPriceList, vendorModelId: string): VendorListPrice | null {
+  if (!vendorModelId) return null;
+  const entries = Object.entries(list.models);
+  const wanted = vendorModelId.trim().toLowerCase();
+  const withoutCloud = wanted.replace(/(?::cloud|-cloud)$/, '');
+  let hit = entries.find(([id]) => id.toLowerCase() === wanted) ?? entries.find(([id]) => id.toLowerCase() === withoutCloud);
+  if (!hit) {
+    const name = modelNameKey(wanted);
+    const named = entries.filter(([id]) => modelNameKey(id) === name);
+    if (named.length === 1) hit = named[0];
+  }
+  if (!hit) return null;
+  return { ...hit[1], currency: list.currency, source: list.source, checked: list.checked };
+}
+
+/**
+ * Ollama Cloud's published per-token prices (ollama.com/pricing), in US
+ * dollars per million tokens. Ollama Cloud bills pay as you go per token,
+ * and a plan's monthly usage credits are spent at the same rates, so a
+ * call costs this either way. Not on a server someone runs (that is
+ * free). The standard rate: off-peak rates (outside 12:00-18:00 UTC on
+ * weekdays, and weekends) halve a few models' prices and are not
+ * modelled, nor are cached-input prices.
+ */
+export const OLLAMA_CLOUD_PRICES: VendorPriceList = {
+  currency: 'USD',
+  source: 'https://ollama.com/pricing',
+  checked: '2026-12-22',
+  models: {
+    beam: { inPerMTok: 0.125, outPerMTok: 0.4 },
+    'deepseek-v4.1-flash': { inPerMTok: 0.3, outPerMTok: 1.2 },
+    'deepseek-v4-pro': { inPerMTok: 1.32, outPerMTok: 3.96 },
+    ergo: { inPerMTok: 1.1, outPerMTok: 3.3 },
+    gemma4: { inPerMTok: 0.14, outPerMTok: 0.4 },
+    'glm-5.4': { inPerMTok: 1.4, outPerMTok: 4.4 },
+    'glm-5.3': { inPerMTok: 1.4, outPerMTok: 4.4 },
+    'glm-5.3-flash': { inPerMTok: 0.15, outPerMTok: 0.5 },
+    'glm-5.2': { inPerMTok: 1.4, outPerMTok: 4.4 },
+    'gpt-oss:120b': { inPerMTok: 0.15, outPerMTok: 0.6 },
+    'gpt-oss:20b': { inPerMTok: 0.07, outPerMTok: 0.3 },
+    hy4: { inPerMTok: 0.834, outPerMTok: 2.501 },
+    'inkling-2-small': { inPerMTok: 0.3, outPerMTok: 1.0 },
+    'kimi-k3.1-pro': { inPerMTok: 2.0, outPerMTok: 10.0 },
+    'kimi-k3': { inPerMTok: 3.0, outPerMTok: 15.0 },
+    'kimi-k2.7-code': { inPerMTok: 0.95, outPerMTok: 4.0 },
+    'kimi-k2.6': { inPerMTok: 0.95, outPerMTok: 4.0 },
+    'mimo-v2.6-flash': { inPerMTok: 0.14, outPerMTok: 0.28 },
+    'mimo-v2.6-pro': { inPerMTok: 0.435, outPerMTok: 0.87 },
+    'minimax-m3.1-flash': { inPerMTok: 0.15, outPerMTok: 0.6 },
+    'minimax-m3': { inPerMTok: 0.6, outPerMTok: 2.4 },
+    'mistral-large-4': { inPerMTok: 0.7, outPerMTok: 2.1 },
+    'muse-spark-open': { inPerMTok: 1.25, outPerMTok: 4.25 },
+    'nemotron-3-super': { inPerMTok: 0.015, outPerMTok: 0.6 },
+    'nemotron-3-ultra': { inPerMTok: 0.1, outPerMTok: 3.0 },
+  },
+};
+
+/** What a model costs on Ollama Cloud, from its published list; null for a model the list does not name. */
+export function ollamaCloudPrice(vendorModelId: string): VendorListPrice | null {
+  return listedPrice(OLLAMA_CLOUD_PRICES, vendorModelId);
+}
 const STALE_PRICE_LISTS_WARNED = new Set<string>();
 const priceListLogger = new Logger('VendorPriceList');
 

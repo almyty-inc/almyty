@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
-import { actionDetailsOf, policyStepOf, withoutInternalFields } from '../approval-summary'
+import { actionDetailsOf, callTitle, isLongValue, policyStepOf, withoutInternalFields } from '../approval-summary'
 import { formatDateTime } from '../utils'
 
 /**
@@ -69,6 +69,37 @@ describe('actionDetailsOf', () => {
     // A field merely containing "end" is not an end: send_updates keeps its place.
     expect(labels(actionDetailsOf({ parameters: { send_updates: 'all', start: 'a' } }))).toEqual(['Send updates', 'Start'])
   })
+
+  it('reads a list of objects as items with their own fields, not one joined line', () => {
+    const rows = actionDetailsOf({
+      tool: 'request_approval',
+      comments: [
+        { repo: 'almyty-inc/northwind-shop-demo', issue: 1, body: 'Thanks -- bot 1', _id: 'x' },
+        { repo: 'almyty-inc/northwind-shop-demo', issue: 2, body: 'Thanks -- bot 2' },
+      ],
+    })
+    expect(rows).toEqual([
+      {
+        label: 'Comments',
+        value: '2 items',
+        items: [
+          [{ label: 'Repo', value: 'almyty-inc/northwind-shop-demo' }, { label: 'Issue', value: '1' }, { label: 'Body', value: 'Thanks -- bot 1' }],
+          [{ label: 'Repo', value: 'almyty-inc/northwind-shop-demo' }, { label: 'Issue', value: '2' }, { label: 'Body', value: 'Thanks -- bot 2' }],
+        ],
+      },
+    ])
+    // Item fields take the titles of the array's item schema.
+    const titled = actionDetailsOf({ parameters: { lines: [{ sku: 'A', qty: 2 }] } }, { properties: { lines: { items: { properties: { sku: { title: 'Product' } } } } } })
+    expect(titled[0].items).toEqual([[{ label: 'Product', value: 'A' }, { label: 'Qty', value: '2' }]])
+    // A list of plain values, or of one-field objects, stays one line.
+    expect(actionDetailsOf({ parameters: { labels: ['bug', 'triage'] } })).toEqual([{ label: 'Labels', value: 'bug, triage' }])
+  })
+
+  it('tells text from short values', () => {
+    expect(isLongValue('almyty-inc/northwind-shop-demo')).toBe(false)
+    expect(isLongValue('Line one\nLine two')).toBe(true)
+    expect(isLongValue('x'.repeat(60))).toBe(true)
+  })
 })
 
 describe('withoutInternalFields', () => {
@@ -115,5 +146,19 @@ describe('policyStepOf', () => {
   it('never puts the internal bookkeeping in its words', () => {
     const text = policyStepOf(progress(0, [['Finance', 'finance', 1, 0], ['Admin', 'admin', 1, 0]]))!
     expect(text).not.toMatch(/policyId|_policy|p1/)
+  })
+})
+
+describe('callTitle: what the call will do, for the Approvals list', () => {
+  it('names the tool and what it acts on', () => {
+    expect(callTitle({ tool: 'Create comment', parameters: { owner: 'almyty-inc', repo: 'northwind-shop-demo', issue_number: 1, body: 'Thanks' } })).toBe(
+      'Create comment on almyty-inc/northwind-shop-demo#1',
+    )
+    // Grouped arguments ({ path, body }) read the same.
+    expect(callTitle({ tool: 'Add labels', parameters: { path: { owner: 'a', repo: 'b', issue_number: 3 }, body: { labels: ['bug'] } } })).toBe('Add labels on a/b#3')
+    expect(callTitle({ tool: 'Send email', parameters: { to: 'ana@x.example', subject: 'Hi' } })).toBe('Send email to ana@x.example')
+    expect(callTitle({ tool: 'Create task', parameters: { title: 'Call back' } })).toBe('Create task: Call back')
+    expect(callTitle({ tool: 'Ping', parameters: {} })).toBe('Ping')
+    expect(callTitle({ reason: 'x' })).toBeNull()
   })
 })

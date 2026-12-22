@@ -195,6 +195,28 @@ Link: <https://docs.almyty.com/gateways/mcp#legacy-sse-transport>; rel="deprecat
 
 A request that carries an `Origin` header must come from the dashboard, the API's own origin, or an origin in `MCP_ALLOWED_ORIGINS` (comma list); anything else gets `403` with an id-less JSON-RPC error, before authentication. Requests without `Origin` (command-line assistants, code editors, curl, the stdio proxy) are not affected. Outside production, MCP Inspector's local origin (`http://localhost:6274`) is allowed.
 
+An AI app that runs in a web page and calls the gateway from the browser sends its page's origin, so it is refused until that origin is allowed. On a self-hosted install, add the origin to `MCP_ALLOWED_ORIGINS` on the API and restart it:
+
+```bash
+MCP_ALLOWED_ORIGINS=https://app.example.com,https://other.example.com
+```
+
+The `403` names the variable and carries the refused origin in `error.data`, so the fix can be read off the answer:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": null,
+  "error": {
+    "code": -32600,
+    "message": "Forbidden: Origin not allowed. To allow it, add the origin to MCP_ALLOWED_ORIGINS on the server.",
+    "data": { "origin": "https://app.example.com", "allowWith": "MCP_ALLOWED_ORIGINS" }
+  }
+}
+```
+
+Nothing is allowed by default beyond the list above: the check keeps a web page on another origin from reaching a gateway with a visitor's network position (DNS rebinding included). Apps that connect from their own servers send no `Origin` and need no entry.
+
 ### Tools
 
 `tools/list` returns the gateway's tools sorted by name, then id, so the list is the same on every call. Each tool carries:
@@ -215,7 +237,11 @@ Annotations come from the tool's stored side-effect class (see [Tools, for devel
 
 ### Request log
 
+A gateway's **Events** tab lists the requests clients made to that gateway, newest first: the time, the MCP method (and the tool, for a `tools/call`), the status, how long it took and the client. **Analytics > Request log** shows the same rows for every gateway, with a gateway filter.
+
 Every MCP request's row in the request log records the protocol version, how it was decided (`modern` for a 2026-07-28 request, `legacy` when negotiated or named by the header, `assumed` without a header), the method, the outcome and the client's name and version (`metadata.mcp`). A 2026-07-28 client names itself on every request; older clients only on `initialize`, and the row's User-Agent identifies them after that.
+
+Requests without JSON-RPC are logged by what they are: `GET (no stream)` for a client asking for a server stream (answered `405`), `session end` for a `DELETE` (also `405`, there is no session), and `preflight` for a browser's `OPTIONS`. A `POST` whose body names no method is `not JSON-RPC`.
 
 A 2026-07-28 request may carry W3C trace context in `_meta` (`traceparent`, `tracestate`, `baggage`). A well-formed one is kept, not followed: it is stored as `metadata.mcp.trace` on the request log row, and as `metadata.trace` on the tool execution and audit rows written while the request runs, so you can join our rows to your own trace.
 

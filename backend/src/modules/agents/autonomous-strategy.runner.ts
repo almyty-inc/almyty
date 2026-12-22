@@ -1,3 +1,4 @@
+import { replyText } from '../llm-providers/reply-text';
 import type { AgentRun } from '../../entities/agent-run.entity';
 import type { ChatRequest, ChatResponse } from '../llm-providers/llm-providers.service';
 import { principalOfRun } from '../../common/authorization/execution-access.service';
@@ -246,7 +247,7 @@ export class AutonomousStrategyRunner {
       run.totalTokens += tokens;
       chargeRole(run, role, costs, tokens);
       return {
-        content: response.message?.content || '',
+        content: replyText(response.message?.content),
         cost,
         costs,
         inputTokens,

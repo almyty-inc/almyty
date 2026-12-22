@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/table'
 
 import { formatDateTime, pluralized } from '@/lib/utils'
-import { runInputPreview, runInputText } from '@/lib/run-input'
+import { runInputPreview, runInputText, runListLine, runWokenBy } from '@/lib/run-input'
 import { agentsApi } from '@/lib/api'
 import { EmptyState } from '@/components/ui/empty-state'
 import { costsOf, costsTitle, formatCosts, formatDuration } from '@/lib/format'
@@ -337,7 +337,7 @@ function RunRow({ run, onOpen }: { run: AgentRun; onOpen: () => void }) {
         <DeliveryNote outcome={run.metadata?.channelDelivery} />
       </TableCell>
       <TableCell className="text-sm max-w-[200px] truncate">
-        {runInputPreview(run.input)}
+        {runListLine(run)}
       </TableCell>
       <TableCell className="text-sm" title={runTurnsTitle(run)}>
         {runStepCount(run)}
@@ -488,7 +488,7 @@ function OpenedRun({
       />
       <CardContent className="flow-root space-y-4">
         {/* What the run was asked. */}
-        <RunInput input={run.input} />
+        <RunInput input={run.input} wokenBy={runWokenBy(run)} />
         {/* A run held for a person: the request beside its steps
             (floated right on wide screens, first on a phone). */}
         {run.status === 'waiting_approval' && (
@@ -594,13 +594,19 @@ const LONG_INPUT_LINES = 4
  * list shows it cut to one line; here it is whole, a long one folded to
  * its first lines until "Show all".
  */
-export function RunInput({ input }: { input: unknown }) {
+export function RunInput({ input, wokenBy }: { input: unknown; wokenBy?: string | null }) {
   const text = runInputText(input)
   const [expanded, setExpanded] = useState(false)
   if (!text) return null
   const long = text.length > LONG_INPUT_CHARS || text.split('\n').length > LONG_INPUT_LINES
   return (
     <div data-testid="run-input">
+      {/* An always-on run: what woke it first; the wake prompt below is the same on every run. */}
+      {wokenBy && (
+        <p className="mb-3 text-sm font-medium text-foreground [overflow-wrap:anywhere]" data-testid="run-woken-by">
+          {wokenBy}
+        </p>
+      )}
       <h4 className="mb-1.5 text-sm font-semibold">Input</h4>
       <div
         className={`rounded-lg border bg-surround p-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere] ${long && !expanded ? 'line-clamp-4' : 'max-h-[400px] overflow-auto'}`}

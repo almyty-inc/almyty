@@ -22,6 +22,8 @@ Usage:
 
 Commands:
   install <ref>                  Write skills into local AI coding agents
+  install-agent <org>/<agent>    Install an almyty agent as a skill: the coding
+                                 agent asks it with npx @almyty/chat -m
   list [ref]                     Skills available to you, all or per gateway
   search <query>                 Search your gateways' skills by keyword
   run <ref> [--key value ...]    Execute one skill and print its result
@@ -41,7 +43,8 @@ References:
 
 Install targets:
   --agent, -a <name>             Install to the named agent. Repeatable,
-                                 partial match ("-a codex -a claude").
+                                 exact name first, then prefix, then partial
+                                 ("-a codex -a claude", "-a pi" is Pi).
                                  '*' or 'all' means every known agent.
   --path, -p <dir>               Install to this directory. Repeatable.
                                  Bypasses agent detection entirely.
@@ -102,6 +105,7 @@ Examples:
   npx @almyty/skills gateways
   npx @almyty/skills install acme/petstore --dry-run
   npx @almyty/skills install acme/petstore -a codex -a claude
+  npx @almyty/skills install-agent acme/support -a pi
   npx @almyty/skills install acme/petstore --all --global
   npx @almyty/skills search weather --json
   npx @almyty/skills run acme/petstore/get-pet --petId 123

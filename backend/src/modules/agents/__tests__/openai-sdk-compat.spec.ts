@@ -283,16 +283,19 @@ describe('the official openai SDK against /v1', () => {
 
   describe('models', () => {
     const listed = async (name: string) => (await client(name).models.list()).data.map((m) => m.id).sort();
+    // Each agent is listed twice: by id, and by its readable agent:<slug>.
+    const listedIds = async (name: string) => (await listed(name)).filter((id) => /^agent:[0-9a-f]{8}-/.test(id));
 
     it('lists the active agents the key may run, and nothing else', async () => {
-      expect(await listed('member')).toEqual(
+      expect(await listedIds('member')).toEqual(
         [`agent:${ID.echo}`, `agent:${ID.team}`, `agent:${ID.auto}`, `agent:${ID.twoStep}`, `agent:${ID.mapped}`].sort(),
       );
-      expect(await listed('nonmember')).toEqual(
+      expect(await listedIds('nonmember')).toEqual(
         [`agent:${ID.echo}`, `agent:${ID.auto}`, `agent:${ID.twoStep}`, `agent:${ID.mapped}`].sort(),
       );
-      expect(await listed('owner')).toContain(`agent:${ID.private}`);
-      expect(await listed('onlyecho')).toEqual([`agent:${ID.echo}`]);
+      expect(await listedIds('owner')).toContain(`agent:${ID.private}`);
+      expect(await listedIds('onlyecho')).toEqual([`agent:${ID.echo}`]);
+      expect(await listed('onlyecho')).toEqual([`agent:${ID.echo}`, 'agent:echo-agent']);
       expect(await listed('elsewhere')).toEqual([]);
     });
 
@@ -396,9 +399,27 @@ describe('the official openai SDK against /v1', () => {
       expect(llm.calls).toHaveLength(0);
     });
 
+    it('accepts the tools a coding harness sends, ignores them, and never answers with a tool call', async () => {
+      const raw = await client()
+        .chat.completions.create({
+          model: `agent:${ID.echo}`,
+          messages: [{ role: 'user', content: 'hi' }],
+          tools: [
+            { type: 'function', function: { name: 'bash', parameters: { type: 'object' } } },
+            { type: 'function', function: { name: 'read', parameters: { type: 'object' } } },
+          ],
+          tool_choice: 'auto',
+          parallel_tool_calls: true,
+        } as any)
+        .withResponse();
+      expect(raw.response.headers.get('x-almyty-client-tools-ignored')).toBe('2');
+      const completion = raw.data as OpenAI.Chat.Completions.ChatCompletion;
+      expect(completion.choices[0].message.content).toContain('hi');
+      expect(completion.choices[0].message.tool_calls).toBeUndefined();
+      expect(completion.choices[0].finish_reason).toBe('stop');
+    });
+
     it.each([
-      ['tools', { tools: [{ type: 'function', function: { name: 'f', parameters: { type: 'object' } } }] }],
-      ['tool_choice', { tool_choice: 'required' }],
       ['n', { n: 2 }],
       ['response_format', { response_format: { type: 'json_object' } }],
       ['top_p', { top_p: 0.5 }],
