@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 import { AgentStepProcessor } from '../agent-step-processor';
-import { AgentVerifierHelper, CHECKER_MAX_TOKENS, CHECKER_ROOMY_MAX_TOKENS, checkerOutputLimit } from '../agent-verifier.helper';
+import { AgentVerifierHelper, checkerOutputLimit } from '../agent-verifier.helper';
 import { AutonomousStrategyRunner } from '../autonomous-strategy.runner';
 import { FIELDS_LEFT_OUT, fitResult, leftOutFieldsOf, runEvidence, toolResultsFromMessages } from '../checker-evidence';
 import { falseDateArithmetic, windowNote } from '../date-arithmetic';
@@ -354,22 +354,22 @@ describe("5. the checker judges by the agent's own rules (run b60bacad)", () => 
 });
 
 describe('6. the checker reply has room (run 560ef789)', () => {
-  it('asks for 8,192 tokens where the model card allows it, its own most where less, 4,096 when unknown', () => {
-    expect(checkerOutputLimit(64_000)).toBe(CHECKER_ROOMY_MAX_TOKENS);
-    expect(CHECKER_ROOMY_MAX_TOKENS).toBe(8_192);
+  it("asks for the model card's most output, and none of its own when the card does not say (the provider path gives the model's most)", () => {
+    expect(checkerOutputLimit(64_000)).toBe(64_000);
     expect(checkerOutputLimit(4_096)).toBe(4_096);
-    expect(checkerOutputLimit(null)).toBe(CHECKER_MAX_TOKENS);
-    expect(checkerOutputLimit(undefined)).toBe(4_096);
+    expect(checkerOutputLimit(null)).toBeUndefined();
+    expect(checkerOutputLimit(undefined)).toBeUndefined();
+    expect(checkerOutputLimit(0)).toBeUndefined();
   });
 
   it("prepareCheck reads the card's most output, and keeps a checker's own setting", async () => {
     const roomy = processorWith({ card: { id: 'm', contextLength: 200_000, maxOutputTokens: 64_000 } });
     const [sized] = (await roomy.self.prepareCheck({ id: 'r', organizationId: 'o', steps: [] }, null, [{ providerId: 'p', model: 'claude-haiku-4-5' }], 'a')).checkers;
-    expect(sized.maxTokens).toBe(8_192);
+    expect(sized.maxTokens).toBe(64_000);
     expect(roomy.findOne).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ maxOutputTokens: true }) }));
 
     const unknown = processorWith({ card: null });
-    expect((await unknown.self.prepareCheck({ id: 'r', organizationId: 'o', steps: [] }, null, [{ providerId: 'p', model: 'x' }], 'a')).checkers[0].maxTokens).toBe(4_096);
+    expect((await unknown.self.prepareCheck({ id: 'r', organizationId: 'o', steps: [] }, null, [{ providerId: 'p', model: 'x' }], 'a')).checkers[0].maxTokens).toBeUndefined();
 
     const own = processorWith({ card: { id: 'm', maxOutputTokens: 64_000 } });
     expect((await own.self.prepareCheck({ id: 'r', organizationId: 'o', steps: [] }, null, [{ providerId: 'p', model: 'x', maxTokens: 2_000 }], 'a')).checkers[0].maxTokens).toBe(2_000);

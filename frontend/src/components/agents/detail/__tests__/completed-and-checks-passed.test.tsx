@@ -77,6 +77,20 @@ describe('the agent header numbers', () => {
     expect(screen.getByTestId('agent-stat-completed')).toHaveTextContent('--')
     expect(screen.queryByText('$3.50')).not.toBeInTheDocument()
   })
+
+  // Staging 2026-12-22: "Total runs 0" while a run was running and another waited for approval.
+  it('counts runs still going in the total, and says how many are going', () => {
+    const agent = {
+      ...checked(),
+      agentConfig: {},
+      runStats: { runs: 0, completed: 0, checked: 0, checksPassed: 0, averageRunTimeMs: 0, totalCost: 0, active: 2 },
+    } as Agent
+    render(<AgentStats agent={agent} />)
+    expect(screen.getByTestId('agent-stat-total-runs')).toHaveTextContent('2')
+    expect(screen.getByTestId('agent-stat-active-runs')).toHaveTextContent('2 going now')
+    // Completed is over finished runs: none yet.
+    expect(screen.getByTestId('agent-stat-completed')).toHaveTextContent('--')
+  })
 })
 
 describe('the agent header', () => {

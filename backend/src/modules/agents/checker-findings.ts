@@ -199,6 +199,9 @@ export function verifyCheckerFinding(f: CheckerFindingInput, answer: string, evi
   if (wrongOrder) return { verified: false, why: wrongOrder };
   const wrongDays = falseDateArithmetic(rule, now);
   if (wrongDays) return { verified: false, why: `its day arithmetic is wrong: ${wrongDays}` };
+  // "must be No, not Yes": a correction of the answer that quotes where in the tool results it reads that.
+  const correction = verifyCorrection(claim, snippet, rule, answer, evidence);
+  if (correction) return correction;
 
   // The snippet must be data of the item the claim is about.
   const index = toolItems(evidence);
@@ -252,5 +255,95 @@ export function verifyCheckerFinding(f: CheckerFindingInput, answer: string, evi
 export function verifiedRule(found: VerifiedFinding): string {
   const value = found.answerValue.length > 80 ? `${found.answerValue.slice(0, 79)}…` : found.answerValue;
   const lead = found.item ? `${found.item}: ` : '';
+  // A correction the checker states ("must be No, not Yes"): the answer's value against the right one.
+  if (found.field === ANSWER_FIELD) return `${lead}the answer says ${value}, but the tool results show it must be ${found.toolValue}`;
   return `${lead}the answer gives ${found.field} ${value}, but the tool results say ${found.toolValue}`;
+}
+
+/** The field of a finding that corrects a value of the answer itself (correctionOf). */
+export const ANSWER_FIELD = 'answer';
+
+/**
+ * "the answer to (1) full refund must be No, not Yes": a checker stating
+ * that the answer (or a part of it) is wrong, with the right value and the
+ * wrong one. Only the plain correction phrasings: "must/should be X, not
+ * Y", "the correct answer is X, not Y", "X, not Y as the answer says".
+ * Null when the text states no correction.
+ */
+export function correctionOf(text: string): { right: string; wrong: string } | null {
+  const t = String(text ?? '').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  const value = `["']?([^"',;.:()\\n]{1,60}?)["']?`;
+  // The wrong value runs to the end of its clause ("not 4 items"); wrongIn keeps what the answer really says of it.
+  const wrongValue = `["']?([^"',;.:()\\n]{1,60})["']?`;
+  const patterns = [
+    new RegExp(`\\b(?:must|should|would)(?: have)? (?:be|been|read|say) ${value},? (?:and )?(?:not|rather than|instead of) ${wrongValue}(?=["'\\s,;.)]|$)`, 'i'),
+    new RegExp(`\\bthe (?:correct|right|true) (?:answer|value|response)(?: to [^,;]{1,60})? (?:is|would be) ${value},? (?:not|rather than|instead of) ${wrongValue}(?=["'\\s,;.)]|$)`, 'i'),
+  ];
+  for (const re of patterns) {
+    const m = re.exec(t);
+    if (!m) continue;
+    const right = m[1].trim();
+    const wrong = m[2].trim();
+    if (right && wrong && plain(right) !== plain(wrong)) return { right, wrong };
+  }
+  return null;
+}
+
+/** Whether `word` stands in `text` as a word of its own, compared loosely. */
+function hasWord(text: string, word: string): boolean {
+  const w = loose(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return w.length > 0 && new RegExp(`(?:^|[^a-z0-9])${w}(?:$|[^a-z0-9])`, 'i').test(loose(text));
+}
+
+/**
+ * The longest leading words of a stated wrong value that `text` holds:
+ * "not Yes for the refund" names "Yes" when the answer says "Yes". Null
+ * when the text holds not even its first word.
+ */
+function wrongIn(text: string, wrong: string): string | null {
+  const words = wrong.trim().split(/\s+/).filter(Boolean);
+  for (let n = words.length; n > 0; n--) {
+    const candidate = words.slice(0, n).join(' ');
+    if (hasWord(text, candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * A finding the checker states as a correction of the answer, verified by
+ * the code: the claim it quotes is in the answer and gives the value it
+ * calls wrong, and the evidence it quotes is in the tool results. The
+ * checker's reading of that evidence decides; a checker that says the
+ * answer is wrong, and shows where, fails it (refute-only, never a note).
+ */
+export function verifyCorrection(claim: string, snippet: string, rule: string, answer: string, evidence: string): FindingCheck | null {
+  const fix = correctionOf(rule);
+  if (!fix) return null;
+  if (!claim || !quotedIn(claim, answer, loose)) return null;
+  const wrong = wrongIn(claim, fix.wrong);
+  if (!wrong) return null;
+  const tools = toolPart(evidence ?? '');
+  if (!snippet || !tools.trim() || !quotedIn(snippet, tools, looseData)) return null;
+  return { verified: true, finding: { field: ANSWER_FIELD, answerValue: wrong, toolValue: fix.right } };
+}
+
+/**
+ * A checker note that says the answer is wrong ("must be No, not Yes") and
+ * quotes the tool results it reads that from: a finding, not a note. The
+ * value it calls wrong must be in the answer, and a quoted passage of the
+ * note (in quotes, at least 8 characters) in the tool results. Anything
+ * else stays a note.
+ */
+export function noteAsCorrection(note: string, answer: string, evidence: string): { claim: string; evidence: string; finding: VerifiedFinding } | null {
+  const fix = correctionOf(note);
+  const wrong = fix ? wrongIn(answer, fix.wrong) : null;
+  if (!fix || !wrong) return null;
+  const tools = toolPart(evidence ?? '');
+  if (!tools.trim()) return null;
+  const text = String(note).replace(/[“”]/g, '"');
+  const quoted = Array.from(text.matchAll(/"([^"]{8,400})"/g), (m) => m[1]).find((q) => quotedIn(q, tools, looseData));
+  if (!quoted) return null;
+  // The answer's line that gives the wrong value: the claim the finding is about.
+  const line = answer.split('\n').find((l) => hasWord(l, wrong))?.trim() ?? wrong;
+  return { claim: line.length > 200 ? `${line.slice(0, 199)}…` : line, evidence: quoted, finding: { field: ANSWER_FIELD, answerValue: wrong, toolValue: fix.right } };
 }

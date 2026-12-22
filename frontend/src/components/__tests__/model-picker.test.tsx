@@ -308,6 +308,22 @@ describe('ModelPicker', () => {
     renderPicker({})
     expect(await screen.findByTestId('t-model-loading')).toHaveTextContent('Loading models')
   })
+
+  it('names the connection on an option whose model id another connection also lists', async () => {
+    const OLLAMA = { id: 'prov-ollama', name: 'Ollama Cloud', type: 'ollama', status: 'active' }
+    const MISTRAL = { id: 'prov-mistral', name: 'Mistral AI', type: 'mistral', status: 'active' }
+    vi.mocked(llmProvidersApi.getAll).mockResolvedValue([OLLAMA, MISTRAL] as any)
+    vi.mocked(modelsApi.list).mockResolvedValue([
+      card(OLLAMA.id, 'mistral-large-4', { id: 'c1' }),
+      card(MISTRAL.id, 'mistral-large-4', { id: 'c2' }),
+      card(MISTRAL.id, 'mistral-small-4', { id: 'c3' }),
+    ])
+    renderPicker({})
+    const list = await open()
+    expect(optionNames(list)).toEqual(['mistral-large-4· Ollama Cloud', 'mistral-large-4· Mistral AI', 'mistral-small-4'])
+    // A model only one connection lists reads as before.
+    expect(optionFor(list, 'mistral-small-4').querySelector('[data-testid=model-option-provider]')).toBeNull()
+  })
 })
 
 describe('ModelPicker search relevance', () => {

@@ -265,11 +265,12 @@ These rules hold for the verify gate and the strategy checks alike
 - When the request names a window ("look back 7 days", "since
   2026-11-01"), the checker is given its first and last day, and told to
   count the days between dates rather than estimate them.
-- A checker call asks for 8,192 output tokens where its model card says
-  the model may write that much (the card's most output comes from the
-  price feed), the model's own most where that is less, and 4,096 when
-  the card does not say, unless the checker sets its own. A reply cut
-  off mid-way is read up to its last complete item.
+- A checker call asks for as much output as its model card says the
+  model may write; when the card does not say, it names no limit of its
+  own and the provider path gives the model its most (`output-limit.ts`),
+  unless the checker sets its own. Checkers are asked for a concise
+  verdict. A reply cut off mid-way is read up to its last complete item;
+  one that could not be read at all says it was cut off.
 
 ### What decides the verdict
 
@@ -315,6 +316,13 @@ newer than 4.17.21") or false day arithmetic is not confirmed. A
 confirmed finding is written in the platform's words, naming the item
 and the field.
 
+A checker that says the answer, or part of it, is wrong ("the answer to
+(1) must be No, not Yes") fails it: it is told to put that in `failures`,
+never in `notes`, and such a correction is confirmed when its claim is in
+the answer and gives the value it calls wrong, and its evidence is in the
+tool results. A note that states such a correction and quotes the tool
+results it reads it from counts the same way.
+
 **Checker notes.** Everything else a checker says is a checker note:
 whether an item meets the agent's rules, which items it picked or left
 out, relevance, wording, style, and every failure the code could not
@@ -335,11 +343,12 @@ note.
 A workflow's `verify` step and a mid-run review have no tool results to
 check against; there a checker's failure counts as it gives it, unless
 it states a false version order or false day arithmetic.
-- A checker call asks for 8,192 output tokens where its model card says
-  the model may write that much (the card's most output comes from the
-  price feed), the model's own most where that is less, and 4,096 when
-  the card does not say, unless the checker sets its own. A reply cut
-  off mid-way is read up to its last complete item.
+- A checker call asks for as much output as its model card says the
+  model may write; when the card does not say, it names no limit of its
+  own and the provider path gives the model its most (`output-limit.ts`),
+  unless the checker sets its own. Checkers are asked for a concise
+  verdict. A reply cut off mid-way is read up to its last complete item;
+  one that could not be read at all says it was cut off.
 - When no checker gives a verdict, the answer is not sent back for
   revision, even with revising on. The run completes, the `verify` step
   says why each checker gave none, and the answer is marked "Note: this

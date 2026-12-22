@@ -17,7 +17,7 @@ import type { AgentRun, AgentRunStep } from '@/types'
 import type { AutonomousStrategyKey, RoleCost, RolePurpose } from '@/types/agent-models'
 import type { RouteAttribution } from '@/types/models'
 import { RoutingAttribution } from './routing-attribution'
-import { pluralized } from '@/lib/utils'
+import { cn, pluralized } from '@/lib/utils'
 import { addCosts, costsOf, costsTitle, formatCosts } from '@/lib/format'
 import { llmProvidersQuery } from '@/lib/llm-providers-query'
 import { providerTypeLabels } from '@/components/llm-providers/provider-type-config'
@@ -296,6 +296,19 @@ export function checkerModel(checker: CheckerSpend): string | undefined {
   return checker.routing?.vendorModelId || checker.model || undefined
 }
 
+/** The name the backend gives a checker the panel did not name: checker_1, checker_2, ... */
+const UNNAMED_CHECKER = /^checker_\d+$/
+
+/**
+ * Who a checker is, as a person reads it: the reviewer's name set in the
+ * panel ("Moonshot", "DeepSeek"), else its vendor; the model goes beside it.
+ */
+export function checkerName(checker: CheckerSpend, providerLabel: ProviderLabel = noLabel): string | undefined {
+  const own = checker.checker?.trim()
+  if (own && !UNNAMED_CHECKER.test(own)) return own
+  return providerLabel(checker.providerId) ?? own ?? undefined
+}
+
 /** A provider connection's vendor name by id, when the run view knows it. */
 export type ProviderLabel = (providerId: string | undefined) => string | undefined
 
@@ -341,10 +354,12 @@ export function checkerCosts(
     steps++
     for (const c of checkers) {
       const model = checkerModel(c)
-      const key = `answer_check:${c.providerId ?? ''}:${model ?? c.checker ?? ''}`
-      const vendor = providerLabel(c.providerId) ?? c.checker
+      const who = checkerName(c, providerLabel)
+      // Two reviewers on one model are two lines when the panel names them apart.
+      const named = who && who === c.checker?.trim() && !UNNAMED_CHECKER.test(who) ? `:${who}` : ''
+      const key = `answer_check:${c.providerId ?? ''}:${model ?? c.checker ?? ''}${named}`
       const line: CostLine = lines[key] ?? {
-        name: vendor ? `Answer check · ${vendor}` : 'Answer check',
+        name: who ? `Answer check · ${who}` : 'Answer check',
         purpose: 'checker',
         calls: 0,
         cost: 0,
@@ -386,6 +401,9 @@ function splitAnswerCheck(run: AgentRun, own: Record<string, RoleCost>, provider
   return out
 }
 
+/** The role column, pinned while the rest of the row scrolls on a narrow screen; long names wrap. */
+const ROLE_CELL = 'sticky left-0 z-10 max-w-[45vw] sm:max-w-none'
+
 /** The run's cost split by role, from `run.metadata.roleCosts`, the answer check and specialists included. Nothing for runs without it. */
 export function RoleCostTable({ run }: { run: AgentRun }) {
   const roleCosts = run.metadata?.roleCosts as Record<string, RoleCost> | undefined
@@ -400,7 +418,7 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
   const rows = Object.entries<CostLine>({ ...lines, ...specialistCosts(run, own) }).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
   if (rows.length === 0) return null
   return (
-    <div data-testid="role-costs">
+    <div data-testid="role-costs" className="min-w-0 max-w-full">
       <h4 className="mb-2 text-sm font-medium">
         Cost by role
         {strategy && (
@@ -409,28 +427,29 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
           </span>
         )}
       </h4>
-      <div className="overflow-x-auto rounded border bg-background dark:bg-muted/40">
+      {/* On a phone the columns scroll under the pinned role, so Cost is never cut off (the analytics tables do the same). */}
+      <div className="max-w-full overflow-x-auto rounded border bg-card" data-testid="role-costs-scroll">
         <table className="w-full text-xs">
           <thead className="text-muted-foreground">
             <tr className="border-b">
-              <th className="px-2 py-1.5 text-left font-medium">Role</th>
-              <th className="px-2 py-1.5 text-left font-medium">Purpose</th>
-              <th className="px-2 py-1.5 text-right font-medium">Calls</th>
-              <th className="px-2 py-1.5 text-right font-medium">Tokens</th>
-              <th className="px-2 py-1.5 text-right font-medium">Cost</th>
+              <th className={cn('px-2 py-1.5 text-left font-medium', ROLE_CELL, 'bg-card')}>Role</th>
+              <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">Purpose</th>
+              <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Calls</th>
+              <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Tokens</th>
+              <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Cost</th>
             </tr>
           </thead>
           <tbody>
             {rows.map(([key, line]) => (
               <tr key={key} className="border-b last:border-0" data-testid={`role-cost-${key}`}>
-                <td className="px-2 py-1.5 font-medium">
+                <td className={cn('px-2 py-1.5 font-medium', ROLE_CELL, 'bg-card')}>
                   {line?.name || key}
-                  {line?.model && <span className="ml-1.5 font-mono font-normal text-muted-foreground" data-testid="role-cost-model">{line.model}</span>}
+                  {line?.model && <span className="block font-mono font-normal text-muted-foreground sm:ml-1.5 sm:inline" data-testid="role-cost-model">{line.model}</span>}
                 </td>
-                <td className="px-2 py-1.5">{purposeBesideName(line?.purpose ?? '', line?.name || key)}</td>
-                <td className="px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
-                <td className="px-2 py-1.5 text-right">{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
-                <td className="px-2 py-1.5 text-right font-mono" title={costsTitle(line?.costs, line?.cost)}>{formatCosts(line?.costs, line?.cost)}</td>
+                <td className="whitespace-nowrap px-2 py-1.5">{purposeBesideName(line?.purpose ?? '', line?.name || key)}</td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-right">{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono" title={costsTitle(line?.costs, line?.cost)}>{formatCosts(line?.costs, line?.cost)}</td>
               </tr>
             ))}
           </tbody>

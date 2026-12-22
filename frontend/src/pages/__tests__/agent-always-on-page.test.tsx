@@ -163,8 +163,14 @@ describe('/agents/:id/always-on', () => {
     await userEvent.click(await screen.findByRole('option', { name: /Does things, and asks you first/ }))
     const list = await screen.findByTestId('always-on-ask-first')
     expect(list).toBeInTheDocument()
+    // One summary line, not a long pre-ticked list; the list opens with Change.
+    expect(screen.getByTestId('always-on-ask-first-summary')).toHaveTextContent('Asks first before: its one write tool')
+    expect(screen.queryByLabelText('issue_refund')).toBeNull()
+    await userEvent.click(within(list).getByRole('button', { name: 'Change' }))
     expect(screen.getByLabelText('issue_refund')).toBeChecked()
     expect(screen.getByLabelText(/list_refunds/)).not.toBeChecked()
+    await userEvent.click(screen.getByLabelText(/list_refunds/))
+    expect(screen.getByTestId('always-on-ask-first-summary')).toHaveTextContent('Asks first before: 2 tools')
     // The list holds every run of the agent, not only its wakes; the page says so.
     expect(list).toHaveTextContent('These always wait for your OK, on every run')
   })
