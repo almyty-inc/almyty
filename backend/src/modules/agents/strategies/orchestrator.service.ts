@@ -1,3 +1,4 @@
+import { replyText } from '../../llm-providers/reply-text';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
@@ -136,7 +137,7 @@ export class OrchestratorService {
 
     try {
       const response = (await Promise.race([call, deadline])) as any;
-      return response?.message?.content ?? '';
+      return replyText(response?.message?.content);
     } finally {
       if (timer) clearTimeout(timer);
     }

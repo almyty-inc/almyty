@@ -1,3 +1,4 @@
+import { replyText } from '../llm-providers/reply-text';
 import { createHash } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { Costs, spentCosts } from '../../common/money';
@@ -533,7 +534,7 @@ export class AgentContextCompactor {
       userId,
     );
 
-    const text = response?.message?.content?.trim() || priorSummary || '[summary unavailable]';
+    const text = replyText(response?.message?.content).trim() || priorSummary || '[summary unavailable]';
     return { text, cost: response?.cost || 0, costs: spentCosts(response), tokens: response?.usage?.totalTokens || 0 };
   }
 }

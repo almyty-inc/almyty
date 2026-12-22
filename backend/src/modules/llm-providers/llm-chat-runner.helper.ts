@@ -51,6 +51,7 @@ import { OutputLimitResolver } from './output-limit';
 import { StarterModelService } from './starter-model.service';
 import { allowanceUsedMessage } from './starter-model.config';
 import { type ActingAs, type ExecutionPrincipal, asPrincipal, userPrincipal } from '../../common/authorization/execution-access.service';
+import { LLM_CALL_CEILING_MS, providerCallTimeout } from './call-timeout';
 
 /**
  * Provider-call mechanics extracted from LlmChatHelper:
@@ -289,11 +290,9 @@ export class LlmChatRunnerHelper {
       try {
         const callPromise = this.dispatchProviderCall(provider, request, session, tools, startTime);
 
-        // Enforce a hard timeout per call (provider timeout + 5s buffer, max 120s)
-        const callTimeout = Math.min(
-          (provider.configuration?.timeout || 30000) + 5000,
-          120000,
-        );
+        // Enforce a hard timeout per call (its provider timeout, or the
+        // longer one the call asked for, + 5s buffer; never past the ceiling)
+        const callTimeout = Math.min(providerCallTimeout(provider, request) + 5000, LLM_CALL_CEILING_MS);
 
         const response = await this.withCallTimeout(callPromise, callTimeout);
         await this.recordStarterSpend(provider, response?.cost);
