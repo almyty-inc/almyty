@@ -146,6 +146,8 @@ export interface PluginContext {
       executableInputs?: string[];
       /** Top-level inputs that are a path inside the tool's workspace; held to its root by the tool executor. */
       pathInputs?: string[];
+      /** Top-level inputs an HTTP or API tool sends as its request body; data, never read by a shell (tools/tool-executable-inputs.ts httpBodyInputs). */
+      bodyInputs?: string[];
     };
     api?: {
       id: string;

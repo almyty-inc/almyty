@@ -261,21 +261,25 @@ export class SecurityScannerPlugin {
       // is what such a command is for, and the runner's sandbox, policies
       // and approvals are what guard it. Every other input, and every other
       // check on these, is scanned as before.
-      const executable = new Set<string>(
-        inputs ? (context.metadata?.tool?.executableInputs ?? []).filter((key) => key in inputs) : [],
-      );
-      const injectionText = executable.size > 0
-        ? this.safeStringify(Object.fromEntries(Object.entries(inputs!).filter(([key]) => !executable.has(key))))
-        : dataToScan;
+      const declared = (keys: string[] | undefined) =>
+        new Set<string>(inputs ? (keys ?? []).filter((key) => key in inputs) : []);
+      const executable = declared(context.metadata?.tool?.executableInputs);
       // Path traversal skips the same inputs, and the inputs that are a
       // path inside a workspace: the tool executor refuses one of those
       // that leaves the workspace root (tool-executable-inputs.ts).
-      const pathInputs = new Set<string>(
-        inputs ? (context.metadata?.tool?.pathInputs ?? []).filter((key) => key in inputs) : [],
-      );
+      const pathInputs = declared(context.metadata?.tool?.pathInputs);
+      // The inputs an HTTP or API tool sends as its request body
+      // (httpBodyInputs): data for the API, which no shell reads. Command
+      // injection skips them; a Markdown comment with `cat x` in backticks
+      // is text. Every other check, and every input that builds the URL,
+      // is scanned as before.
+      const bodyInputs = declared(context.metadata?.tool?.bodyInputs);
+
+      const sqlSkipped = executable;
+      const commandSkipped = new Set<string>([...executable, ...bodyInputs]);
       const traversalSkipped = new Set<string>([...executable, ...pathInputs]);
-      const traversalText = traversalSkipped.size > 0
-        ? this.safeStringify(Object.fromEntries(Object.entries(inputs!).filter(([key]) => !traversalSkipped.has(key))))
+      const textWithout = (skipped: Set<string>) => skipped.size > 0
+        ? this.safeStringify(Object.fromEntries(Object.entries(inputs!).filter(([key]) => !skipped.has(key))))
         : dataToScan;
 
       const matchesIn = (pattern: RegExp | LinearMatcher, text: string) =>
@@ -287,15 +291,16 @@ export class SecurityScannerPlugin {
         type: SecurityThreat['type'],
         severity: ThreatSeverity,
         description: string,
-        text: string = dataToScan,
+        skipped: Set<string> = new Set(),
       ) => {
+        const text = textWithout(skipped);
         for (const pattern of patterns) {
           const matches = matchesIn(pattern, text);
           if (!matches) continue;
           if (allWhitelisted(matches)) continue;
           const matchedInputs = inputs
             ? Object.keys(inputs).filter(
-              (key) => (text === dataToScan || !(text === traversalText ? traversalSkipped : executable).has(key)) && matchesIn(pattern, this.safeStringify({ [key]: inputs[key] })),
+              (key) => !skipped.has(key) && matchesIn(pattern, this.safeStringify({ [key]: inputs[key] })),
             )
             : [];
           threats.push({
@@ -309,10 +314,10 @@ export class SecurityScannerPlugin {
         }
       };
 
-      scan(this.securityPatterns.sqlInjection,    'sql_injection',     'high',     'Potential SQL injection detected', injectionText);
+      scan(this.securityPatterns.sqlInjection,    'sql_injection',     'high',     'Potential SQL injection detected', sqlSkipped);
       scan(this.securityPatterns.xss,             'xss',               'high',     'Potential XSS attack detected');
-      scan(this.securityPatterns.commandInjection, 'command_injection', 'critical', 'Potential command injection detected', injectionText);
-      scan(this.securityPatterns.pathTraversal,   'path_traversal',    'medium',   'Potential path traversal detected', traversalText);
+      scan(this.securityPatterns.commandInjection, 'command_injection', 'critical', 'Potential command injection detected', commandSkipped);
+      scan(this.securityPatterns.pathTraversal,   'path_traversal',    'medium',   'Potential path traversal detected', traversalSkipped);
 
       // Custom patterns, routed through the shared regex-safety helper.
       // compileSafeRegex rejects catastrophic-backtracking shapes

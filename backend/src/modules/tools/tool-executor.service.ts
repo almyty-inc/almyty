@@ -37,7 +37,7 @@ import { ToolExecution } from '../../entities/tool-execution.entity';
 import { GatewayTool } from '../../entities/gateway-tool.entity';
 import { User } from '../../entities/user.entity';
 import { sanitizeToolParameters } from '../../common/security/input-sanitizer';
-import { executableInputs, workspacePathInputs } from './tool-executable-inputs';
+import { executableInputs, httpBodyInputs, workspacePathInputs } from './tool-executable-inputs';
 import { escapesWorkspace } from '../runner/runner-capabilities';
 import type { StepMachine } from '../../entities/agent-run.entity';
 import { ToolApprovalGateService, hitDetail } from './tool-approval-gate.service';
@@ -416,15 +416,19 @@ export class ToolExecutorService {
       // path-traversal patterns here and in the security scanner below, and
       // its cwd from the path-traversal pattern; a cwd that leaves the
       // workspace root is refused outright (tool-executable-inputs.ts).
+      // What an HTTP or API tool sends as its request body (a comment, a
+      // description) is data for the API and skips the command-injection
+      // patterns too; its path, query and header inputs do not.
       const execInputs = executableInputs(tool);
       const pathInputs = workspacePathInputs(tool);
+      const bodyInputs = httpBodyInputs(tool, parameters);
       for (const key of pathInputs) {
         const value = parameters?.[key];
         if (typeof value === 'string' && escapesWorkspace(value)) {
           throw new BadRequestException(`Parameter security violation: ${key} "${value}" leaves the workspace root`);
         }
       }
-      const sanitization = sanitizeToolParameters(parameters, { executableInputs: execInputs, pathInputs });
+      const sanitization = sanitizeToolParameters(parameters, { executableInputs: execInputs, pathInputs, bodyInputs });
       if (!sanitization.safe) {
         this.logger.warn(
           `Blocked dangerous parameters for tool ${tool.name}: ${sanitization.warnings.join('; ')}`,
@@ -460,7 +464,7 @@ export class ToolExecutorService {
             timestamp: new Date().toISOString(),
             plugin: { id: '', name: '', version: '' },
             execution: { attempt: 1, timeout: 0, startTime },
-            tool: { id: tool.id, name: tool.name, executableInputs: execInputs, pathInputs },
+            tool: { id: tool.id, name: tool.name, executableInputs: execInputs, pathInputs, bodyInputs },
           },
         });
         const halted = hooked.metadata.halted as
