@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 import { AgentStepProcessor } from '../agent-step-processor';
-import { AgentVerifierHelper, CHECKER_MAX_TOKENS, salvageTruncatedJson } from '../agent-verifier.helper';
+import { AgentVerifierHelper, salvageTruncatedJson } from '../agent-verifier.helper';
 import { EVIDENCE_DEFAULT_CHARS, EVIDENCE_MAX_CHARS, evidenceBudget, runEvidence } from '../checker-evidence';
 import { markUnverifiedAnswer } from '../unverified-answer';
 import { compareVersions, falseVersionOrder } from '../version-order';
@@ -157,11 +157,10 @@ describe('the checker sees every item of a long tool result', () => {
 describe('a checker reply is never cut off by the provider default', () => {
   const reply = (content: string, finishReason?: string) => ({ message: { content, ...(finishReason ? { finishReason } : {}) }, cost: 0.01, usage: { totalTokens: 10 } });
 
-  it('asks for an output budget large enough for a verdict when the checker sets none', async () => {
+  it('sends no output budget of its own when the checker sets none: the provider path gives the model its most (output-limit.ts)', async () => {
     const chat = jest.fn().mockResolvedValue(reply('{"verdict":"pass","failures":[]}'));
     await new AgentVerifierHelper({ chat } as any).runPanel({ target: 'x', checkers: [{ providerId: 'p', model: 'claude' }] }, 'org-1');
-    expect(chat.mock.calls[0][1].maxTokens).toBe(CHECKER_MAX_TOKENS);
-    expect(CHECKER_MAX_TOKENS).toBeGreaterThan(1_024);
+    expect(chat.mock.calls[0][1]).not.toHaveProperty('maxTokens');
   });
 
   it("keeps a checker's own output budget", async () => {
@@ -177,7 +176,7 @@ describe('a checker reply is never cut off by the provider default', () => {
     expect(panel.verdict).toBe('fail');
     expect(panel.unavailable).toBeUndefined();
     expect(panel.failures).toEqual([{ claim: 'x is 3', rule: 'x is 2 in the evidence', evidence: 'x: 2', checker: 'c', kind: 'evidence' }]);
-    expect(panel.checkers[0].note).toMatch(/cut off at its output limit \(4096 tokens\); it was read up to its last complete item/);
+    expect(panel.checkers[0].note).toMatch(/cut off at its output limit; it was read up to its last complete item/);
   });
 
   it('reads a cut-off pass whose failure list closed', () => {
@@ -193,7 +192,7 @@ describe('a checker reply is never cut off by the provider default', () => {
     const panel = await new AgentVerifierHelper({ chat } as any).runPanel({ target: 'x', checkers: [{ name: 'c', providerId: 'p' }] }, 'org-1');
     expect(panel.passed).toBe(false);
     expect(panel.unavailable).toBe(true);
-    expect(panel.checkers[0].error).toBe(`the checker's reply was cut off at its output limit (4096 tokens) before it gave a verdict: "{"verdict":"fa"`);
+    expect(panel.checkers[0].error).toBe(`the checker's reply was cut off at its output limit before it gave a verdict: "{"verdict":"fa"`);
     expect(panel.failures).toEqual([
       expect.objectContaining({ rule: 'the checker could not give a verdict', code: 'verification_unavailable', evidence: expect.stringContaining('c: the checker') }),
     ]);

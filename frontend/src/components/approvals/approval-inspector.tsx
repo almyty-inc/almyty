@@ -171,7 +171,8 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
   return (
     <section
       aria-label="Review the action"
-      className={cn('relative overflow-hidden rounded-xl border bg-card shadow-panel', compact ? 'p-4' : 'p-5 sm:p-6', className)}
+      // overflow-clip, not hidden: hidden would make the section the scroll box its sticky action bar sticks to.
+      className={cn('relative overflow-clip rounded-xl border bg-card shadow-panel', compact ? 'p-4' : 'p-5 sm:p-6', className)}
     >
       {/* A short accent strip: the one place the gradient appears here. */}
       <span aria-hidden className="absolute inset-x-5 top-0 h-[3px] rounded-b bg-accent-gradient" />
@@ -274,6 +275,10 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
         })()}
       </div>
 
+      {/* Approve, Reject and the one confirm step stay on screen: on a long
+          action the buttons, and then the confirming Approve, were below
+          the fold on a 16:9 screen. The bar sticks to the bottom of the view. */}
+      <div className="sticky bottom-0 z-10 -mx-1 bg-card px-1 pb-1" data-testid="approval-actions">
       {intent ? (
         <Form
           className="mt-5 space-y-3 rounded-lg border bg-surround p-4 text-sm text-foreground"
@@ -323,6 +328,7 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
           </Button>
         </div>
       )}
+      </div>
 
       <p className="mt-4 border-t pt-3 text-xs text-muted-foreground">
         {row.runId && !compact ? (

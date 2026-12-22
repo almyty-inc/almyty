@@ -144,3 +144,56 @@ describe('the answer check, a line per checker', () => {
     expect(screen.queryByTestId('verify-checker-spend')).not.toBeInTheDocument()
   })
 })
+
+describe('a reviewer named in the panel is named by that name', () => {
+  // Staging 2026-12-22: rows read "Answer check · Ollama" with kimi beside it, not the "Moonshot" set in the panel.
+  const named = {
+    ...verify,
+    output: {
+      ...verify.output,
+      checkers: [
+        { checker: 'Moonshot', verdict: 'pass', model: 'kimi-k2', providerId: 'p-deepseek', cost: 0.0004, costs: { USD: 0.0004 }, tokens: { input: 9000, output: 120 } },
+        { checker: 'DeepSeek', verdict: 'pass', model: 'kimi-k2', providerId: 'p-deepseek', cost: 0.0031, costs: { USD: 0.0031 }, tokens: { input: 9100, output: 300 } },
+      ],
+    },
+  }
+
+  it('uses the reviewer name, the model beside it, a line each even on one model', () => {
+    const r = run({ metadata: { roleCosts: { main, answer_check: { ...ANSWER_CHECK, cost: 0.0035, costs: { USD: 0.0035 }, tokens: 18520, calls: 1 } } }, steps: [named as any] })
+    const split = checkerCosts(r, () => 'Ollama')
+    expect(Object.values(split.lines).map((l) => [l.name, l.model])).toEqual([
+      ['Answer check · Moonshot', 'kimi-k2'],
+      ['Answer check · DeepSeek', 'kimi-k2'],
+    ])
+  })
+
+  it('on the verify step too', async () => {
+    openRun(run({ metadata: { roleCosts: { main, answer_check: { ...ANSWER_CHECK, cost: 0.0035, costs: { USD: 0.0035 }, tokens: 18520, calls: 1 } } }, steps: [named as any] }))
+    const lines = await screen.findAllByTestId('verify-checker-spend-line')
+    expect(lines[0]).toHaveTextContent(/^Moonshot\s*kimi-k2/)
+    expect(lines[1]).toHaveTextContent(/^DeepSeek\s*kimi-k2/)
+  })
+})
+
+describe('Cost by role on a phone', () => {
+  it('scrolls its columns under a pinned role column, so Cost is never cut off', () => {
+    openRun(CHECKED)
+    const scroll = screen.getByTestId('role-costs-scroll')
+    expect(scroll.className).toMatch(/overflow-x-auto/)
+    expect(screen.getByTestId('role-costs').className).toMatch(/min-w-0/)
+    const roleHeader = within(scroll).getByRole('columnheader', { name: 'Role' })
+    expect(roleHeader.className).toMatch(/sticky left-0/)
+    // The figures keep to one line; only the role wraps.
+    expect(within(scroll).getByRole('columnheader', { name: 'Cost' }).className).toMatch(/whitespace-nowrap/)
+    for (const cell of within(screen.getByTestId('role-cost-main')).getAllByRole('cell').slice(1)) expect(cell.className).toMatch(/whitespace-nowrap/)
+    expect(within(screen.getByTestId('role-cost-main')).getAllByRole('cell')[0].className).toMatch(/sticky left-0/)
+  })
+})
+
+describe('the Runs tab while its runs are read', () => {
+  it('shows loading, never "No runs yet"', () => {
+    renderWithProviders(<RunsTab runs={[]} loading />)
+    expect(screen.getByTestId('runs-loading')).toBeInTheDocument()
+    expect(screen.queryByText('No runs yet')).not.toBeInTheDocument()
+  })
+})

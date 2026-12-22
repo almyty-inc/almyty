@@ -34,6 +34,8 @@ export interface AgentRunStats {
   totalCost: number;
   /** What they cost per currency, USD included; absent when nothing. totalCost is its USD entry. */
   costs?: Record<string, number>;
+  /** Runs still going (running, waiting, queued): not in `runs`; absent when none. */
+  active?: number;
 }
 
 export const EMPTY_RUN_STATS: AgentRunStats = Object.freeze({
@@ -78,6 +80,17 @@ const EXECUTIONS_SQL = `
    WHERE "agentId" = ANY($1::uuid[]) AND "status"::text = ANY($2::text[])
    GROUP BY "agentId"`;
 
+/**
+ * How many runs each agent has still going: not finished, so in none of
+ * the numbers above. The header counts them in its total, so a run that
+ * is running or waiting for a person never reads as "Total runs 0".
+ */
+const ACTIVE_SQL = (table: string, statusCast: string) => `
+  SELECT "agentId" AS "agentId", COUNT(*)::int AS "active"
+    FROM "${table}"
+   WHERE "agentId" = ANY($1::uuid[]) AND NOT ("status"${statusCast} = ANY($2::text[]))
+   GROUP BY "agentId"`;
+
 /** What the finished runs cost, one row per agent and currency, summed apart (common/cost-sql.ts). */
 const COSTS_SQL = (table: string, statusCast: string) => `
   SELECT r."agentId" AS "agentId", e.key AS "currency", ${sumEachCostSql('e')}::float8 AS "amount"
@@ -104,12 +117,21 @@ export async function loadAgentRunStats(
   if (ids.length === 0) return out;
 
   const statuses = [...FINISHED_RUN_STATUSES];
-  const [runRows, executionRows, runCosts, executionCosts] = await Promise.all([
+  const [runRows, executionRows, runCosts, executionCosts, runActive, executionActive] = await Promise.all([
     manager.query(RUNS_SQL, [ids, statuses]) as Promise<Row[]>,
     manager.query(EXECUTIONS_SQL, [ids, statuses]) as Promise<Row[]>,
     manager.query(COSTS_SQL('agent_runs', ''), [ids, statuses]) as Promise<Array<{ agentId?: string; currency?: string; amount?: number | string }>>,
     manager.query(COSTS_SQL('agent_executions', '::text'), [ids, statuses]) as Promise<Array<{ agentId?: string; currency?: string; amount?: number | string }>>,
+    manager.query(ACTIVE_SQL('agent_runs', ''), [ids, statuses]) as Promise<Array<{ agentId?: string; active?: number | string }>>,
+    manager.query(ACTIVE_SQL('agent_executions', '::text'), [ids, statuses]) as Promise<Array<{ agentId?: string; active?: number | string }>>,
   ]);
+
+  // Runs still going (running, waiting for a person, queued), by agent.
+  const active = new Map<string, number>();
+  for (const row of [...(Array.isArray(runActive) ? runActive : []), ...(Array.isArray(executionActive) ? executionActive : [])]) {
+    if (!row?.agentId) continue;
+    active.set(row.agentId, (active.get(row.agentId) ?? 0) + (Number(row.active) || 0));
+  }
 
   const sums = new Map<string, { runs: number; completed: number; checked: number; checksPassed: number; time: number }>();
   for (const row of [...(runRows ?? []), ...(executionRows ?? [])]) {
@@ -133,20 +155,19 @@ export async function loadAgentRunStats(
   for (const id of ids) {
     const s = sums.get(id);
     const spent = costs.get(id) ?? {};
-    out.set(
-      id,
-      s
-        ? {
-            runs: s.runs,
-            completed: s.completed,
-            checked: s.checked,
-            checksPassed: s.checksPassed,
-            averageRunTimeMs: s.runs > 0 ? Math.round(s.time / s.runs) : 0,
-            totalCost: usdOf(spent),
-            ...(Object.keys(spent).length > 0 ? { costs: spent } : {}),
-          }
-        : { ...EMPTY_RUN_STATS },
-    );
+    const going = active.get(id) ?? 0;
+    const stats: AgentRunStats = s
+      ? {
+          runs: s.runs,
+          completed: s.completed,
+          checked: s.checked,
+          checksPassed: s.checksPassed,
+          averageRunTimeMs: s.runs > 0 ? Math.round(s.time / s.runs) : 0,
+          totalCost: usdOf(spent),
+          ...(Object.keys(spent).length > 0 ? { costs: spent } : {}),
+        }
+      : { ...EMPTY_RUN_STATS };
+    out.set(id, going > 0 ? { ...stats, active: going } : stats);
   }
   return out;
 }

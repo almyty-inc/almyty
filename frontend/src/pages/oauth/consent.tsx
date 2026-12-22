@@ -81,6 +81,18 @@ function scopeLabel(scope: string, connector = false): string {
 }
 
 /**
+ * The scopes worth a line each: `mcp:*` covers every other `mcp:` scope,
+ * so beside it they are left out ("Use everything this gateway offers"
+ * next to "Use its tools" said the same twice). Scopes it does not cover
+ * (offline_access) stay.
+ */
+export function shownScopes(scopes: string[]): string[] {
+  const unique = Array.from(new Set(scopes))
+  if (!unique.includes('mcp:*')) return unique
+  return unique.filter((s) => s === 'mcp:*' || !s.startsWith('mcp:'))
+}
+
+/**
  * OAuth 2.1 consent screen for the MCP authorization-code flow.
  *
  * The backend authorize endpoint redirects an authenticated user here
@@ -311,7 +323,7 @@ export function OAuthConsentPage() {
                 This will allow it to:
               </p>
               <ul className="space-y-2">
-                {info.scopes.map((s) => (
+                {shownScopes(info.scopes).map((s) => (
                   <li key={s} className="flex items-start gap-2 text-sm text-muted-foreground">
                     <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                     <span>

@@ -20,9 +20,12 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/store/organization', () => ({
   useOrganizationStore: () => ({ currentOrganization: { id: 'org-1', name: 'Northwind AI' } }),
 }))
+const role = vi.hoisted(() => ({ canManage: false }))
+vi.mock('@/hooks/use-organization-role', () => ({ useOrganizationRole: () => ({ role: null, canManage: role.canManage, isOwner: false }) }))
 
 import { analyticsApi, gatewaysApi } from '@/lib/api'
 import { RequestLogTab } from '../request-log-tab'
+import { maskIp } from '../format'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -69,8 +72,8 @@ describe('the request log', () => {
     expect(calls[0]).toHaveTextContent('tools/callnpm_get_package_latest')
     expect(calls[1]).toHaveTextContent('tools/list')
     expect(calls[2]).toHaveTextContent('--')
-    // The client address, as recorded.
-    expect(screen.getAllByText('203.0.113.9')).toHaveLength(3)
+    // The client address, its host part hidden.
+    expect(screen.getAllByText('203.0.x.x')).toHaveLength(3)
   })
 })
 
@@ -132,5 +135,36 @@ describe('the request log gateway filter', () => {
     await user.click(screen.getByRole('combobox', { name: 'Gateway' }))
     await user.click(await screen.findByRole('option', { name: 'All gateways' }))
     await waitFor(() => expect(analyticsApi.getRequestLogs).toHaveBeenLastCalledWith({ page: '1', limit: '25' }))
+  })
+})
+
+describe('the caller address', () => {
+  it('is masked to its network part; a member never sees the whole of it', async () => {
+    role.canManage = false
+    ;(analyticsApi.getRequestLogs as any).mockResolvedValue({ data: [log('1', { ipAddress: '95.91.12.34' })], page: 1, pages: 1, total: 1 })
+    render(<RequestLogTab gatewayId="gw-1" />)
+    const cell = await screen.findByTestId('request-ip')
+    expect(cell).toHaveTextContent('95.91.x.x')
+    expect(cell).not.toHaveAttribute('title')
+    expect(screen.queryByText('95.91.12.34')).not.toBeInTheDocument()
+  })
+
+  it('shows an admin the whole address on hover', async () => {
+    role.canManage = true
+    ;(analyticsApi.getRequestLogs as any).mockResolvedValue({ data: [log('1', { ipAddress: '95.91.12.34' })], page: 1, pages: 1, total: 1 })
+    render(<RequestLogTab gatewayId="gw-1" />)
+    const cell = await screen.findByTestId('request-ip')
+    expect(cell).toHaveTextContent('95.91.x.x')
+    expect(cell).toHaveAttribute('title', '95.91.12.34')
+  })
+})
+
+describe('maskIp', () => {
+  it('hides the host part of IPv4, IPv4-mapped and IPv6 addresses', () => {
+    expect(maskIp('95.91.12.34')).toBe('95.91.x.x')
+    expect(maskIp('::ffff:95.91.12.34')).toBe('95.91.x.x')
+    expect(maskIp('2a02:8108:1:2:3:4:5:6')).toBe('2a02:8108:…')
+    expect(maskIp('')).toBe('')
+    expect(maskIp(null)).toBe('')
   })
 })

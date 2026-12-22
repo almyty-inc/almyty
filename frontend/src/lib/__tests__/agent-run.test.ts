@@ -18,6 +18,25 @@ describe('invokeAndSettle', () => {
     getRun.mockReset()
     sendRunInput.mockReset()
   })
+  // Staging 2026-12-22: the Runs tab said "No runs yet" and the header "Total runs 0" until the run had finished.
+  it('says the run started before waiting for it, so what lists it is read again at once', async () => {
+    invoke.mockResolvedValue({ id: 'run-1', mode: 'autonomous', status: 'running', output: null })
+    const order: string[] = []
+    getRun.mockImplementation(async () => {
+      order.push('poll')
+      return { id: 'run-1', mode: 'autonomous', status: 'completed', output: 'ok' }
+    })
+    await invokeAndSettle('agent-1', {}, { wait: noWait, onStarted: (run: any) => order.push(`started ${run.id}`) })
+    expect(order).toEqual(['started run-1', 'poll'])
+  })
+
+  it('both places that start a run refetch the runs and the agent when it starts', () => {
+    for (const file of ['../../components/agents/detail/run-panel.tsx', '../../components/agents/detail/overview-tab.tsx']) {
+      const src = readFileSync(join(__dirname, file), 'utf8')
+      expect(src).toMatch(/invokeAndSettle\(agent\.id, input, \{\s*\/\/[^\n]*\n\s*onStarted: \(\) => \{\s*queryClient\.invalidateQueries\(\{ queryKey: \['agent-runs', agent\.id\] \}\)\s*queryClient\.invalidateQueries\(\{ queryKey: \['agent', agent\.id\] \}\)/)
+    }
+  })
+
 
   it('waits for an autonomous run, which invoke answers while it is still running', async () => {
     invoke.mockResolvedValue({ id: 'run-1', mode: 'autonomous', status: 'running', output: null })

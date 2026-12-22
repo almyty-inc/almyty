@@ -31,6 +31,8 @@ export interface ProtocolContext {
     tool?: string;
     clientName: string;
     clientVersion: string | null;
+    /** The legacy session the request belongs to (`Mcp-Session-Id`). */
+    sessionId?: string;
     outcome?: string;
     trace?: { traceparent: string; tracestate?: string; baggage?: string };
   } | null;

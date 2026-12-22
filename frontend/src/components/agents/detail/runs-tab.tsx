@@ -29,6 +29,7 @@ import { formatDateTime, pluralized } from '@/lib/utils'
 import { runInputPreview, runInputText, runListLine, runWokenBy } from '@/lib/run-input'
 import { agentsApi } from '@/lib/api'
 import { EmptyState } from '@/components/ui/empty-state'
+import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { costsOf, costsTitle, formatCosts, formatDuration } from '@/lib/format'
 import { RunStatusBadge } from './run-status-badge'
 import { RunApproval } from '@/components/approvals/approval-inspector'
@@ -70,6 +71,8 @@ interface RunsTabProps {
   /** How many autonomous runs and workflow runs there are in all: while a list holds fewer, "Show more" reads its next page. */
   runsTotal?: number
   executionsTotal?: number
+  /** The runs are being read: shown as loading, never as "No runs yet". */
+  loading?: boolean
 }
 
 /**
@@ -142,7 +145,7 @@ export function visibleRows(
   return rows.filter((r) => Date.parse(r.createdAt) >= cutoff)
 }
 
-export function RunsTab({ runs, executions = [], agentId, openRunId, ownerUserId, viewerCanManage, total, runsTotal, executionsTotal }: RunsTabProps) {
+export function RunsTab({ runs, executions = [], agentId, openRunId, ownerUserId, viewerCanManage, total, runsTotal, executionsTotal, loading = false }: RunsTabProps) {
   const canManage = useCanManageAgent(ownerUserId, viewerCanManage)
   const [expandedRunId, setExpandedRunId] = useState<string | null>(openRunId ?? null)
   // A link to another run while this tab is showing opens that one.
@@ -252,7 +255,12 @@ export function RunsTab({ runs, executions = [], agentId, openRunId, ownerUserId
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {rows.length === 0 ? (
+        {rows.length === 0 && loading ? (
+          // Read, not empty: "No runs yet" flashed over a run that had just started.
+          <div className="flex items-center justify-center py-10" data-testid="runs-loading">
+            <LoadingSpinner size="lg" />
+          </div>
+        ) : rows.length === 0 ? (
           <EmptyState
             icon={Bot}
             title="No runs yet"
