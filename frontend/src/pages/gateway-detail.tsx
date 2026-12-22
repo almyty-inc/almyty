@@ -27,9 +27,10 @@ import {
   type ScopingPreset,
 } from '@/components/gateways/detail/tools-tab'
 import { GatewayEventsTab } from '@/components/gateways/detail/events-tab'
+import { RequestLogTab } from '@/components/analytics/request-log-tab'
 import { ManagedByChannelBanner, useManagedByChannel } from '@/components/gateways/managed-by-channel-banner'
 import { getApiErrorMessage, isNotFoundError } from '@/lib/api-error'
-import { orgSlugOf } from '@/lib/gateway-connect'
+import { isToolGatewayType, orgSlugOf } from '@/lib/gateway-connect'
 import { ConnectSnippets } from '@/components/gateways/connect-snippets'
 import { GatewayStatusSwitch } from '@/components/gateways/detail/gateway-status-switch'
 import { pluralized } from '@/lib/utils'
@@ -496,7 +497,14 @@ export function GatewayDetailPage() {
         </TabsContent>
 
         <TabsContent value="events" className="space-y-4">
-          <GatewayEventsTab gatewayId={id!} />
+          {/* A tool gateway's events are the requests clients make to it;
+              channel events (webhooks in, replies out) belong to channel
+              gateways only, so for MCP, UTCP and Skills the tab was empty. */}
+          {isToolGatewayType(gateway.type) ? (
+            <RequestLogTab gatewayId={id!} />
+          ) : (
+            <GatewayEventsTab gatewayId={id!} />
+          )}
         </TabsContent>
       </Tabs>
 

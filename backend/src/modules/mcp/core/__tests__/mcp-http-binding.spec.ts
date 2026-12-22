@@ -35,10 +35,24 @@ describe('MCP HTTP binding', () => {
     });
 
     it('refuses any other origin with 403 and an id-less JSON-RPC error', () => {
-      expect(check('https://evil.example.com')).toEqual({
-        status: 403,
-        body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Forbidden: Origin not allowed' } },
-      });
+      const refusal = check('https://evil.example.com');
+      expect(refusal?.status).toBe(403);
+      expect(refusal?.body).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32600 } });
+      expect(refusal?.body.error?.message).toMatch(/^Forbidden: Origin not allowed/);
+    });
+
+    // A web client refused here could not tell from the answer how to be
+    // allowed: the 403 now names the variable and the origin it read.
+    it('names MCP_ALLOWED_ORIGINS and the refused origin in the 403', () => {
+      const refusal = check('https://claude.ai');
+      expect(refusal?.body.error?.message).toContain('MCP_ALLOWED_ORIGINS');
+      expect(refusal?.body.error?.data).toEqual({ origin: 'https://claude.ai', allowWith: 'MCP_ALLOWED_ORIGINS' });
+    });
+
+    it('does not allow a browser app origin by default', () => {
+      expect(check('https://claude.ai')?.status).toBe(403);
+      process.env.MCP_ALLOWED_ORIGINS = 'https://claude.ai';
+      expect(check('https://claude.ai')).toBeNull();
     });
 
     // DNS rebinding: the attacker's page is served from evil.example.com,
@@ -147,5 +161,38 @@ describe('MCP request record: method and tool', () => {
     expect(mcpToolNameOf({ method: 'tools/call', params: { name: 'x'.repeat(500) } })).toHaveLength(128);
     expect(mcpToolNameOf({ method: 'tools/call', params: {} })).toBeUndefined();
     expect(mcpToolNameOf(null)).toBeUndefined();
+  });
+
+  // GET, DELETE and a browser preflight carry no JSON-RPC. Every normal
+  // Streamable HTTP client sends the first two, so the log must not call
+  // them invalid.
+  describe('requests without JSON-RPC', () => {
+    const recordedAs = (method: string, body: unknown = {}) => {
+      const req: any = { method };
+      recordMcpRequest(req, null, body, 'refused');
+      return getProtocolContext(req)!.mcp!.method;
+    };
+
+    it('labels a GET, a DELETE and an OPTIONS by what they are', () => {
+      expect(recordedAs('GET')).toBe('GET (no stream)');
+      expect(recordedAs('DELETE')).toBe('session end');
+      expect(recordedAs('OPTIONS', undefined)).toBe('preflight');
+      expect(recordedAs('get')).toBe('GET (no stream)');
+    });
+
+    it('never records invalid for a normal request', () => {
+      for (const verb of ['GET', 'DELETE', 'OPTIONS', 'HEAD', 'PUT']) {
+        expect(recordedAs(verb)).not.toBe('invalid');
+      }
+    });
+
+    it('still records the JSON-RPC method of a POST, refused or not', () => {
+      expect(recordedAs('POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).toBe('tools/list');
+    });
+
+    it('says a POST that names no method is not JSON-RPC', () => {
+      expect(recordedAs('POST', { hello: 'world' })).toBe('not JSON-RPC');
+      expect(recordedAs('POST', undefined)).toBe('not JSON-RPC');
+    });
   });
 });
