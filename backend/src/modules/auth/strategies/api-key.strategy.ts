@@ -76,7 +76,12 @@ export class ApiKeyStrategy extends PassportStrategy(Strategy, 'api-key') {
     // only if it matches (prevents confusion, not a security gate).
     const headerOrgId = (request.headers?.['x-organization-id'] as string) || undefined;
     if (headerOrgId && headerOrgId !== validApiKey.organizationId) {
-      throw new UnauthorizedException('API key is not scoped to the requested organization');
+      throw new UnauthorizedException(
+        validApiKey.organizationId
+          ? 'API key is not scoped to the requested organization'
+          : 'API key is not scoped to the requested organization: it was created outside any organization. ' +
+              'Create an API key with that organization selected (almyty: Settings > API keys) and use it instead.',
+      );
     }
     const keyOrgId = validApiKey.organizationId || validApiKey.organization?.id;
 

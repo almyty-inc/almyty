@@ -34,11 +34,40 @@ export interface PipelineNode {
 export interface AgentRun {
   id: string;
   agentId: string;
-  status: 'pending' | 'running' | 'waiting_input' | 'completed' | 'failed' | 'cancelled';
+  status: 'pending' | 'running' | 'waiting_input' | 'waiting_approval' | 'waiting_client_tool' | 'sleeping' | 'completed' | 'failed' | 'cancelled' | 'timeout';
   conversationId?: string;
   output?: unknown;
   error?: string;
+  workingMemory?: Record<string, any>;
 }
+
+/** An approval request (GET /approvals). */
+export interface ApprovalInfo {
+  id: string;
+  runId?: string | null;
+  agentId?: string | null;
+  toolCallId?: string | null;
+  reason: string;
+  payload?: Record<string, any> | null;
+  status: string;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * The organization requests act in: ALMYTY_ORG, else the `org` of an
+ * `org/agent` argument, else the one `almyty login` chose. Unset: the API
+ * key's own organization.
+ */
+export function organizationHint(agentRef: string | undefined, stored?: string): string | undefined {
+  const env = process.env.ALMYTY_ORG?.trim();
+  if (env) return env;
+  if (agentRef && agentRef.includes('/')) {
+    const org = agentRef.split('/')[0].trim();
+    if (org) return org;
+  }
+  return stored || undefined;
+}
+
 
 /** A single SSE event emitted by the streaming endpoints. */
 export interface StreamEvent {
@@ -102,10 +131,22 @@ export class AlmytyProxy {
   private readonly baseUrl: string;
   private readonly token: string;
 
-  constructor(baseUrl: string, token: string) {
+  constructor(
+    baseUrl: string,
+    token: string,
+    /** The organization to act in: an id, slug or name. Omitted: the key's own. */
+    private readonly org?: string,
+  ) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.token = token;
   }
+
+  /** The organization this client acts in, as given (id, slug or name), if any. */
+  get organization(): string | undefined {
+    return this.org;
+  }
+
+  private orgLookup: Promise<string> | null = null;
 
   // ── Agent discovery ────────────────────────────────────────────
 
@@ -147,11 +188,42 @@ export class AlmytyProxy {
 
   // ── Autonomous run management ──────────────────────────────────
 
-  async startRun(id: string, input: Record<string, unknown>, conversationId?: string): Promise<AgentRun> {
+  async startRun(
+    id: string,
+    /** The message: text, as the run's first user message. */
+    input: string | Record<string, unknown>,
+    conversationId?: string,
+    extras: { clientTools?: unknown[] } = {},
+  ): Promise<AgentRun> {
     const body: Record<string, unknown> = { input };
     if (conversationId) body.conversationId = conversationId;
+    if (extras.clientTools?.length) body.clientTools = extras.clientTools;
     const data: any = await this.post(`/agents/${encodeURIComponent(id)}/runs`, body, INVOKE_TIMEOUT_MS);
     return data?.data || data;
+  }
+
+  /** Hand a client tool call's outcome back to the run waiting on it, which resumes it. */
+  async postClientToolResult(
+    agentId: string,
+    runId: string,
+    outcome: { toolCallId: string; result?: string; error?: string },
+  ): Promise<AgentRun> {
+    const data: any = await this.post(
+      `/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/client-tool-results`,
+      outcome,
+      INVOKE_TIMEOUT_MS,
+    );
+    return data?.data || data;
+  }
+
+  /** The approval requests waiting on a person that the caller may decide. */
+  async listApprovals(): Promise<ApprovalInfo[]> {
+    const data: any = await this.get('/approvals?status=pending', DISCOVERY_TIMEOUT_MS);
+    return Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+  }
+
+  async decideApproval(id: string, decision: 'approve' | 'reject', reason?: string): Promise<void> {
+    await this.post(`/approvals/${encodeURIComponent(id)}/${decision}`, reason ? { decisionReason: reason } : {}, DISCOVERY_TIMEOUT_MS);
   }
 
   async getRun(agentId: string, runId: string): Promise<AgentRun> {
@@ -277,10 +349,50 @@ export class AlmytyProxy {
 
   // ── Internal HTTP helpers ──────────────────────────────────────
 
-  private headers(): Record<string, string> {
+  /**
+   * The organization requests act in, as an id, or undefined for none
+   * (the key's own). A slug or name is looked up once among the caller's
+   * organizations (GET /organizations needs no organization of its own).
+   */
+  private organizationId(): Promise<string | undefined> {
+    if (!this.org) return Promise.resolve(undefined);
+    if (UUID.test(this.org)) return Promise.resolve(this.org);
+    if (!this.orgLookup) {
+      const wanted = this.org;
+      this.orgLookup = (async () => {
+        const resp = await fetch(`${this.baseUrl}/organizations`, {
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
+          signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+        });
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => '');
+          throw Object.assign(new Error(`GET /organizations failed (${resp.status}): ${text}`), { status: resp.status });
+        }
+        const body: any = await resp.json();
+        const orgs: Array<{ id: string; slug?: string; name?: string }> = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+        const needle = wanted.toLowerCase();
+        const match = orgs.find(
+          (o) => o.id === wanted || o.slug?.toLowerCase() === needle || o.name?.toLowerCase() === needle || o.name?.toLowerCase().replace(/\s+/g, '-') === needle,
+        );
+        if (!match) {
+          const known = orgs.map((o) => o.slug || o.name || o.id).join(', ');
+          throw Object.assign(new Error(`Organization "${wanted}" is not one of yours${known ? ` (yours: ${known})` : ''}. Set ALMYTY_ORG to one of them.`), { status: 404 });
+        }
+        return match.id;
+      })().catch((err) => {
+        this.orgLookup = null;
+        throw err;
+      });
+    }
+    return this.orgLookup;
+  }
+
+  private async headers(): Promise<Record<string, string>> {
+    const orgId = await this.organizationId();
     return {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${this.token}`,
+      ...(orgId ? { 'X-Organization-Id': orgId } : {}),
     };
   }
 
@@ -290,7 +402,7 @@ export class AlmytyProxy {
     try {
       const resp = await fetch(`${this.baseUrl}${path}`, {
         method: 'GET',
-        headers: this.headers(),
+        headers: await this.headers(),
         signal: controller.signal,
       });
       if (!resp.ok) {
@@ -314,7 +426,7 @@ export class AlmytyProxy {
     try {
       const resp = await fetch(`${this.baseUrl}${path}`, {
         method: 'POST',
-        headers: this.headers(),
+        headers: await this.headers(),
         body: JSON.stringify(body),
         signal: controller.signal,
       });
@@ -350,7 +462,7 @@ export class AlmytyProxy {
     const resp = await fetch(`${this.baseUrl}${path}`, {
       method: 'POST',
       headers: {
-        ...this.headers(),
+        ...(await this.headers()),
         Accept: 'text/event-stream',
       },
       body: JSON.stringify(body),
@@ -380,7 +492,7 @@ export class AlmytyProxy {
     const resp = await fetch(`${this.baseUrl}${path}`, {
       method: 'GET',
       headers: {
-        ...this.headers(),
+        ...(await this.headers()),
         Accept: 'text/event-stream',
       },
       signal: combinedSignal,

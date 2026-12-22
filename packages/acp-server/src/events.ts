@@ -2,8 +2,13 @@
  * Event mapper: converts almyty StreamEvent / run events into ACP
  * SessionUpdate notifications.
  *
- * ACP SessionUpdate variants: agent_message_chunk, tool_call,
- * tool_call_update, plan, agent_thought_chunk, user_message_chunk.
+ * ACP SessionUpdate variants used here: agent_message_chunk,
+ * agent_thought_chunk, user_message_chunk (history replay), tool_call,
+ * tool_call_update and plan. The payloads below are the spec's shapes
+ * (schema/v1/schema.json of @agentclientprotocol/sdk) except for one
+ * thing: the variant is named by `type` here and renamed to
+ * `sessionUpdate` when it is sent (agent.ts sendSessionUpdate), and a
+ * chunk's `text` is wrapped into its `content` block there too.
  */
 
 import type { StreamEvent, PipelineNode } from './proxy.js';
@@ -18,6 +23,7 @@ export interface SessionUpdate {
 export type SessionUpdatePayload =
   | AgentMessageChunk
   | AgentThoughtChunk
+  | UserMessageChunk
   | ToolCall
   | ToolCallUpdate
   | Plan;
@@ -26,8 +32,6 @@ export interface AgentMessageChunk {
   type: 'agent_message_chunk';
   /** Incremental text content. */
   text: string;
-  /** MIME type (default text/plain). */
-  mimeType?: string;
 }
 
 export interface AgentThoughtChunk {
@@ -35,36 +39,60 @@ export interface AgentThoughtChunk {
   text: string;
 }
 
+/** A user message, sent only when a loaded session replays its history. */
+export interface UserMessageChunk {
+  type: 'user_message_chunk';
+  text: string;
+}
+
+/** ACP ToolCallStatus. */
+export type ToolCallStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+
+/** ACP ToolKind. */
+export type ToolKind = 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'think' | 'fetch' | 'switch_mode' | 'other';
+
+/** ACP ToolCallContent: content, a diff, or a terminal the client owns. */
+export type ToolCallContent =
+  | { type: 'content'; content: { type: 'text'; text: string } }
+  | { type: 'diff'; path: string; oldText?: string | null; newText: string }
+  | { type: 'terminal'; terminalId: string };
+
+export interface ToolCallLocation {
+  path: string;
+  line?: number;
+}
+
 export interface ToolCall {
   type: 'tool_call';
   /** Unique ID for this tool invocation (for pairing with updates). */
   toolCallId: string;
-  /** Human-readable title (tool name or node label). */
+  /** What the call does, in words (never a raw tool id when a better one is known). */
   title: string;
-  /** Tool call kind: read, edit, execute, fetch, think, other. */
-  kind: 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'think' | 'fetch' | 'switch_mode' | 'other';
-  /** Current status. */
-  status: 'running' | 'completed' | 'error' | 'cancelled';
-  /** Raw input parameters (stringified JSON). */
-  rawInput?: string;
+  kind: ToolKind;
+  status: ToolCallStatus;
+  /** The call's arguments, as an object. */
+  rawInput?: Record<string, unknown>;
+  content?: ToolCallContent[];
+  locations?: ToolCallLocation[];
 }
 
 export interface ToolCallUpdate {
   type: 'tool_call_update';
   /** Matches the toolCallId from the original ToolCall. */
   toolCallId: string;
-  /** Updated status. */
-  status: 'running' | 'completed' | 'error' | 'cancelled';
-  /** Output content (on completion). */
-  content?: string;
-  /** Error message (on failure). */
-  error?: string;
+  status?: ToolCallStatus;
+  title?: string;
+  kind?: ToolKind;
+  rawInput?: Record<string, unknown>;
+  content?: ToolCallContent[];
+  locations?: ToolCallLocation[];
 }
 
+/** ACP PlanEntry. */
 export interface PlanEntry {
-  title: string;
+  content: string;
   priority: 'high' | 'medium' | 'low';
-  status: 'todo' | 'in_progress' | 'done' | 'error';
+  status: 'pending' | 'in_progress' | 'completed';
 }
 
 export interface Plan {
@@ -72,30 +100,136 @@ export interface Plan {
   entries: PlanEntry[];
 }
 
-// ── Mapping functions ────────────────────────────────────────────
+// ── Tool calls: titles, kinds, content ───────────────────────────
 
-/**
- * Infer a tool call kind from the node type or tool name.
- */
-function inferKind(nodeType?: string, toolName?: string): ToolCall['kind'] {
-  if (nodeType === 'llm_call' || nodeType === 'sub_agent') return 'think';
-  if (nodeType === 'transform') return 'edit';
-  if (nodeType === 'condition') return 'other';
-  if (toolName) {
-    const lower = toolName.toLowerCase();
-    if (lower.includes('read') || lower.includes('get') || lower.includes('list') || lower.includes('fetch')) return 'read';
-    if (lower.includes('create') || lower.includes('update') || lower.includes('write') || lower.includes('set')) return 'edit';
-    if (lower.includes('delete') || lower.includes('remove')) return 'delete';
-    if (lower.includes('search') || lower.includes('find') || lower.includes('query')) return 'search';
-    if (lower.includes('execute') || lower.includes('run') || lower.includes('invoke')) return 'execute';
-  }
-  return 'other';
+/** The longest tool output put in one tool call's content. */
+export const MAX_TOOL_CONTENT_CHARS = 20_000;
+
+/** The editor tools a session registers with its runs (client-tools.ts). */
+export const EDITOR_READ_FILE = 'editor_read_file';
+export const EDITOR_WRITE_FILE = 'editor_write_file';
+export const EDITOR_RUN_COMMAND = 'editor_run_command';
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** "shell_exec" -> "Shell exec". */
+function humanize(name: string): string {
+  const words = name.replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : name;
 }
 
 /**
+ * A tool call's title, in words. The run names tools by their ids
+ * (`env_northwind-shop_shell_exec`, `call_agent_Researcher`); an editor
+ * shows the title as the call's whole description, so it gets what the
+ * call does: the run's own display name when the event carries one, the
+ * file or command for an editor tool, else the id made readable.
+ */
+export function toolTitle(name: string, params?: Record<string, unknown>, displayName?: unknown): string {
+  if (typeof displayName === 'string' && displayName.trim()) return displayName.trim();
+  const p = params ?? {};
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  switch (name) {
+    case EDITOR_READ_FILE:
+      return `Read ${str(p.path) ?? 'a file'}`;
+    case EDITOR_WRITE_FILE:
+      return `Edit ${str(p.path) ?? 'a file'}`;
+    case EDITOR_RUN_COMMAND: {
+      const cmd = str(p.command);
+      return cmd ? `Run \`${clip(cmd, 80)}\`` : 'Run a command';
+    }
+    case 'ask_user':
+      return 'Ask you';
+    case 'request_approval':
+      return 'Ask for approval';
+    case 'wait':
+      return 'Wait';
+    case 'store_memory':
+      return 'Remember';
+    case 'recall_memory':
+      return 'Recall from memory';
+    case 'search_tools':
+      return 'Search tools';
+    case 'get_tool':
+      return 'Look up a tool';
+    case 'call_tool': {
+      const inner = str(p.name) ?? str(p.tool);
+      return inner ? toolTitle(inner) : 'Call a tool';
+    }
+    case 'run_code':
+      return 'Run code';
+  }
+  if (!name) return 'Tool call';
+  const agent = /^call_agent_(.+)$/.exec(name);
+  if (agent) return `Ask agent ${agent[1].replace(/_/g, ' ')}`;
+  // A hosted environment's own tool: env_<environment>_<tool>.
+  const env = /^env[_.]([a-z0-9]+(?:-[a-z0-9]+)*)[_.](.+)$/i.exec(name);
+  if (env) return `${humanize(env[2])} on ${env[1]}`;
+  return humanize(name);
+}
+
+/** How an editor should show a call: what kind of thing it does. */
+export function toolKind(name: string, nodeType?: string): ToolKind {
+  if (nodeType === 'llm_call' || nodeType === 'sub_agent') return 'think';
+  if (nodeType && nodeType !== 'tool_call') return 'other';
+  switch (name) {
+    case EDITOR_READ_FILE:
+      return 'read';
+    case EDITOR_WRITE_FILE:
+      return 'edit';
+    case EDITOR_RUN_COMMAND:
+      return 'execute';
+    case 'search_tools':
+      return 'search';
+  }
+  if (!name) return 'other';
+  if (name.startsWith('call_agent_')) return 'think';
+  const words = new Set(name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  const has = (...w: string[]) => w.some((x) => words.has(x));
+  if (has('shell', 'exec', 'execute', 'run', 'command', 'bash', 'terminal', 'invoke')) return 'execute';
+  if (has('delete', 'remove', 'destroy')) return 'delete';
+  if (has('move', 'rename')) return 'move';
+  if (has('search', 'find', 'query', 'lookup')) return 'search';
+  if (has('fetch', 'http', 'request', 'browse', 'web', 'download', 'scrape')) return 'fetch';
+  if (has('read', 'get', 'list', 'show', 'view', 'cat')) return 'read';
+  if (has('write', 'create', 'update', 'edit', 'set', 'patch', 'put', 'add', 'insert', 'save')) return 'edit';
+  return 'other';
+}
+
+/** A value as text content for a tool call, clipped. */
+export function textContent(value: unknown): ToolCallContent[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  if (!text) return undefined;
+  return [{ type: 'content', content: { type: 'text', text: clip(text, MAX_TOOL_CONTENT_CHARS) } }];
+}
+
+/** A call's arguments as an object (ACP rawInput), whatever shape the event sent them in. */
+export function rawInputOf(data: Record<string, any>): Record<string, unknown> | undefined {
+  for (const key of ['params', 'parameters', 'arguments', 'input']) {
+    const value = data[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+    if (typeof value === 'string') {
+      try {
+        const parsed = JSON.parse(value);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      } catch {
+        /* not JSON */
+      }
+      return { value };
+    }
+    return { value };
+  }
+  return undefined;
+}
+
+// ── Mapping functions ────────────────────────────────────────────
+
+/**
  * Convert a single almyty StreamEvent into zero or more ACP SessionUpdate
- * payloads. Most events map 1:1, but some (like node.completed with output)
- * may produce both a tool_call_update and an agent_message_chunk. An
+ * payloads. Most events map 1:1, but some (like node.output of an LLM
+ * node) produce both a tool_call_update and an agent_message_chunk. An
  * autonomous run's events carry their fields under `data` (runEventData).
  */
 export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
@@ -108,14 +242,15 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
     case 'node.started': {
       const nodeId = String(data.nodeId ?? data.id ?? '');
       const nodeType = String(data.nodeType ?? data.type ?? '');
-      const label = String(data.label ?? data.name ?? nodeType);
+      const label = String(data.label ?? data.name ?? '') || humanize(nodeType) || 'Step';
+      const rawInput = rawInputOf(data);
       updates.push({
         type: 'tool_call',
         toolCallId: nodeId,
         title: label,
-        kind: inferKind(nodeType, String(data.toolName ?? '')),
-        status: 'running',
-        rawInput: data.input ? JSON.stringify(data.input) : undefined,
+        kind: toolKind(String(data.toolName ?? ''), nodeType),
+        status: 'in_progress',
+        ...(rawInput ? { rawInput } : {}),
       });
       break;
     }
@@ -126,31 +261,19 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
       const outputStr = typeof output === 'string' ? output : JSON.stringify(output);
 
       // If this is an LLM node, surface as agent message chunk
-      if (data.nodeType === 'llm_call' || data.type === 'llm_call') {
-        updates.push({
-          type: 'agent_message_chunk',
-          text: outputStr,
-        });
+      if ((data.nodeType === 'llm_call' || data.type === 'llm_call') && outputStr) {
+        updates.push({ type: 'agent_message_chunk', text: outputStr });
       }
 
-      updates.push({
-        type: 'tool_call_update',
-        toolCallId: nodeId,
-        status: 'completed',
-        content: outputStr,
-      });
+      const content = textContent(output);
+      updates.push({ type: 'tool_call_update', toolCallId: nodeId, status: 'completed', ...(content ? { content } : {}) });
       break;
     }
 
     case 'node.completed': {
       const nodeId = String(data.nodeId ?? data.id ?? '');
-      const output = data.output ?? data.result;
-      updates.push({
-        type: 'tool_call_update',
-        toolCallId: nodeId,
-        status: 'completed',
-        content: output != null ? (typeof output === 'string' ? output : JSON.stringify(output)) : undefined,
-      });
+      const content = textContent(data.output ?? data.result);
+      updates.push({ type: 'tool_call_update', toolCallId: nodeId, status: 'completed', ...(content ? { content } : {}) });
       break;
     }
 
@@ -159,8 +282,8 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
       updates.push({
         type: 'tool_call_update',
         toolCallId: nodeId,
-        status: 'error',
-        error: String(data.error ?? data.message ?? 'Unknown error'),
+        status: 'failed',
+        content: textContent(String(data.error ?? data.message ?? 'Unknown error')),
       });
       break;
     }
@@ -172,24 +295,14 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
     case 'chunk':
     case 'token': {
       const text = String(data.text ?? data.content ?? data.chunk ?? data.token ?? '');
-      if (text) {
-        updates.push({
-          type: 'agent_message_chunk',
-          text,
-        });
-      }
+      if (text) updates.push({ type: 'agent_message_chunk', text });
       break;
     }
 
     case 'thought':
     case 'thinking': {
       const text = String(data.text ?? data.content ?? '');
-      if (text) {
-        updates.push({
-          type: 'agent_thought_chunk',
-          text,
-        });
-      }
+      if (text) updates.push({ type: 'agent_thought_chunk', text });
       break;
     }
 
@@ -199,13 +312,14 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
     case 'tool.started': {
       const toolCallId = String(data.toolCallId ?? data.id ?? data.callId ?? '');
       const toolName = String(data.toolName ?? data.name ?? data.tool ?? '');
+      const rawInput = rawInputOf(data);
       updates.push({
         type: 'tool_call',
         toolCallId,
-        title: toolName,
-        kind: inferKind(undefined, toolName),
-        status: 'running',
-        rawInput: data.arguments ? JSON.stringify(data.arguments) : (data.input ? JSON.stringify(data.input) : undefined),
+        title: toolTitle(toolName, rawInput, data.displayName ?? data.toolDisplayName ?? data.title),
+        kind: toolKind(toolName),
+        status: 'in_progress',
+        ...(rawInput ? { rawInput } : {}),
       });
       break;
     }
@@ -213,13 +327,8 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
     case 'tool_result':
     case 'tool.completed': {
       const toolCallId = String(data.toolCallId ?? data.id ?? data.callId ?? '');
-      const result = data.result ?? data.output;
-      updates.push({
-        type: 'tool_call_update',
-        toolCallId,
-        status: 'completed',
-        content: result != null ? (typeof result === 'string' ? result : JSON.stringify(result)) : undefined,
-      });
+      const content = textContent(data.content ?? data.result ?? data.output);
+      updates.push({ type: 'tool_call_update', toolCallId, status: 'completed', ...(content ? { content } : {}) });
       break;
     }
 
@@ -227,18 +336,23 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
     // failure carries its `error`.
     case 'tool.result': {
       const toolCallId = String(data.toolCallId ?? data.id ?? data.callId ?? '');
-      const failed = data.success === false || !!data.error;
-      const result = data.result ?? data.output;
-      updates.push(
-        failed
-          ? { type: 'tool_call_update', toolCallId, status: 'error', error: String(data.error ?? 'Tool execution failed') }
-          : {
-              type: 'tool_call_update',
-              toolCallId,
-              status: 'completed',
-              content: result != null ? (typeof result === 'string' ? result : JSON.stringify(result)) : undefined,
-            },
-      );
+      // Not run yet: it waits on a machine starting or on an approval.
+      if (data.status === 'waiting') {
+        updates.push({ type: 'tool_call_update', toolCallId, status: 'pending' });
+        break;
+      }
+      const failed = data.success === false || data.status === 'error' || !!data.error;
+      if (failed) {
+        updates.push({
+          type: 'tool_call_update',
+          toolCallId,
+          status: 'failed',
+          content: textContent(String(data.error ?? 'Tool execution failed')),
+        });
+      } else {
+        const content = textContent(data.content ?? data.result ?? data.output ?? data.preview);
+        updates.push({ type: 'tool_call_update', toolCallId, status: 'completed', ...(content ? { content } : {}) });
+      }
       break;
     }
 
@@ -247,8 +361,8 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
       updates.push({
         type: 'tool_call_update',
         toolCallId,
-        status: 'error',
-        error: String(data.error ?? data.message ?? 'Tool execution failed'),
+        status: 'failed',
+        content: textContent(String(data.error ?? data.message ?? 'Tool execution failed')),
       });
       break;
     }
@@ -263,19 +377,13 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
     case 'run.failed':
     case 'done':
       // Terminal events — the caller handles these to finalize the
-      // PromptResponse. We optionally surface errors as message chunks.
+      // PromptResponse. Errors are said to the user as message chunks.
       if (data.error) {
-        updates.push({
-          type: 'agent_message_chunk',
-          text: `Error: ${String(data.error)}`,
-        });
+        updates.push({ type: 'agent_message_chunk', text: `Error: ${errorText(data.error)}` });
       }
       if (data.output && event.event === 'execution.completed') {
         const text = typeof data.output === 'string' ? data.output : JSON.stringify(data.output);
-        updates.push({
-          type: 'agent_message_chunk',
-          text,
-        });
+        updates.push({ type: 'agent_message_chunk', text });
       }
       break;
 
@@ -285,6 +393,16 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
   }
 
   return updates;
+}
+
+/** An error, whatever shape it came in, as one sentence. */
+export function errorText(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object') {
+    const e = error as Record<string, unknown>;
+    if (typeof e.message === 'string') return e.message;
+  }
+  return JSON.stringify(error);
 }
 
 /**
@@ -412,18 +530,59 @@ export function autonomousTextStream(): {
 
 /**
  * Build an ACP Plan from almyty pipeline nodes. Maps node types to
- * priorities and initializes all entries as "todo".
+ * priorities and starts every entry as pending.
  */
 export function buildPlanFromPipeline(nodes: PipelineNode[]): Plan {
-  const entries: PlanEntry[] = nodes
+  return { type: 'plan', entries: planSteps(nodes).map((s) => s.entry) };
+}
+
+/** The pipeline nodes a plan lists (not input/output), each with its entry. */
+function planSteps(nodes: PipelineNode[]): Array<{ id: string; entry: PlanEntry }> {
+  return nodes
     .filter((n) => n.type !== 'input' && n.type !== 'output')
     .map((node) => ({
-      title: node.label || `${node.type} (${node.id})`,
-      priority: inferPriority(node.type),
-      status: 'todo' as const,
+      id: node.id,
+      entry: {
+        content: node.label || humanize(node.type) || node.id,
+        priority: inferPriority(node.type),
+        status: 'pending' as const,
+      },
     }));
+}
 
-  return { type: 'plan', entries };
+/**
+ * A workflow's plan as its run goes: a node that starts is in progress, one
+ * that finishes (or fails: the plan has no failed state, and the tool call
+ * says it failed) is completed. `update` answers the whole plan again when
+ * an event moved an entry, as ACP wants every plan update complete, else null.
+ */
+export class PlanTracker {
+  private readonly steps: Array<{ id: string; entry: PlanEntry }>;
+
+  constructor(nodes: PipelineNode[]) {
+    this.steps = planSteps(nodes);
+  }
+
+  get empty(): boolean {
+    return this.steps.length === 0;
+  }
+
+  plan(): Plan {
+    return { type: 'plan', entries: this.steps.map((s) => ({ ...s.entry })) };
+  }
+
+  update(event: StreamEvent): Plan | null {
+    const data = runEventData(event);
+    const nodeId = String(data.nodeId ?? data.id ?? '');
+    const step = nodeId ? this.steps.find((s) => s.id === nodeId) : undefined;
+    if (!step) return null;
+    let next: PlanEntry['status'] | null = null;
+    if (event.event === 'node.started') next = 'in_progress';
+    else if (event.event === 'node.completed' || event.event === 'node.output' || event.event === 'node.error') next = 'completed';
+    if (!next || step.entry.status === next || step.entry.status === 'completed') return null;
+    step.entry.status = next;
+    return this.plan();
+  }
 }
 
 /**
@@ -463,15 +622,15 @@ export function isTerminalEvent(event: StreamEvent): boolean {
  * Extract final output text from a terminal StreamEvent.
  */
 export function extractFinalOutput(event: StreamEvent): string | undefined {
-  const data = event.data;
+  const data = runEventData(event);
   if (data.output) {
-    return typeof data.output === 'string' ? data.output : JSON.stringify(data.output);
+    return runOutputText(data.output) ?? (typeof data.output === 'string' ? data.output : JSON.stringify(data.output));
   }
   if (data.result) {
     return typeof data.result === 'string' ? data.result : JSON.stringify(data.result);
   }
   if (data.error) {
-    return `Error: ${String(data.error)}`;
+    return `Error: ${errorText(data.error)}`;
   }
   return undefined;
 }

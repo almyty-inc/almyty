@@ -43,6 +43,7 @@ import { BudgetsService } from '../budgets/budgets.service';
 import { conversationTitle } from './conversation-title';
 import { runForViewers, runLogView } from './run-log-privacy';
 import { withAskedTimeZone } from './run-clock';
+import type { ClientToolSpec } from './client-tools';
 import {
   ExecutionAccessService,
   ExecutionPrincipal,
@@ -324,6 +325,12 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
        * already accepted by acceptCallbackUrl. Only an API caller gives one.
        */
       callbackUrl?: string;
+      /**
+       * Tools the caller runs itself (client-tools.ts), already checked by
+       * normalizeClientTools. Kept on the run's metadata and offered to the
+       * model with the agent's own; only an API caller declares them.
+       */
+      clientTools?: ClientToolSpec[];
     },
 
   ): Promise<AgentRun> {
@@ -501,7 +508,11 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
     };
     // With the time zone it was asked in (the browser's, a schedule's, its
     // parent's): its steps are told the date on that clock (run-clock.ts).
-    const runMetadata = withAskedTimeZone(options?.metadata);
+    const runMetadata = {
+      ...withAskedTimeZone(options?.metadata),
+      // The tools its caller runs (client-tools.ts), offered with the agent's own.
+      ...(options?.clientTools?.length ? { clientTools: options.clientTools } : {}),
+    };
     const run = this.runRepository.create({
       agentId,
       organizationId,
@@ -815,6 +826,21 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
     });
 
     return run;
+  }
+
+  /**
+   * Queue the next step of a run a writer outside the step just resumed (a
+   * client tool's outcome, client-tools.service.ts). The seq is seeded from
+   * a timestamp, as sendInput's, so the job id sits outside the range used
+   * before the pause and a duplicate resume in the same tick collapses.
+   */
+  async queueResume(runId: string, step: number): Promise<void> {
+    const resumeSeq = Date.now();
+    await this.runtimeQueue.add('next-step', { runId, seq: resumeSeq, step }, {
+      jobId: `step:${runId}:${resumeSeq}`,
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 2000 },
+    });
   }
 
   /** Get SSE event emitter for a run. */
