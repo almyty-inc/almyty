@@ -1,12 +1,12 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 
 import { callLlmProviderHttp, llmCallOptionsFor } from './providers/safe-request';
-import { LlmProvider, LlmProviderType } from '../../entities/llm-provider.entity';
+import { LlmProvider, LlmProviderType, isSelfHostedOllama } from '../../entities/llm-provider.entity';
 import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
 import { PriceFeedService } from '../model-catalog/pricing/price-feed.service';
 import { BASE_CURRENCY, Charge, normaliseCurrency, usdPart } from '../../common/money';
 import { LlmProviderSecretsHelper } from './llm-provider-secrets.helper';
-import { preferredBinding, providerListsModels, providerProfile, vendorListPrice } from './provider-profile';
+import { ollamaCloudPrice, preferredBinding, providerListsModels, providerProfile, vendorListPrice } from './provider-profile';
 
 /** A model as a vendor's listing describes it. */
 export interface ListedModel {
@@ -608,7 +608,7 @@ export class LlmModelsHelper {
     }
 
     // 2. Feed first, seed table second (per 1K tokens)
-    const pricing = this.getModelPricing(model, provider.type);
+    const pricing = this.getModelPricing(model, provider.type, ollamaHost(provider));
     if (pricing) {
       return {
         amount: ((inputTokens / 1000) * pricing.input) + ((outputTokens / 1000) * pricing.output),
@@ -646,7 +646,7 @@ export class LlmModelsHelper {
     if (modelInfo?.inputTokenCost && modelInfo?.outputTokenCost && model === configured.toLowerCase()) {
       return normaliseCurrency(modelInfo.currency);
     }
-    const pricing = this.getModelPricing(model, provider.type);
+    const pricing = this.getModelPricing(model, provider.type, ollamaHost(provider));
     if (!pricing || (!pricing.input && !pricing.output)) return null;
     return normaliseCurrency(pricing.currency);
   }
@@ -660,14 +660,20 @@ export class LlmModelsHelper {
   getModelPricing(
     model: string,
     providerType: LlmProviderType,
+    opts: { selfHosted?: boolean } = {},
   ): { input: number; output: number; currency: string } | null {
     if (!model) return null;
-    const quote = this.priceFeed?.lookup(providerType, model);
+    const quote = this.priceFeed?.lookup(providerType, model, opts);
     if (quote) {
       return { input: quote.inPerMTok / 1000, output: quote.outPerMTok / 1000, currency: normaliseCurrency(quote.currency) };
     }
-    return getDefaultModelPricing(model, providerType);
+    return getDefaultModelPricing(model, providerType, opts);
   }
+}
+
+/** Where an Ollama provider runs, for pricing: Ollama Cloud is priced, a server someone runs is free. */
+function ollamaHost(provider: Pick<LlmProvider, 'type' | 'configuration'>): { selfHosted?: boolean } {
+  return provider.type === LlmProviderType.OLLAMA ? { selfHosted: isSelfHostedOllama(provider) } : {};
 }
 
 /**
@@ -986,14 +992,20 @@ export const HOSTED_OPEN_MODEL_TYPES: ReadonlySet<LlmProviderType> = new Set([
 export function getDefaultModelPricing(
   model: string,
   providerType: LlmProviderType,
+  opts: { selfHosted?: boolean } = {},
 ): { input: number; output: number; currency: string } | null {
   if (!model) return null;
-  // Local inference is free: never price an Ollama-served model, and
-  // never fall through to the global vendor fallback — a local
-  // 'mistral-large' or 'gpt-oss' would otherwise be billed at the
+  // Local inference is free: never price a model on an Ollama server
+  // someone runs, and never fall through to the global vendor fallback —
+  // a local 'mistral-large' or 'gpt-oss' would otherwise be billed at the
   // hosted vendor's list price. Explicit per-provider overrides via
-  // metadata.modelInfo still apply (handled in priceCall).
-  if (providerType === LlmProviderType.OLLAMA) return null;
+  // metadata.modelInfo still apply (handled in priceCall). Ollama Cloud
+  // is priced from its own published list only.
+  if (providerType === LlmProviderType.OLLAMA) {
+    if (opts.selfHosted !== false) return null;
+    const listed = ollamaCloudPrice(model);
+    return listed ? { input: listed.inPerMTok / 1000, output: listed.outPerMTok / 1000, currency: listed.currency } : null;
+  }
   // The vendor's own published list, when its profile has one. Such a
   // vendor is never priced from anybody else's table either: a model it
   // does not list stays unpriced.

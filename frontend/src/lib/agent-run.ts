@@ -66,10 +66,24 @@ function isStartedAutonomousRun(result: unknown): result is Run & { id: string }
 }
 
 export async function invokeAndSettle(agentId: string, input: unknown, options: SettleOptions = {}): Promise<any> {
-  const { intervalMs = 1000, timeoutMs = SETTLE_TIMEOUT_MS, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = options
   const first = await agentsApi.invoke(agentId, input)
   if (!isStartedAutonomousRun(first)) return first
+  return settle(agentId, first, options)
+}
 
+/**
+ * Answer a run that waits for someone (the model asked a question) and
+ * hand back the run once it has settled again. The answer goes through
+ * the same endpoint as every other answer to a waiting run
+ * (`POST /agents/:id/runs/:runId/input`), which resumes the run.
+ */
+export async function answerAndSettle(agentId: string, runId: string, answer: string, options: SettleOptions = {}): Promise<any> {
+  const resumed = ((await agentsApi.sendRunInput(agentId, runId, answer)) as Run | null) ?? { id: runId, mode: 'autonomous', status: 'running' }
+  return settle(agentId, { ...resumed, id: runId }, options)
+}
+
+async function settle(agentId: string, first: Run & { id: string }, options: SettleOptions): Promise<Run> {
+  const { intervalMs = 1000, timeoutMs = SETTLE_TIMEOUT_MS, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = options
   let run: Run = first
   const started = Date.now()
   const deadline = started + timeoutMs
@@ -110,14 +124,32 @@ export function waitingLine(run: { error?: string | null } | null | undefined): 
   return said.startsWith('Waiting for your approval') ? said : 'Waiting for your approval.'
 }
 
-/** What to show for a settled run: its answer, or why there is none. */
-export function runOutcome(run: any): { output?: string; error?: string } {
+/**
+ * What the model asked, on a run that waits for someone: the question its
+ * ask_user call put on the step that stopped the run. Null when the run
+ * is not waiting for input or the step carries no question.
+ */
+export function pendingQuestion(run: any): string | null {
+  if (run?.status !== 'waiting_input') return null
+  const steps: any[] = Array.isArray(run?.steps) ? run.steps : []
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const out = steps[i]?.output
+    if (out && typeof out === 'object' && out.status === 'waiting_input') {
+      return typeof out.question === 'string' && out.question.trim() ? out.question.trim() : null
+    }
+  }
+  return null
+}
+
+/** What to show for a settled run: its answer, the question it waits on, or why there is none. */
+export function runOutcome(run: any): { output?: string; error?: string; question?: string } {
   if (run?.status && run.status !== 'completed') {
     if (run.status === 'waiting_approval') {
       return { error: `${waitingLine(run)} Open Approvals to decide; the run carries on once you do.` }
     }
     if (run.status === 'waiting_input') {
-      return { error: 'The run is waiting for someone. Open it on the Runs tab.' }
+      // The model asked something: that is its message, and it waits on the answer.
+      return { question: pendingQuestion(run) ?? 'The agent is waiting for your answer.' }
     }
     if (run.status === 'sleeping') {
       return { error: 'The run is sleeping and carries on by itself. Its answer will be on the Runs tab.' }
