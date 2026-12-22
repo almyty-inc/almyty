@@ -18,6 +18,16 @@ function providerWith(type: LlmProviderType, model: string): LlmProvider {
   } as unknown as LlmProvider;
 }
 
+/** An Ollama server someone runs: free per token. */
+function localOllama(model: string): LlmProvider {
+  return { type: LlmProviderType.OLLAMA, configuration: { model, apiUrl: 'http://10.0.0.5:11434' }, metadata: undefined } as unknown as LlmProvider;
+}
+
+/** Ollama Cloud (ollama.com): priced from its published per-token list. */
+function cloudOllama(model: string): LlmProvider {
+  return { type: LlmProviderType.OLLAMA, configuration: { model, apiUrl: 'https://ollama.com' }, metadata: undefined } as unknown as LlmProvider;
+}
+
 describe('DEFAULT_MODEL_PRICING completeness', () => {
   /**
    * Provider types whose chat dispatch (llm-chat-runner.helper.ts)
@@ -172,7 +182,7 @@ describe('calculateProviderCost', () => {
     // list price — the OLLAMA short-circuit runs before the fallback scan.
     expect(getDefaultModelPricing('mistral-large', LlmProviderType.OLLAMA)).toBeNull();
     const cost = helper.calculateProviderCost(
-      providerWith(LlmProviderType.OLLAMA, 'mistral-large'),
+      localOllama('mistral-large'),
       MILLION,
       MILLION,
     );
@@ -182,7 +192,7 @@ describe('calculateProviderCost', () => {
   it('ollama zero-cost: common local models cost 0', () => {
     for (const model of ['llama3.2', 'qwen3:8b', 'gpt-oss-20b', 'nomic-embed-text']) {
       expect(
-        helper.calculateProviderCost(providerWith(LlmProviderType.OLLAMA, model), MILLION, MILLION),
+        helper.calculateProviderCost(localOllama(model), MILLION, MILLION),
       ).toBe(0);
     }
   });
@@ -194,6 +204,21 @@ describe('calculateProviderCost', () => {
       metadata: { modelInfo: { inputTokenCost: 0.0001, outputTokenCost: 0.0002 } },
     } as unknown as LlmProvider;
     expect(helper.calculateProviderCost(provider, 1000, 1000)).toBeCloseTo(0.0003, 9);
+  });
+
+  it('ollama cloud: a call is charged at Ollama Cloud\'s published per-token rate, in USD', () => {
+    // kimi-k3.1-pro: $2 in / $10 out per million tokens (ollama.com/pricing).
+    expect(helper.priceCall(cloudOllama('kimi-k3.1-pro'), MILLION, MILLION)).toEqual({ amount: 12, currency: 'USD' });
+    // The tag Ollama Cloud lists the model under names the same model.
+    expect(helper.calculateProviderCost(cloudOllama('deepseek-v4.1-flash:1214'), MILLION, MILLION)).toBeCloseTo(1.5, 9);
+    expect(helper.pricedCurrency(cloudOllama('mistral-large-4'))).toBe('USD');
+    // Without the feed too (an air-gapped install still knows the list).
+    expect(getDefaultModelPricing('nemotron-3-ultra', LlmProviderType.OLLAMA, { selfHosted: false })).toEqual({ input: 0.0001, output: 0.003, currency: 'USD' });
+    // A model the list does not name has no price, never another vendor's.
+    expect(helper.priceCall(cloudOllama('llama3.2'), MILLION, MILLION)).toEqual({ amount: 0, currency: 'USD' });
+    expect(helper.pricedCurrency(cloudOllama('llama3.2'))).toBeNull();
+    // The same model on a server someone runs is free.
+    expect(helper.calculateProviderCost(localOllama('kimi-k3.1-pro'), MILLION, MILLION)).toBe(0);
   });
 
   it('returns 0 for unknown models', () => {

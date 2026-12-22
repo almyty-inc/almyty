@@ -2,19 +2,21 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/api', () => ({ agentsApi: { invoke: vi.fn(), getRun: vi.fn() } }))
+vi.mock('@/lib/api', () => ({ agentsApi: { invoke: vi.fn(), getRun: vi.fn(), sendRunInput: vi.fn() } }))
 
 import { agentsApi } from '@/lib/api'
-import { invokeAndSettle, MAX_FAILED_POLLS, runOutcome, SETTLE_TIMEOUT_MS, SLOW_INTERVAL_MS } from '../agent-run'
+import { answerAndSettle, invokeAndSettle, MAX_FAILED_POLLS, pendingQuestion, runOutcome, SETTLE_TIMEOUT_MS, SLOW_INTERVAL_MS } from '../agent-run'
 
 const invoke = vi.mocked(agentsApi.invoke)
 const getRun = vi.mocked(agentsApi.getRun)
+const sendRunInput = vi.mocked(agentsApi.sendRunInput)
 const noWait = () => Promise.resolve()
 
 describe('invokeAndSettle', () => {
   beforeEach(() => {
     invoke.mockReset()
     getRun.mockReset()
+    sendRunInput.mockReset()
   })
 
   it('waits for an autonomous run, which invoke answers while it is still running', async () => {
@@ -125,8 +127,34 @@ describe('invokeAndSettle', () => {
     expect(outcome.error).not.toMatch(/run_code|approvalId/)
   })
 
-  it('a run waiting for input still points at the Runs tab', () => {
-    expect(runOutcome({ status: 'waiting_input' }).error).toMatch(/waiting for someone/)
+  it('a run waiting for input hands back the question the model asked, not an error', () => {
+    const run = {
+      status: 'waiting_input',
+      steps: [
+        { type: 'llm_call', output: { content: 'Thinking.' } },
+        { type: 'llm_call', output: { status: 'waiting_input', question: 'Which shop is this for?' } },
+      ],
+    }
+    expect(runOutcome(run)).toEqual({ question: 'Which shop is this for?' })
+    expect(pendingQuestion(run)).toBe('Which shop is this for?')
+  })
+
+  it('a run waiting for input with no recorded question still asks, in plain words', () => {
+    expect(runOutcome({ status: 'waiting_input' })).toEqual({ question: 'The agent is waiting for your answer.' })
+    expect(pendingQuestion({ status: 'completed', steps: [{ output: { status: 'waiting_input', question: 'old' } }] })).toBeNull()
+  })
+
+  it('answers a waiting run through the run input endpoint and waits for it to settle again', async () => {
+    sendRunInput.mockResolvedValue({ id: 'run-1', mode: 'autonomous', status: 'running' })
+    getRun
+      .mockResolvedValueOnce({ id: 'run-1', mode: 'autonomous', status: 'running' })
+      .mockResolvedValueOnce({ id: 'run-1', mode: 'autonomous', status: 'completed', output: 'Booked for Tuesday.' })
+
+    const run = await answerAndSettle('agent-1', 'run-1', 'Tuesday works', { wait: noWait })
+
+    expect(sendRunInput).toHaveBeenCalledWith('agent-1', 'run-1', 'Tuesday works')
+    expect(getRun).toHaveBeenCalledWith('agent-1', 'run-1')
+    expect(runOutcome(run)).toEqual({ output: 'Booked for Tuesday.' })
   })
 
   it('gives a failed run its reason, not its JSON', () => {
