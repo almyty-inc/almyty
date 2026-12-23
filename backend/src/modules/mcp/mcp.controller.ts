@@ -122,7 +122,9 @@ export class McpController {
     }
 
     const result = connector
-      ? await this.almytyMcpService.handleJsonRpc(body, organizationId, userId, resolution.ctx)
+      ? await this.almytyMcpService.handleJsonRpc(body, organizationId, userId, resolution.ctx, {
+          oauthClientId: connector.auth?.metadata?.clientId,
+        })
       : await this.mcpService.handleJsonRpcMessage(body, organizationId, userId, undefined, resolution.ctx);
     recordMcpRequest(req, resolution.ctx, body, mcpOutcomeOf(result));
     if (result === null) return res.status(202).end();

@@ -19,6 +19,8 @@ import {
 } from './core/mcp-protocol-core';
 import { McpAgentRuns } from './services/mcp-agent-runs';
 import { AgentRun } from '../../entities/agent-run.entity';
+import { OAuthClient } from '../../entities/oauth-client.entity';
+import { mcpRunClient } from './mcp-run-client';
 import { RetentionPolicy } from '../../entities/retention-policy.entity';
 import { ApisService } from '../apis/apis.service';
 import { ToolsService } from '../tools/tools.service';
@@ -390,6 +392,21 @@ export const MANAGEMENT_TOOLS = TOOLS.map((tool) => ({
 
 const MANAGEMENT_TOOL_NAMES: ReadonlySet<string> = new Set(TOOLS.map((tool) => tool.name));
 
+/**
+ * Who is calling, as the HTTP entrance authenticated them: the OAuth client
+ * of the bearer token, when it is one, so a run can name it.
+ */
+export interface McpCaller {
+  oauthClientId?: string | null;
+}
+
+/** Run metadata a caller passed, less any `client` it claims to be. */
+function withoutClient(metadata: unknown): Record<string, unknown> {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return {};
+  const { client: _claimed, ...rest } = metadata as Record<string, unknown>;
+  return rest;
+}
+
 @Injectable()
 export class AlmytyMcpService {
   private readonly logger = new Logger(AlmytyMcpService.name);
@@ -412,18 +429,19 @@ export class AlmytyMcpService {
     organizationId: string,
     userId: string,
     ctx: McpCallContext = DEFAULT_CALL_CONTEXT,
+    caller: McpCaller = {},
   ): Promise<JsonRpcResponse | JsonRpcResponse[] | null> {
-    return handleMessage(body, this.surfaceFor(organizationId, userId), ctx);
+    return handleMessage(body, this.surfaceFor(organizationId, userId, caller), ctx);
   }
 
-  private surfaceFor(organizationId: string, userId: string): McpSurface {
+  private surfaceFor(organizationId: string, userId: string, caller: McpCaller = {}): McpSurface {
     return {
       serverInfo: () => ({ name: 'almyty', title: 'almyty platform', version: '1.0.0' }),
       capabilities: () => ({ tools: { listChanged: false } }),
       instructions: () =>
         'Manage this almyty organization: connect APIs, generate and activate tools, publish gateways, build and run agents.',
       listTools: async () => ({ tools: MANAGEMENT_TOOLS }),
-      callTool: (params, ctx) => this.callTool(params?.name, params?.arguments || {}, organizationId, userId, ctx, params),
+      callTool: (params, ctx) => this.callTool(params?.name, params?.arguments || {}, organizationId, userId, ctx, params, caller),
       // invoke_agent's autonomous runs, followed as tasks (Tasks extension).
       tasks: {
         get: (params, ctx) => this.agentRuns().getTask(params.taskId, organizationId, userId, ctx),
@@ -468,6 +486,25 @@ export class AlmytyMcpService {
   }
 
   /**
+   * The MCP client a run is started by (mcp-run-client.ts): the name its
+   * OAuth client registered under, else the name it gave in clientInfo.
+   * A failed lookup only loses the name, never the run.
+   */
+  private async runClient(caller: McpCaller, ctx?: McpCallContext): Promise<{ name: string } | null> {
+    let registered: string | null = null;
+    if (caller.oauthClientId) {
+      try {
+        const clients = this.moduleRef.get<Repository<OAuthClient>>(getRepositoryToken(OAuthClient), { strict: false });
+        const client = await clients.findOne({ where: { clientId: caller.oauthClientId }, select: { id: true, clientName: true } });
+        registered = client?.clientName ?? null;
+      } catch (err: any) {
+        this.logger.warn(`Could not name MCP client ${caller.oauthClientId}: ${err?.message}`);
+      }
+    }
+    return mcpRunClient(registered, ctx);
+  }
+
+  /**
    * invoke_agent up to the point the run or execution exists. Same two
    * service methods the HTTP endpoint calls (agents/agent-execution.controller.ts
    * POST /:id/invoke), including the ACTIVE gate and the autonomous split:
@@ -479,6 +516,7 @@ export class AlmytyMcpService {
     orgId: string,
     userId: string,
     runMetadata?: Record<string, unknown>,
+    client?: { name: string } | null,
   ): Promise<{ kind: 'autonomous'; run: AgentRun } | { kind: 'workflow'; payload: Record<string, unknown> }> {
     const get = <T>(cls: new (...a: any[]) => T): T => this.moduleRef.get(cls, { strict: false });
     const agent = await get(AgentsService).getAgent(String(args.agentId), orgId);
@@ -499,7 +537,8 @@ export class AlmytyMcpService {
       const run = await get(AgentRuntimeService).startRun(agent.id, orgId, userId, args.input, {
         principal,
         // Where it came from, as the compat routes record theirs (openai_compat, anthropic_messages).
-        metadata: { ...(runMetadata ?? {}), source: 'mcp' },
+        // The client is named when known: "Started from: Claude Code (MCP)".
+        metadata: { ...(runMetadata ?? {}), source: 'mcp', ...(client ? { client } : {}) },
       });
       return { kind: 'autonomous', run };
     }
@@ -507,7 +546,13 @@ export class AlmytyMcpService {
       agent,
       orgId,
       userId,
-      { input: args.input, variables: args.variables, metadata: { ...(args.metadata ?? {}), source: 'mcp' }, principal },
+      {
+        input: args.input,
+        variables: args.variables,
+        // A caller's own metadata never names the client: only the entrance does.
+        metadata: { ...withoutClient(args.metadata), source: 'mcp', ...(client ? { client } : {}) },
+        principal,
+      },
     );
     return {
       kind: 'workflow',
@@ -541,6 +586,7 @@ export class AlmytyMcpService {
     userId: string,
     ctx: McpCallContext,
     params: any,
+    caller: McpCaller = {},
   ): Promise<McpToolResult | McpPolymorphicResult> {
     const runs = this.agentRuns();
     if (params?.requestState !== undefined) {
@@ -550,7 +596,13 @@ export class AlmytyMcpService {
       return asToolResult(autonomousSummary(run));
     }
     const asTask = declaresTasks(ctx) && !!userId;
-    const started = await this.startInvocation(args, orgId, userId, asTask ? McpAgentRuns.taskMetadata(userId) : undefined);
+    const started = await this.startInvocation(
+      args,
+      orgId,
+      userId,
+      asTask ? McpAgentRuns.taskMetadata(userId) : undefined,
+      await this.runClient(caller, ctx),
+    );
     if (started.kind === 'workflow') return asToolResult(started.payload);
     if (asTask) return runs.createTaskResult(started.run);
     if (userId && declaresElicitation(ctx)) {
@@ -567,6 +619,7 @@ export class AlmytyMcpService {
     userId: string,
     ctx: McpCallContext = DEFAULT_CALL_CONTEXT,
     params?: any,
+    caller: McpCaller = {},
   ): Promise<McpToolResult | McpPolymorphicResult> {
     // An unknown tool is a protocol error (-32602), as on every other
     // surface; a known tool that fails is a tool error the model can read.
@@ -582,9 +635,9 @@ export class AlmytyMcpService {
       }
       await this.authorizeCurated(name, args, orgId, userId);
       if (name === 'invoke_agent' && ctx.era === 'modern') {
-        return await this.invokeAgentModern(args, orgId, userId, ctx, params);
+        return await this.invokeAgentModern(args, orgId, userId, ctx, params, caller);
       }
-      return asToolResult(await this.exec(name, args, orgId, userId));
+      return asToolResult(await this.exec(name, args, orgId, userId, ctx, caller));
     } catch (err: any) {
       // A protocol error (a refused requestState, bad inputResponses) is the
       // request's, not the tool's.
@@ -593,7 +646,14 @@ export class AlmytyMcpService {
     }
   }
 
-  private async exec(name: string, args: any, orgId: string, userId: string): Promise<any> {
+  private async exec(
+    name: string,
+    args: any,
+    orgId: string,
+    userId: string,
+    ctx: McpCallContext = DEFAULT_CALL_CONTEXT,
+    caller: McpCaller = {},
+  ): Promise<any> {
     const get = <T>(cls: new (...a: any[]) => T): T => this.moduleRef.get(cls, { strict: false });
     switch (name) {
       case 'list_apis': {
@@ -871,7 +931,7 @@ export class AlmytyMcpService {
         return { id: agent.id, name: agent.name, mode: agent.mode, status: agent.status };
       }
       case 'invoke_agent': {
-        const started = await this.startInvocation(args, orgId, userId);
+        const started = await this.startInvocation(args, orgId, userId, undefined, await this.runClient(caller, ctx));
         return started.kind === 'workflow' ? started.payload : autonomousSummary(started.run);
       }
       case 'get_run': {

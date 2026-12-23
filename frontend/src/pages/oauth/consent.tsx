@@ -14,6 +14,7 @@ import {
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { OptionList } from '@/components/ui/option-list'
 import { apiGet, apiPost } from '@/lib/api'
+import { readCurrentOrgId } from '@/store/organization-selection'
 
 interface ConsentInfo {
   clientName: string
@@ -93,6 +94,20 @@ export function shownScopes(scopes: string[]): string[] {
 }
 
 /**
+ * The organization a connector request starts on: the only one, else the
+ * one the user is working in (the dashboard's current organization), else
+ * none, and the user picks.
+ */
+export function preselectedOrg(
+  organizations: { id: string }[],
+  currentOrgId: string | null,
+): string | null {
+  if (organizations.length === 1) return organizations[0].id
+  if (currentOrgId && organizations.some((o) => o.id === currentOrgId)) return currentOrgId
+  return null
+}
+
+/**
  * OAuth 2.1 consent screen for the MCP authorization-code flow.
  *
  * The backend authorize endpoint redirects an authenticated user here
@@ -124,6 +139,9 @@ export function OAuthConsentPage() {
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<ConsentInfo | null>(null)
   const [orgId, setOrgId] = useState<string | null>(null)
+  // The organization list is shown only when asked for: the one picked
+  // (the user's current organization) is shown on its own.
+  const [choosingOrg, setChoosingOrg] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   // Kept apart from `error`: a rejected approval must leave the consent UI
   // (scopes + Approve/Deny) on screen so the user can retry or deny.
@@ -147,8 +165,7 @@ export function OAuthConsentPage() {
         )
         if (!cancelled) {
           setInfo(data)
-          // One organization: nothing to pick.
-          if (data.organizations?.length === 1) setOrgId(data.organizations[0].id)
+          setOrgId(preselectedOrg(data.organizations ?? [], readCurrentOrgId()))
           setLoading(false)
         }
       } catch (err: any) {
@@ -245,14 +262,19 @@ export function OAuthConsentPage() {
     redirectToClient({ error: 'access_denied' })
   }
 
+  const organizations = info?.organizations ?? []
+  const chosenOrg = organizations.find((o) => o.id === orgId) ?? null
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
       <Card className="w-full max-w-md">
-        <CardHeader>
-          <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-lg bg-selection text-selection-foreground">
-            <ShieldCheck className="h-6 w-6" />
+        <CardHeader className="pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-selection text-selection-foreground">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <CardTitle>Authorize access</CardTitle>
           </div>
-          <CardTitle>Authorize access</CardTitle>
           <CardDescription>
             {info
               ? connector
@@ -303,19 +325,45 @@ export function OAuthConsentPage() {
               )}
               {connector && (
                 <div className="space-y-2" data-testid="consent-org-picker">
-                  {info.organizations && info.organizations.length > 0 ? (
-                    <OptionList
-                      label="Organization"
-                      value={orgId}
-                      onChange={setOrgId}
-                      disabled={submitting}
-                      testIdPrefix="consent-org"
-                      options={info.organizations.map((o) => ({ value: o.id, label: o.name }))}
-                    />
-                  ) : (
+                  {organizations.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                       You are not a member of any organization yet.
                     </p>
+                  ) : chosenOrg && !choosingOrg ? (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border px-3 py-2"
+                      data-testid="consent-org-chosen"
+                    >
+                      <div className="min-w-0 text-sm">
+                        <span className="text-muted-foreground">Organization: </span>
+                        <span className="font-medium text-foreground">{chosenOrg.name}</span>
+                      </div>
+                      {organizations.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="sm"
+                          className="h-auto p-0"
+                          onClick={() => setChoosingOrg(true)}
+                          disabled={submitting}
+                          aria-expanded={false}
+                        >
+                          Choose another organization
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <OptionList
+                      label="Organization"
+                      value={orgId}
+                      onChange={(id) => {
+                        setOrgId(id)
+                        setChoosingOrg(false)
+                      }}
+                      disabled={submitting}
+                      testIdPrefix="consent-org"
+                      options={organizations.map((o) => ({ value: o.id, label: o.name }))}
+                    />
                   )}
                 </div>
               )}
@@ -343,7 +391,12 @@ export function OAuthConsentPage() {
         </CardContent>
 
         {info && !error && (
-          <CardFooter className="flex gap-3">
+          // Sticky, so Approve and Deny stay on screen however tall the
+          // card gets (a long organization list, a zoomed-in browser).
+          <CardFooter
+            className="sticky bottom-0 z-10 flex gap-3 rounded-b-xl border-t bg-card pt-4"
+            data-testid="consent-actions"
+          >
             <Button variant="outline" className="flex-1" onClick={deny} disabled={submitting}>
               Deny
             </Button>
