@@ -76,7 +76,8 @@ describe("an agent's memory settings at run time", () => {
       { enabled: true, whose: 'agent', save: 'facts', account: 'mem0', retentionDays: 30, neverSave: 'payment details\nhealth information' },
       [
         anthropicText('claude-sonnet-5', 100, [ANSWER], 8),
-        anthropicText('claude-sonnet-5', 60, ['{"facts": ["Order 4411 belongs to Dana", "Dana prefers email"]}'], 20),
+        // Both new: "Dana prefers email" would repeat the recalled "Dana prefers email over phone" and not be written.
+        anthropicText('claude-sonnet-5', 60, ['{"facts": ["Order 4411 belongs to Dana", "Dana wants order updates by email"]}'], 20),
       ],
     );
 
@@ -99,7 +100,7 @@ describe("an agent's memory settings at run time", () => {
         actor: { user_id: 'u-1' },
         opts: { agentId: 'agent-1', runId: 'run-1', expiresInSeconds: 30 * 86400 },
       }),
-      expect.objectContaining({ content: 'Dana prefers email', opts: { agentId: 'agent-1', runId: 'run-1', expiresInSeconds: 30 * 86400 } }),
+      expect.objectContaining({ content: 'Dana wants order updates by email', opts: { agentId: 'agent-1', runId: 'run-1', expiresInSeconds: 30 * 86400 } }),
     ]);
     // Read from the same memory it writes.
     expect((seen.memoryAccounts.search.mock.calls[0] as any[])[1]).toBe('mem0');
@@ -177,15 +178,15 @@ describe("an agent's memory settings at run time", () => {
     const seen = await run(
       { enabled: true, whose: 'person', save: 'asked', neverSave: 'card numbers' },
       [
-        anthropicTool('claude-sonnet-5', 'store_memory', { content: 'Card 4242 4242 4242 4242. Prefers email.', type: 'preference' }, 100, 12),
-        anthropicText('claude-sonnet-5', 40, ['Prefers email.'], 4),
+        anthropicTool('claude-sonnet-5', 'store_memory', { content: 'Card 4242 4242 4242 4242. Invoices go to billing@acme.test.', type: 'preference' }, 100, 12),
+        anthropicText('claude-sonnet-5', 40, ['Invoices go to billing@acme.test.'], 4),
         anthropicText('claude-sonnet-5', 130, ['Noted.'], 3),
       ],
     );
     expect(bodyText(seen.bodies[1])).toContain('card numbers');
     expect(saves(seen.memoryAccounts)).toEqual([
       // The kind it asked for is kept next to the tier it maps to.
-      expect.objectContaining({ content: 'Prefers email.', tier: 'long', metadata: expect.objectContaining({ type: 'preference' }), scope: { scope_type: 'user', scope_id: 'org-1:user:u-1' } }),
+      expect.objectContaining({ content: 'Invoices go to billing@acme.test.', tier: 'long', metadata: expect.objectContaining({ type: 'preference' }), scope: { scope_type: 'user', scope_id: 'org-1:user:u-1' } }),
     ]);
   });
 
