@@ -645,6 +645,7 @@ export class AlmytyAcpAgent {
     this.sessions.record(session.id, 'user', inputText);
     // A new turn: its tool calls start afresh (a workflow's node ids repeat every turn).
     this.statusGuards.get(session.id)?.reset();
+
     // Set up abort controller for this prompt turn
     const abortController = new AbortController();
     this.sessions.update(sessionId, { abortController });
@@ -744,7 +745,6 @@ export class AlmytyAcpAgent {
         run = { ...run, id: run?.id ?? session.activeRunId };
       } else {
         // Start a new run, reusing the session's conversation for history.
-        // The editor tools go with it when the client can run them.
         // The editor tools go with it when the client can run them; the
         // workspace (its folder's name) and the editor go beside the
         // message, so the run's input is only what the user typed.
@@ -764,7 +764,8 @@ export class AlmytyAcpAgent {
       }
       const runId = run.id;
       // A new run of a multi-phase strategy shows its phases as a plan.
-      const plan = startedHere ? StrategyPlanTracker.forStrategy(this.agentDetails.get(session.agentId)?.models?.strategy) : null;
+      const detail = startedHere ? await this.agentDetail({ id: session.agentId } as AgentInfo) : null;
+      const plan = StrategyPlanTracker.forStrategy(detail?.models?.strategy);
       if (plan) this.sendSessionUpdate(session.id, plan.plan());
 
       process.stderr.write(`[acp] Run started: ${runId} (status: ${run.status})\n`);
