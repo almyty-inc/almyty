@@ -371,24 +371,78 @@ export function evidenceSources(evidence: string, now: Date): string {
 
 /** Quote marks a checker puts around what it quotes. */
 const QUOTES = '"\'“”‘’';
+/** Double quote marks: a passage quoted inside a longer piece is wrapped in these. */
+const DOUBLE_QUOTES = '"“”';
 
 /** Words that carry no fact of their own in an evidence piece. */
 const FILLER = new Set(['that', 'this', 'with', 'from', 'were', 'have', 'which', 'says', 'said', 'states', 'stated', 'shows', 'show', 'there', 'their', 'than', 'then', 'into', 'only', 'also']);
 
+/** A source label a checker puts after what it quotes: "(KB-150, body)", "(KB-150)." */
+const TRAILING_LABEL = /\s*\([^()\n]{1,80}\)[\s.,;:]*$/;
+/** A label a checker puts before what it quotes: "KB-150:", "KB-150 (body):", "Source:". */
+const LEADING_LABEL = /^[^:"“”\n]{1,40}:\s*/;
+
+/** A piece without the checker's wrapping at its ends: quote marks, ellipses, closing punctuation. */
+function unwrap(text: string): string {
+  let p = text.trim();
+  let before: string;
+  do {
+    before = p;
+    while (p && (QUOTES.includes(p[0]) || p[0] === '…')) p = p.slice(1).trim();
+    while (p && (QUOTES.includes(p[p.length - 1]) || '….,;:!?'.includes(p[p.length - 1]))) p = p.slice(0, -1).trim();
+  } while (p !== before);
+  return p;
+}
+
+/** A piece without its wrapping and without a source label after it: what is left to match. */
+function bareOf(piece: string): string {
+  return unwrap(unwrap(piece).replace(TRAILING_LABEL, ''));
+}
+
+/**
+ * The readings of an evidence piece, most literal first, each with the
+ * length it must have to count: the piece unwrapped; the passage inside
+ * its double quotes (`"..." (KB-150, body)`, `KB-150: "..."`); the piece
+ * without a source label after it; and without a label before it, which
+ * may say something itself, so only a long passage counts that way.
+ */
+function readingsOf(piece: string): Array<{ text: string; min: number }> {
+  const out: Array<{ text: string; min: number }> = [{ text: unwrap(piece), min: 0 }];
+  let first = -1;
+  let last = -1;
+  for (let i = 0; i < piece.length; i++) {
+    if (!DOUBLE_QUOTES.includes(piece[i])) continue;
+    if (first === -1) first = i;
+    last = i;
+  }
+  if (first !== -1 && last > first) out.push({ text: unwrap(piece.slice(first + 1, last)), min: 8 });
+  const bare = bareOf(piece);
+  out.push({ text: bare, min: 3 });
+  // A label may state the fact itself ("Warranty expired: 20 November 2026"): only a long passage with no date counts without it.
+  const unlabelled = unwrap(bare.replace(LEADING_LABEL, ''));
+  if (!daysIn(unlabelled).length) out.push({ text: unlabelled, min: 12 });
+  return out;
+}
+
+/** Whether the sources hold `p` word for word (case, whitespace, markdown and JSON escapes aside). */
+function copiedFrom(p: string, sources: string): boolean {
+  return loose(sources).includes(loose(p)) || looseData(sources).includes(looseData(p));
+}
+
 /**
  * Whether an evidence piece is in the sources: copied from them (case,
- * whitespace and markdown aside), or, for a piece that gives a date, every
- * date it gives is a date of the sources and every other word it uses is a
- * word of them ("delivery 20 Nov 2026" against "delivered 20 November
- * 2026"). A piece without a date must be copied.
+ * whitespace and markdown aside, and without the quotes, source label and
+ * ellipses the checker wraps a quote in), or, for a piece that gives a
+ * date, every date it gives is a date of the sources and every other word
+ * it uses is a word of them ("delivery 20 Nov 2026" against "delivered 20
+ * November 2026"). A piece without a date must be copied.
  */
 function pieceIn(piece: string, sources: string): boolean {
-  let p = piece.trim();
-  // Quotes around a piece are the checker's, not the source's.
-  while (p && QUOTES.includes(p[0])) p = p.slice(1).trim();
-  while (p && QUOTES.includes(p[p.length - 1])) p = p.slice(0, -1).trim();
+  const [{ text: p }, ...others] = readingsOf(piece);
   if (loose(p).length < 3) return true;
-  if (loose(sources).includes(loose(p)) || looseData(sources).includes(looseData(p))) return true;
+  if (copiedFrom(p, sources)) return true;
+  // `"After 30 days, ..." (KB-150, body)`: the passage, without what the checker wrapped it in.
+  if (others.some((r) => loose(r.text).length >= Math.max(3, r.min) && copiedFrom(r.text, sources))) return true;
   // "KB-150: full refund within 30 days": a label the sources hold, and a passage of them after it.
   const colon = p.indexOf(':');
   if (colon > 0 && colon <= 40) {
@@ -410,13 +464,15 @@ function pieceIn(piece: string, sources: string): boolean {
 
 /**
  * Whether the evidence a checker quotes is in the sources (evidenceSources):
- * each piece of it, between "...", ";" or line breaks, is.
+ * each piece of it, between "...", ";" or line breaks, is. A piece that is
+ * only a source label ("(KB-150, body)") says nothing to find; at least one
+ * piece must.
  */
 export function evidenceIn(snippet: string, sources: string): boolean {
   const pieces = String(snippet ?? '')
     .split(/\.{3}|…|;|\n/)
     .map((p) => p.trim())
-    .filter((p) => loose(p).length >= 3);
+    .filter((p) => loose(bareOf(p)).length >= 3);
   return pieces.length > 0 && pieces.every((p) => pieceIn(p, sources));
 }
 
@@ -443,18 +499,26 @@ export function verifyCorrection(claim: string, snippet: string, rule: string, a
 /**
  * A checker note that says the answer is wrong ("must be No, not Yes") and
  * quotes where it reads that: a finding, not a note. The value it calls
- * wrong must be in the answer, and a quoted passage of the note (in
- * quotes, at least 8 characters) in the request, the tool results or the
- * run's date. Anything else stays a note.
+ * wrong must be in the answer, and the evidence it cites (`cited`, the
+ * note's own evidence field) or a quoted passage of the note (in quotes,
+ * at least 8 characters) in the request, the tool results or the run's
+ * date. Anything else stays a note.
  */
-export function noteAsCorrection(note: string, answer: string, evidence: string, now: Date = new Date()): { claim: string; evidence: string; finding: VerifiedFinding } | null {
+export function noteAsCorrection(
+  note: string,
+  answer: string,
+  evidence: string,
+  now: Date = new Date(),
+  cited = '',
+): { claim: string; evidence: string; finding: VerifiedFinding } | null {
   const fix = correctionOf(note);
   const wrong = fix ? wrongIn(answer, fix.wrong) : null;
   if (!fix || !wrong) return null;
   if (!String(evidence ?? '').trim()) return null;
   const sources = evidenceSources(evidence, now);
   const text = String(note).replace(/[“”]/g, '"');
-  const quoted = Array.from(text.matchAll(/"([^"]{8,400})"/g), (m) => m[1]).find((q) => evidenceIn(q, sources));
+  const candidates = [String(cited ?? '').trim(), ...Array.from(text.matchAll(/"([^"]{8,400})"/g), (m) => m[1])].filter((q) => q.length >= 8);
+  const quoted = candidates.find((q) => evidenceIn(q, sources));
   if (!quoted) return null;
   // The answer's line that gives the wrong value: the claim the finding is about.
   const line = answer.split('\n').find((l) => hasWord(l, wrong))?.trim() ?? wrong;

@@ -263,8 +263,8 @@ export class Agent {
     /**
      * Autonomous verify: a refute-only checker panel reviews the agent's final
      * answer and gives its verdict and reasons. By default that is all it
-     * does: the answer goes out as written, with a note when its check did
-     * not pass. With `revise` on, a failed check sends the answer back with
+     * does: the answer goes out as written, and the run says when its check
+     * did not pass (`markAnswer` puts that note on the answer too). With `revise` on, a failed check sends the answer back with
      * the failures as synthetic user feedback, up to `maxReviseLoops` times.
      * Checkers pick their vendor per-checker via providerId (multi-vendor =
      * different-vendor provider entities). Mirrors the pipeline `verify`
@@ -291,6 +291,14 @@ export class Agent {
        */
       revise?: boolean;
       maxReviseLoops?: number;
+      /**
+       * Whether an answer whose check did not pass is delivered with the
+       * check's note above it ("Note: this answer's check didn't pass: ..."),
+       * to every caller and channel. Off (absent) by default: the answer goes
+       * out as the agent wrote it and the note is on the run only
+       * (`metadata.verify.note`), so visitors never see the check's internals.
+       */
+      markAnswer?: boolean;
       /**
        * When verify fires. `on_final_output` (default) checks the final answer
        * (and, with `revise`, can send it back). `every_n_steps` and `on_tool_result`

@@ -1,12 +1,16 @@
 /**
- * An answer whose check did not pass is delivered marked, on every surface.
+ * An answer whose check did not pass is delivered as the agent wrote it,
+ * and the check's note is on the run (`metadata.verify.note`). Only an agent
+ * that turns `verify.markAnswer` on has the note on the answer, on every
+ * surface.
  *
  * The marker is put on the answer once, where the run completes
  * (agent-step-processor.ts), on `run.output` and on the saved assistant
  * message. A surface delivers it unmarked only if it shows the answer before
  * the run completes, from the streamed events. These checks fail when:
  *
- *  - the completion stops marking, or marks after the answer is stored;
+ *  - the completion marks an answer without `markAnswer`, stops marking with
+ *    it, or marks after the answer is stored;
  *  - a verify panel on the final output stops holding streamed candidates back;
  *  - a new surface streams a run's answer without holding candidates back
  *    the way hosted chat, the widget and the compat APIs do.
@@ -14,7 +18,7 @@
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join, relative } from 'path';
 
-import { markUnverifiedAnswer, unverifiedLine, unverifiedReason, UNVERIFIED_ANSWER_LEAD } from '../unverified-answer';
+import { markUnverifiedAnswer, topFailureKind, unverifiedLine, unverifiedReason, UNVERIFIED_ANSWER_LEAD } from '../unverified-answer';
 import { withholdsCandidateAnswers } from '../final-answer';
 
 const SRC = join(__dirname, '..', '..', '..');
@@ -51,10 +55,30 @@ describe('the unverified-answer marker', () => {
   });
 });
 
-describe('every delivery path carries the marker', () => {
-  it('the run completion marks the answer before storing and saving it', () => {
+describe('the top failure, which words the verdict everywhere', () => {
+  it('names a self-contradiction, a correction by a checker, a mismatch with the tool results, or no verdict', () => {
+    const contradiction = { rule: 'the answer contradicts itself', code: 'self_contradiction', kind: 'deterministic', field: 'answer' };
+    const correction = { rule: 'the answer says Yes, but the evidence shows it must be No', kind: 'evidence', field: 'answer' };
+    const mismatch = { rule: 'the answer gives DOI 10.1/x, but the tool results say 10.1/y', kind: 'evidence', field: 'DOI' };
+    expect(topFailureKind([correction, contradiction])).toBe('self_contradiction');
+    expect(topFailureKind([mismatch, correction])).toBe('tool_mismatch');
+    expect(topFailureKind([correction, mismatch])).toBe('correction');
+    expect(topFailureKind([mismatch])).toBe('tool_mismatch');
+    expect(topFailureKind([{ rule: 'x', code: 'verification_unavailable' }])).toBe('unchecked');
+  });
+});
+
+describe('with markAnswer on, every delivery path carries the marker', () => {
+  it('the run completion marks the answer before storing and saving it, and only with markAnswer', () => {
     const src = read('modules/agents/agent-step-processor.ts');
     const mark = src.indexOf('finalContent = markUnverifiedAnswer(finalContent, failedCheck)');
+    // The note is on the run whatever the setting; the answer carries it only with markAnswer.
+    const note = src.indexOf('note: unverifiedLine(failedCheck), top: topFailureKind(failedCheck)');
+    const gate = src.indexOf('if (agent.agentConfig?.verify?.markAnswer === true) {');
+    expect(note).toBeGreaterThan(-1);
+    expect(gate).toBeGreaterThan(note);
+    expect(mark).toBeGreaterThan(gate);
+    expect(src.match(/markUnverifiedAnswer\(/g)).toHaveLength(1);
     const msg = src.indexOf('if (finalMsg) finalMsg.content = finalContent');
     const save = src.indexOf('if (finalMsg) await this.s.messageRepository.save(finalMsg);', mark);
     const output = src.indexOf('run.output = finalContent;', mark);

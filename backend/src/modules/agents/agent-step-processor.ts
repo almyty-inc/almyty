@@ -31,7 +31,7 @@ import { loadAgentTools } from './agent-tool-scope';
 import { Tool } from '../../entities/tool.entity';
 import { emitStreamChunk } from './llm-stream-events';
 import { answerCallMessages, composesFinalAnswer } from './final-answer';
-import { markUnverifiedAnswer, unverifiedReason } from './unverified-answer';
+import { markUnverifiedAnswer, topFailureKind, unverifiedLine, unverifiedReason } from './unverified-answer';
 import { AgentRoleCall, ModelRoleCall, Team, TeamRole, stampOf, teamOf, teammateToolName } from './autonomous-team';
 import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget, teammateLabel } from './autonomous-strategy.runner';
 import type { ResolvedRunLimits } from './run-limits';
@@ -1936,8 +1936,8 @@ export class AgentStepProcessor {
 
         // Autonomous verify gate: a refute-only checker panel reviews the
         // final answer and gives its verdict and reasons. By default that is
-        // all: the answer goes out as written, marked when the check did not
-        // pass. Revisions changed correct answers in real runs, so sending
+        // all: the answer goes out as written, and the run says when its check
+        // did not pass. Revisions changed correct answers in real runs, so sending
         // the answer back (the failures fed back as synthetic user feedback,
         // the agent looping again) happens only when the agent turns
         // `verify.revise` on, within its revision budget.
@@ -2052,12 +2052,20 @@ export class AgentStepProcessor {
         }
 
         // The answer's check did not pass (report-only, or the revisions ran
-        // out): it is delivered, marked. The marker goes on the answer itself,
-        // so every surface that reads it (the conversation, run.output)
-        // carries it.
+        // out): it is delivered as the agent wrote it. run.output and the
+        // saved message are what callers and channels receive, so the check's
+        // note goes on the run (metadata.verify.note, shown by the run view),
+        // not on the answer. Only an agent that turns `verify.markAnswer` on
+        // has the note put above the answer itself (unverified-answer.ts).
         if (failedCheck) {
-          finalContent = markUnverifiedAnswer(finalContent, failedCheck);
-          if (finalMsg) finalMsg.content = finalContent;
+          run.metadata = {
+            ...(run.metadata || {}),
+            verify: { ...(run.metadata?.verify || {}), note: unverifiedLine(failedCheck), top: topFailureKind(failedCheck) },
+          };
+          if (agent.agentConfig?.verify?.markAnswer === true) {
+            finalContent = markUnverifiedAnswer(finalContent, failedCheck);
+            if (finalMsg) finalMsg.content = finalContent;
+          }
         }
 
         // Verification candidates are only committed to customer-visible

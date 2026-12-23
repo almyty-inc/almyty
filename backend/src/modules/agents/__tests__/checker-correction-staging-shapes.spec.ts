@@ -179,3 +179,95 @@ describe('a note that says the answer is wrong is marked, so the run view does n
     ]);
   });
 });
+
+/**
+ * Reshoot on v0.2.70: two checkers quoted KB-150 word for word ("After 30
+ * days, a faulty grinder is covered by the warranty instead") and the check
+ * still said the quote was "not in the request, the tool results or the
+ * run's date": the checkers wrapped it in quotes, a source label and
+ * ellipses, and the label stayed part of what was looked for.
+ */
+describe('a quoted passage is found without the wrapping a checker puts around it', () => {
+  const sources = evidenceSources(evidence, now);
+  const passage = 'After 30 days, a faulty grinder is covered by the warranty instead';
+
+  it.each([
+    `"${passage}" (KB-150, body)`,
+    `“${passage}” (KB-150, body).`,
+    `"${passage}" (KB-150)`,
+    `KB-150: "${passage}"`,
+    `KB-150 (body): "${passage}…"`,
+    `KB-150: ${passage}...`,
+    `"…${passage}…" (KB-150)`,
+    `"After 30 days … covered by the warranty instead" (KB-150, body)`,
+    `'${passage}.'`,
+    `${passage} (KB-150, body)`,
+    `KB-150 body: ${passage}`,
+  ])('finds %s', (snippet) => {
+    expect(evidenceIn(snippet, sources)).toBe(true);
+    for (const rule of stagingRules) {
+      expect(verifyCheckerFinding({ claim, evidence: snippet, rule }, answer, evidence, now)).toEqual({
+        verified: true,
+        finding: { field: 'answer', answerValue: 'Yes', toolValue: 'No' },
+      });
+    }
+  });
+
+  it('still refuses a passage the sources do not hold, however it is wrapped', () => {
+    expect(evidenceIn('"After 30 days, a faulty grinder is refunded in full" (KB-150, body)', sources)).toBe(false);
+    expect(evidenceIn('KB-150: "Refunds are given at any time for faulty grinders"', sources)).toBe(false);
+    expect(evidenceIn('(KB-150, body)', sources)).toBe(false);
+    expect(evidenceIn('Warranty expired: 20 November 2026', sources)).toBe(false);
+  });
+});
+
+/**
+ * Reshoot on v0.2.70: two checkers returned "pass" while their own words
+ * said the answer "must be No, not Yes". A correction the checker states,
+ * and the code verifies, fails the answer, and that checker's own verdict
+ * is shown as a fail, the same as the panel's.
+ */
+describe("a checker's own correction fails its verdict", () => {
+  const consistentWrong = '(1) Full refund: **Yes**\n(2) No shipping cost: **Yes**\n(3) Free repair or replacement: **Yes**';
+  const quote = '"After 30 days, a faulty grinder is covered by the warranty instead" (KB-150, body)';
+
+  it.each([
+    [
+      'an item it marked passed',
+      { verdict: 'pass', failures: [{ status: 'pass', claim, evidence: quote, rule: 'The answer to (1) must be No, not Yes: past the 30-day window.' }], notes: [], confirmed: [] },
+    ],
+    [
+      'an item listed under a pass verdict',
+      { verdict: 'pass', failures: [{ claim, evidence: quote, rule: 'The answer to (1) must be No, not Yes.' }], notes: [], confirmed: [] },
+    ],
+    [
+      'a note with its own evidence field',
+      { verdict: 'pass', failures: [], notes: [{ note: 'The answer to (1) must be No, not Yes: delivery was 32 days ago.', evidence: quote }], confirmed: [] },
+    ],
+    [
+      'a note that quotes the article',
+      { verdict: 'pass', failures: [], notes: [`The answer to (1) must be No, not Yes, because KB-150 says ${quote}.`], confirmed: [] },
+    ],
+  ])('in %s', async (_where, reply) => {
+    const chat = jest.fn().mockResolvedValue({ message: { content: JSON.stringify(reply) } });
+    const panel = await new AgentVerifierHelper({ chat } as any).runPanel(
+      { target: consistentWrong, checkers: [{ name: 'Moonshot', providerId: 'p' }], evidence, now },
+      'org-1',
+    );
+    expect(panel.verdict).toBe('fail');
+    expect(panel.checkers.find((c: any) => c.checker === 'Moonshot')?.verdict).toBe('fail');
+    expect(panel.failures).toEqual(
+      expect.arrayContaining([expect.objectContaining({ checker: 'Moonshot', rule: 'the answer says Yes, but the evidence shows it must be No' })]),
+    );
+  });
+
+  it('a pass whose correction cites nothing the sources hold stays a pass', async () => {
+    const reply = { verdict: 'pass', failures: [{ status: 'pass', claim, evidence: '"refunds are always given" (KB-150)', rule: 'The answer to (1) must be No, not Yes.' }], notes: [], confirmed: [] };
+    const chat = jest.fn().mockResolvedValue({ message: { content: JSON.stringify(reply) } });
+    const panel = await new AgentVerifierHelper({ chat } as any).runPanel(
+      { target: consistentWrong, checkers: [{ name: 'Moonshot', providerId: 'p' }], evidence, now },
+      'org-1',
+    );
+    expect(panel.checkers[0].verdict).toBe('pass');
+  });
+});
