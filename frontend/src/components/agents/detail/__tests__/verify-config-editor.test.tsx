@@ -130,6 +130,28 @@ describe('verification settings, edited on the agent page', () => {
     expect((agentsApi.update as any).mock.calls[0][1].agentConfig.verify.revise).toBe(true)
   })
 
+  // The check's note is the platform's, not the agent's answer: visitors and
+  // callers get the answer as written unless the agent says otherwise.
+  it('keeps the check note off the answer by default, and saves markAnswer only when turned on', async () => {
+    renderWithProviders(<AgentConfigPanel agent={agent()} />)
+    fireEvent.click(screen.getByRole('button', { name: /Configure verification/ }))
+    await screen.findByTestId('verify-config-editor')
+    const toggle = screen.getByRole('switch', { name: "Show the check's note with the answer" })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByTestId('verify-mark-answer-help')).toHaveTextContent(/the check's note is on the run only/)
+    fireEvent.click(screen.getByRole('button', { name: /^Save verification$/ }))
+    await waitFor(() => expect(agentsApi.update).toHaveBeenCalledTimes(1))
+    expect((agentsApi.update as any).mock.calls[0][1].agentConfig.verify.markAnswer).toBe(false)
+
+    ;(agentsApi.update as any).mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /Configure verification/ }))
+    await screen.findByTestId('verify-config-editor')
+    fireEvent.click(screen.getByRole('switch', { name: "Show the check's note with the answer" }))
+    fireEvent.click(screen.getByRole('button', { name: /^Save verification$/ }))
+    await waitFor(() => expect(agentsApi.update).toHaveBeenCalledTimes(1))
+    expect((agentsApi.update as any).mock.calls[0][1].agentConfig.verify.markAnswer).toBe(true)
+  })
+
   it('says so on the panel when an agent sends answers back', () => {
     const a = agent()
     a.agentConfig!.verify!.revise = true

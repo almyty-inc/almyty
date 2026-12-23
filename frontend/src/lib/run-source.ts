@@ -27,6 +27,7 @@ const SOURCE_LABELS: Record<string, string> = {
   always_on: 'Always on',
   webhook: 'Webhook',
   manual: 'Dashboard',
+  try_it: 'Try it',
   chat: 'Dashboard chat',
   slack: 'Slack',
   discord: 'Discord',

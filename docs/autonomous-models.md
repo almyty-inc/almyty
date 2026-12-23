@@ -162,10 +162,16 @@ Experimental, and not claimed to save money (see `docs/strategies.md`).
 
 The agent's own check (`agentConfig.verify`) gives a verdict and its
 reasons, and by default that is all it does. The answer goes out as the
-agent wrote it. When the check did not pass, the answer carries one line
-above it, "Note: this answer's check didn't pass: <reasons>.", or
-"Note: this answer could not be checked" when no checker gave a verdict.
-The reasons are the verdict findings (below), strongest first: what the
+agent wrote it: the run's output and the reply saved to the conversation,
+which callers and channels receive, are the agent's answer and nothing
+else. When the check did not pass, the run carries one line saying so,
+"Note: this answer's check didn't pass: <reasons>.", or "Note: this answer
+could not be checked" when no checker gave a verdict (`metadata.verify.note`,
+with the top failure's kind in `metadata.verify.top`: `self_contradiction`,
+`correction`, `tool_mismatch` or `unchecked`), and the run view shows it.
+Visitors never see it, unless the agent turns `agentConfig.verify.markAnswer`
+on ("Show the check's note with the answer"): then the line goes above the
+answer itself, on every surface. The reasons are the verdict findings (below), strongest first: what the
 platform found itself, then what a checker cited and the platform
 confirmed. Each names the item and what is wrong with it; up to three
 are given, then "and N more", each cut at 160 characters. An instruction
@@ -181,7 +187,8 @@ correct data. So sending the answer back is a setting of its own,
 checker send the answer back for fixes"). With it on, a failed check
 goes back to the agent with its verdict findings, up to `maxReviseLoops`
 times (default 2), and every round is another model call; when the
-rounds run out, the last answer goes out with the same note. An agent
+rounds run out, the last answer goes out and the run says its check did
+not pass, as above. An agent
 saved before the setting existed has no `revise`, so it reports. A
 check that only reports carries no "blocking" badge on the run view.
 
@@ -368,8 +375,8 @@ it states a false version order or false day arithmetic.
   one that could not be read at all says it was cut off.
 - When no checker gives a verdict, the answer is not sent back for
   revision, even with revising on. The run completes, the `verify` step
-  says why each checker gave none, and the answer is marked "Note: this
-  answer could not be checked".
+  says why each checker gave none, and the run is marked "Note: this
+  answer could not be checked" (on the answer too with `markAnswer`).
 - Where an answer is sent back (revising on, or a strategy's own check),
   the revision is told to change only what a failure names and to keep
   every other fact its tool results support.

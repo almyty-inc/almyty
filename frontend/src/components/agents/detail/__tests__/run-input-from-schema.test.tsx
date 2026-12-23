@@ -58,6 +58,6 @@ describe('a run starts with the fields the Input step declares', () => {
     fireEvent.change(box, { target: { value: 'INV-1, INV-2' } })
     fireEvent.keyDown(box, { key: 'Enter' })
     expect(await screen.findByText('Checked.')).toBeInTheDocument()
-    expect(agentsApi.invoke).toHaveBeenCalledWith('a-1', { invoices: 'INV-1, INV-2' })
+    expect(agentsApi.invoke).toHaveBeenCalledWith('a-1', { invoices: 'INV-1, INV-2' }, undefined, { source: 'try_it' })
   })
 })

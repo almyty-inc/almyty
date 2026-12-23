@@ -1,5 +1,11 @@
 # @almyty/agents
 
+## 1.6.1
+
+### Patch Changes
+
+- @almyty/client@1.6.1
+
 ## 1.6.0
 
 ### Patch Changes

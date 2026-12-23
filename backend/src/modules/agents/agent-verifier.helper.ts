@@ -13,7 +13,7 @@ import { strongestFirst, type FailureKind } from './checker-guards';
 import { itemsOutsideWindow } from './window-check';
 import { selfContradictions } from './answer-contradiction';
 import { answerCodeFindings, CODE_CHECKER, type WholeToolResult } from './answer-checks';
-import { disputesAnswer, noteAsCorrection, verifiedRule, verifyCheckerFinding } from './checker-findings';
+import { disputesAnswer, noteAsCorrection, verifiedRule, verifyCheckerFinding, verifyCorrection } from './checker-findings';
 import { screenNotes } from './checker-notes';
 import { isOutOfCredits, withNoCreditsReason } from '../llm-providers/model-errors';
 import { LLM_CALL_CEILING_MS } from '../llm-providers/call-timeout';
@@ -175,6 +175,21 @@ export const NO_CREDITS_RULE = "the checker could not give a verdict: its provid
 /** Item statuses that mean "this claim is wrong". Any other status is not a failure. */
 const FAILED_STATUSES = new Set(['fail', 'failed', 'failure', 'wrong', 'incorrect', 'violation', 'contradicted', 'unsupported', 'error']);
 
+
+/**
+ * A correction a checker states in its own words ("the answer to (1) must
+ * be No, not Yes") on an item it did not mark as failed, verified by the
+ * code: the claim it quotes gives the wrong value and the evidence it cites
+ * is in the request, the tool results or the run's date. Null otherwise.
+ */
+function ownCorrection(rule: string, claim: string | undefined, cited: string, answer: string, evidence: string, now: Date): Omit<VerifyFailure, 'checker'> | null {
+  const check = claim ? verifyCorrection(claim, cited, rule, answer, evidence, now) : null;
+  if (check?.verified && check.finding) {
+    return { rule: verifiedRule(check.finding), evidence: cited, claim, kind: 'evidence', field: check.finding.field };
+  }
+  const note = noteAsCorrection(rule, answer, evidence, now, cited);
+  return note ? { rule: verifiedRule(note.finding), evidence: note.evidence, claim: note.claim, kind: 'evidence', field: note.finding.field } : null;
+}
 /**
  * The checker's reply, as a JSON schema for providers that take one
  * (structured output, structured-output.ts): contradictions it can cite
@@ -823,6 +838,14 @@ export class AgentVerifierHelper {
       const claim = f && typeof f === 'object' && f.claim !== undefined && f.claim !== null ? String(f.claim) : undefined;
       const status = f && typeof f === 'object' && typeof f.status === 'string' ? f.status.trim().toLowerCase() : '';
       if (status ? !FAILED_STATUSES.has(status) : parsed.verdict === 'pass') {
+        // An item marked passed whose own words correct the answer ("must be
+        // No, not Yes") with evidence the code finds: the checker's own
+        // correction fails the answer, and its verdict says so.
+        const own = evidence ? ownCorrection(rule, claim, evidenceText, answer, evidence, now) : null;
+        if (own) {
+          failures.push({ ...own, checker });
+          continue;
+        }
         discarded.push({ rule, reason: 'the checker did not mark it as failed' });
         continue;
       }
@@ -857,7 +880,8 @@ export class AgentVerifierHelper {
         const text = typeof n === 'string' ? n : n && typeof n === 'object' ? String((n as any).note ?? (n as any).text ?? (n as any).rule ?? '') : '';
         if (!text.trim()) continue;
         // A note that says the answer is wrong, and quotes the tool results it reads that from, is a finding (checker-findings.ts).
-        const corrected = evidence ? noteAsCorrection(text, answer, evidence, now) : null;
+        const cited = n && typeof n === 'object' && typeof (n as any).evidence === 'string' ? (n as any).evidence : '';
+        const corrected = evidence ? noteAsCorrection(text, answer, evidence, now, cited) : null;
         if (corrected) {
           failures.push({
             rule: verifiedRule(corrected.finding),

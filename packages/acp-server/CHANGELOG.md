@@ -1,5 +1,13 @@
 # @almyty/acp-server
 
+## 1.6.1
+
+### Patch Changes
+
+- 35ca34e: Secret redaction no longer rewrites source code: in `password: String(input.password ?? '')`, `token = process.env.TOKEN` or a test fixture's `password: 'test-password'` the value is code or a placeholder and comes through as written. Env lines named like secrets, bearer tokens, JWTs, provider token prefixes, passwords in URLs and quoted or `key=value` literals that hold real values are still redacted. A plan identical to the one last sent is not sent again.
+- @almyty/auth@1.6.1
+  - @almyty/client@1.6.1
+
 ## 1.6.0
 
 ### Minor Changes

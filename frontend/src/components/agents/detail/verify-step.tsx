@@ -31,6 +31,47 @@ export const NOT_CHECKED = 'Not checked'
 export const CHECK_POSSIBLE_ISSUE = 'Possible issue — check the notes'
 
 /**
+ * The states a check's verdict can be in, and the one color each has on
+ * every surface that shows it: the header badge, the run banner, the
+ * verify step's card and Try it's note. A failed check is red everywhere;
+ * one nobody could check, or a pass a checker disputes, is amber.
+ */
+export type VerdictState = 'passed' | 'doubtful' | 'unchecked' | 'failed'
+
+export const VERDICT_TONE: Record<VerdictState, { surface: string; text: string; border: string }> = {
+  passed: { surface: 'border-success-border bg-success-subtle', text: 'text-success', border: 'border-success-border' },
+  doubtful: { surface: 'border-warning-border bg-warning-subtle', text: 'text-warning', border: 'border-warning-border' },
+  unchecked: { surface: 'border-warning-border bg-warning-subtle', text: 'text-warning', border: 'border-warning-border' },
+  failed: { surface: 'border-danger-border bg-danger-subtle', text: 'text-danger', border: 'border-danger-border' },
+}
+
+/** A check's state from what it says: passed (and not disputed), disputed, not checked, or failed. */
+export function verdictState({ passed, doubtful, unavailable }: { passed: boolean; doubtful?: boolean; unavailable?: boolean }): VerdictState {
+  if (passed) return doubtful ? 'doubtful' : 'passed'
+  return unavailable ? 'unchecked' : 'failed'
+}
+
+/**
+ * What the strongest failure of a failed check is, so the note says what
+ * was found: the answer contradicts itself, a checker showed where it must
+ * be corrected, or it does not match what the tools returned. The run
+ * records it (`metadata.verify.top`); a run that does not is read from its
+ * last blocking check, whose failures come strongest first.
+ */
+export type CheckFailureKind = 'self_contradiction' | 'correction' | 'tool_mismatch' | 'unchecked'
+
+export function topFailureKind(run: VerdictCarrier): CheckFailureKind {
+  const recorded = run?.metadata?.verify?.top
+  if (recorded === 'self_contradiction' || recorded === 'correction' || recorded === 'tool_mismatch' || recorded === 'unchecked') return recorded
+  if (uncheckedAnswer(run)) return 'unchecked'
+  const failures = lastBlockingCheck(run)?.output?.failures
+  const top = Array.isArray(failures) ? failures[0] : null
+  if (top?.code === 'self_contradiction') return 'self_contradiction'
+  if (top?.field === 'answer') return 'correction'
+  return 'tool_mismatch'
+}
+
+/**
  * The notes in which a checker says the answer is wrong but the platform
  * could not show it from the evidence: an item the checker put among its
  * failures (it carries why it was not counted), or a note the platform
@@ -115,26 +156,21 @@ export function VerifyStepCard({ step, index }: { step: AgentRunStep; index: num
   const spending = checkersWithSpend(step)
   // Passed, but a checker said the answer is wrong and it could not be shown from the evidence: not green.
   const doubtful = passed && disputedNotes(out).length > 0
+  const tone = VERDICT_TONE[verdictState({ passed, doubtful, unavailable })]
 
   return (
     // Same frame as the other steps: number and badges, then the findings,
     // which take the full width below the header on a phone.
     <div
       data-testid={`verify-step-${index}`}
-      className={`flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border p-3 text-sm sm:flex-nowrap ${
-        passed && !doubtful
-          ? 'border-success-border bg-success-subtle'
-          : unavailable || doubtful
-            ? 'border-warning-border bg-warning-subtle'
-            : 'border-danger-border bg-danger-subtle'
-      }`}
+      className={`flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border p-3 text-sm sm:flex-nowrap ${tone.surface}`}
     >
       <div className="flex flex-wrap items-center gap-2 shrink-0">
         <span className="flex h-6 w-6 items-center justify-center rounded-full bg-card text-xs font-semibold tabular-nums text-foreground" aria-label={`Step ${index + 1}`}>{index + 1}</span>
         {passed && !doubtful ? (
-          <ShieldCheck className="h-4 w-4 text-success" aria-hidden />
+          <ShieldCheck className={`h-4 w-4 ${tone.text}`} aria-hidden />
         ) : (
-          <ShieldAlert className={`h-4 w-4 ${unavailable || doubtful ? 'text-warning' : 'text-danger'}`} aria-hidden />
+          <ShieldAlert className={`h-4 w-4 ${tone.text}`} aria-hidden />
         )}
         <Badge variant="outline">{STEP_NAMES.verify}</Badge>
         {advisory && <Badge variant="outline">mid-run</Badge>}
@@ -243,17 +279,12 @@ export function VerifySummary({ run }: { run: AgentRun }) {
   const doubtful = passed && disputedNotes(lastBlockingCheck(run)?.output).length > 0
   const revisions = typeof v.revisions === 'number' ? v.revisions : 0
   const reason = passed ? '' : firstReason(run)
+  const tone = VERDICT_TONE[verdictState({ passed, doubtful, unavailable })]
 
   return (
     <div
       data-testid="verify-summary"
-      className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${
-        passed && !doubtful
-          ? 'border-success-border bg-success-subtle text-success'
-          : unavailable || doubtful
-            ? 'border-warning-border bg-warning-subtle text-warning'
-            : 'border-danger-border bg-danger-subtle text-danger'
-      }`}
+      className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${tone.surface} ${tone.text}`}
     >
       {passed && !doubtful ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : unavailable || doubtful ? <ShieldAlert className="h-4 w-4 shrink-0" /> : <XCircle className="h-4 w-4 shrink-0" />}
       <div className="min-w-0 space-y-0.5">
@@ -314,9 +345,13 @@ export function uncheckedAnswer(run: VerdictCarrier): boolean {
   return lastBlockingCheck(run)?.output?.unavailable === true
 }
 
-/** True in both modes: the check reports, or the revisions ran out. */
-const UNVERIFIED_LINE = `${CHECK_FAILED}: the check found things in this answer that don't match what the tools returned.`
-const UNCHECKED_LINE = `${NOT_CHECKED}: the check could not be done, so no checker gave a verdict on this answer.`
+/** True in both modes: the check reports, or the revisions ran out. Worded from the check's strongest failure. */
+export const UNVERIFIED_LINES: Record<CheckFailureKind, string> = {
+  self_contradiction: `${CHECK_FAILED}: the answer contradicts itself.`,
+  correction: `${CHECK_FAILED}: a checker showed where the answer must be corrected, from the request, the tool results or today's date.`,
+  tool_mismatch: `${CHECK_FAILED}: the check found things in this answer that don't match what the tools returned.`,
+  unchecked: `${NOT_CHECKED}: the check could not be done, so no checker gave a verdict on this answer.`,
+}
 
 /**
  * The marker on an answer that went out without passing its check.
@@ -325,14 +360,15 @@ const UNCHECKED_LINE = `${NOT_CHECKED}: the check could not be done, so no check
 export function UnverifiedNote({ run, compact, className = '' }: { run: unknown; compact?: boolean; className?: string }) {
   if (!unverifiedAnswer(run as VerdictCarrier)) return null
   const unchecked = uncheckedAnswer(run as VerdictCarrier)
-  const line = unchecked ? UNCHECKED_LINE : UNVERIFIED_LINE
+  const line = UNVERIFIED_LINES[unchecked ? 'unchecked' : topFailureKind(run as VerdictCarrier)]
+  const tone = VERDICT_TONE[unchecked ? 'unchecked' : 'failed']
   if (compact) {
     return (
       <Badge
         variant="outline"
         title={line}
         data-testid="unverified-badge"
-        className={`ml-1 gap-1 whitespace-nowrap border-warning-border text-warning ${className}`}
+        className={`ml-1 gap-1 whitespace-nowrap ${tone.border} ${tone.text} ${className}`}
       >
         <ShieldAlert className="h-3 w-3" aria-hidden />
         {unchecked ? NOT_CHECKED : CHECK_FAILED}
@@ -343,9 +379,9 @@ export function UnverifiedNote({ run, compact, className = '' }: { run: unknown;
     <div
       role="note"
       data-testid="unverified-note"
-      className={`flex items-start gap-2 rounded-lg border border-warning-border bg-warning-subtle p-2 text-xs text-foreground ${className}`}
+      className={`flex items-start gap-2 rounded-lg border ${tone.surface} p-2 text-xs text-foreground ${className}`}
     >
-      <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden />
+      <ShieldAlert className={`h-4 w-4 shrink-0 ${tone.text}`} aria-hidden />
       <span>{line}</span>
     </div>
   )
