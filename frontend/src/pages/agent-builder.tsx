@@ -31,6 +31,7 @@ import { useNotifications } from '@/store/app'
 import type { Agent, AgentMemoryConfig, AgentModels, PipelineNode, PipelineEdge } from '@/types'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { inputSchemaOf } from '@/components/agents/step-values'
+import { cn } from '@/lib/utils'
 
 const DEFAULT_PIPELINE_NODES: PipelineNode[] = [
   { id: 'input_1', type: 'input', position: { x: 50, y: 200 }, data: { schema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] } } },
@@ -45,6 +46,9 @@ const DEFAULT_PIPELINE_EDGES: PipelineEdge[] = [
 
 /** The mode a new agent starts in: autonomous. The backend's default is the same (agents.service.ts defaultAgentMode). */
 export const NEW_AGENT_MODE = 'autonomous' as const
+
+/** An autonomous agent's page height: its own height below md (the page scrolls as one), the screen from md up. */
+export const BUILDER_FORM_HEIGHT = 'min-h-[calc(100dvh-64px)] md:h-[calc(100vh-64px)]'
 
 /** A template's mode: what it says, else a workflow when it lays out steps. */
 export function templateMode(template: { mode?: 'workflow' | 'autonomous'; pipeline?: { nodes?: unknown[] } | null }): 'workflow' | 'autonomous' {
@@ -539,7 +543,11 @@ export function AgentBuilderPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)]">
+    // An autonomous agent is a form: below md the page grows with it and
+    // scrolls as one, toolbar included, so a 640px phone gives the form the
+    // screen instead of a strip under a fixed toolbar. The workflow canvas
+    // needs a fixed height at every width.
+    <div className={cn('flex flex-col', agentMode === 'autonomous' ? BUILDER_FORM_HEIGHT : 'h-[calc(100vh-64px)]')}>
       {/* Top Bar */}
       <BuilderToolbar
         agentName={agentName}

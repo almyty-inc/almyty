@@ -46,7 +46,7 @@ describe('MemoryTab list', () => {
     expect(rows[1]).toHaveTextContent('Short-term')
   })
 
-  it('opens a row to read the whole memory, which the list cuts to one line', async () => {
+  it('opens a row to read the whole memory, which the list cuts to two lines', async () => {
     const user = userEvent.setup()
     const long = 'The owner moved to Lisbon in October. '.repeat(20).trim()
     renderWithProviders(<MemoryTab agentId="agent-1" memories={[{ ...memory, content: long }]} />)
