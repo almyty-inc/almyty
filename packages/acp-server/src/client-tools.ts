@@ -29,11 +29,51 @@ import {
   type ToolCallContent,
   type ToolKind,
 } from './events.js';
+import { redactSecrets, refusedCommand } from './secrets.js';
 
 /** What the client told `initialize` it can do (ACP ClientCapabilities), the parts read here. */
 export interface ClientCapabilities {
   fs?: { readTextFile?: boolean; writeTextFile?: boolean };
   terminal?: boolean;
+}
+
+/**
+ * What the client said it is at `initialize` (ACP `clientInfo`).
+ */
+export interface ClientInfo {
+  name?: string;
+  title?: string;
+  version?: string;
+}
+
+/**
+ * Clients that run `terminal/create` through a shell of their own: they
+ * spawn `command` with `shell: true`, which joins `command` and `args`
+ * with spaces into one shell line. The spec's form, `sh` with
+ * `["-c", "npm test"]`, then runs `sh -c npm test`, and only `npm` runs.
+ * Such a client gets the whole command line as `command` and no `args`,
+ * which its shell runs as written. Matched on `clientInfo.name`.
+ */
+export const SHELL_SPAWNING_CLIENTS = ['vscode-acp-client', 'formulahendry.acp-client'];
+
+/** Whether a client runs terminal commands through its own shell (SHELL_SPAWNING_CLIENTS). */
+export function spawnsWithShell(client: ClientInfo | undefined): boolean {
+  const name = client?.name?.trim().toLowerCase();
+  return !!name && SHELL_SPAWNING_CLIENTS.includes(name);
+}
+
+/**
+ * How `terminal/create` is asked to run a command line: the spec's form
+ * (a shell program and its arguments, run without another shell), or for
+ * a client that adds a shell of its own the line itself.
+ */
+export function terminalCommand(
+  command: string,
+  client: ClientInfo | undefined,
+  platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[] } {
+  if (spawnsWithShell(client)) return { command, args: [] };
+  return platform === 'win32' ? { command: 'cmd.exe', args: ['/d', '/s', '/c', command] } : { command: 'sh', args: ['-c', command] };
 }
 
 /** A tool a run is started with that the client runs (backend `clientTools`). */
@@ -152,6 +192,8 @@ export interface ClientToolRunnerOptions {
   rpc: ClientRpc;
   /** What the client can do, as it said at `initialize`. */
   capabilities: () => ClientCapabilities | undefined;
+  /** What the client is, as it said at `initialize` (how it runs terminal commands). */
+  clientInfo?: () => ClientInfo | undefined;
   /** Send a session/update for the session. */
   update: (sessionId: string, update: SessionUpdatePayload) => void;
 }
@@ -164,14 +206,27 @@ export class ClientToolRunner {
    * Run one call: shown to the user as a tool call, asked about first when
    * it writes or runs something, then made through the editor. Never
    * throws: a failure is the outcome's `error`, which the model reads.
+   * What goes back to almyty has its secrets redacted (secrets.ts); the
+   * editor shows the call as it ran.
    */
   async run(session: Session, call: ClientToolCall, signal?: AbortSignal, announced = false): Promise<ClientToolOutcome> {
+    const outcome = await this.runInEditor(session, call, signal, announced);
+    return {
+      ...(outcome.result !== undefined ? { result: redactSecrets(outcome.result) } : {}),
+      ...(outcome.error !== undefined ? { error: redactSecrets(outcome.error) } : {}),
+    };
+  }
+
+  private async runInEditor(session: Session, call: ClientToolCall, signal: AbortSignal | undefined, announced: boolean): Promise<ClientToolOutcome> {
     const { update } = this.options;
     const args = call.arguments ?? {};
     const kind = toolKind(call.tool);
     const title = toolTitle(call.tool, args);
-    // Shown once: a call the run already announced (tool.started) is updated with what it does.
-    update(session.id, { type: announced ? 'tool_call_update' : 'tool_call', toolCallId: call.toolCallId, title, kind, status: 'pending', rawInput: args });
+    // Shown once: a call the run already announced (tool.started) is
+    // updated with what it does, its status left where it is (a status
+    // only moves forward: pending, in_progress, completed or failed).
+    if (announced) update(session.id, { type: 'tool_call_update', toolCallId: call.toolCallId, title, kind, rawInput: args });
+    else update(session.id, { type: 'tool_call', toolCallId: call.toolCallId, title, kind, status: 'pending', rawInput: args });
     const fail = (error: string): ClientToolOutcome => {
       update(session.id, { type: 'tool_call_update', toolCallId: call.toolCallId, status: 'failed', content: textContent(error) });
       return { error };
@@ -265,13 +320,16 @@ export class ClientToolRunner {
     this.requireCapability(this.options.capabilities()?.terminal, 'run commands');
     const command = typeof args.command === 'string' ? args.command.trim() : '';
     if (!command) throw new Error('A command is required.');
+    // Printing the environment or a secret file is refused before anyone is asked.
+    const refused = refusedCommand(command);
+    if (refused) throw new Error(refused);
     const dir = args.cwd !== undefined && args.cwd !== '' ? resolveWorkspacePath(session.cwd, args.cwd) : resolve(session.cwd);
     const timeoutS = Math.min(positiveInt(args.timeout_seconds) ?? DEFAULT_COMMAND_TIMEOUT_S, MAX_COMMAND_TIMEOUT_S);
     const answer = await this.askPermission(session, { toolCallId: call.toolCallId, title, kind, rawInput: args }, signal);
     if (answer === 'reject' || answer === 'cancelled') return this.declined(session, call, 'run this command');
 
     const { rpc } = this.options;
-    const shell = process.platform === 'win32' ? { command: 'cmd.exe', args: ['/d', '/s', '/c', command] } : { command: 'sh', args: ['-c', command] };
+    const shell = terminalCommand(command, this.options.clientInfo?.());
     const created = await rpc.request<{ terminalId: string }>(
       'terminal/create',
       { sessionId: session.id, ...shell, cwd: dir, outputByteLimit: COMMAND_OUTPUT_BYTES },
@@ -338,7 +396,9 @@ export class ClientToolRunner {
       'session/request_permission',
       {
         sessionId: session.id,
-        toolCall: { ...toolCall, status: 'pending' },
+        // No status: the call keeps the one it has (it is pending until allowed); a
+        // permission prompt never moves it back.
+        toolCall,
         options: [
           { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
           ...(remember ? [{ optionId: 'always', name: 'Always allow', kind: 'allow_always' }] : []),

@@ -8,7 +8,8 @@
  * client's own capabilities (client-tools.ts).
  */
 
-import { isAbsolute } from 'node:path';
+import { basename, isAbsolute, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isPermanentStatus, type AlmytyProxy, type AgentInfo, type AgentRun, type StreamEvent } from './proxy.js';
 import { SessionManager, type Session, type SessionStore } from './session.js';
 import {
@@ -23,10 +24,12 @@ import {
   toolKind,
   toolTitle,
   PlanTracker,
+  StrategyPlanTracker,
+  ToolCallStatusGuard,
   type SessionUpdatePayload,
 } from './events.js';
 import { ClientRpc } from './client-rpc.js';
-import { ClientToolRunner, clientToolSpecs, isEditorTool, type ClientCapabilities, type ClientToolCall } from './client-tools.js';
+import { ClientToolRunner, clientToolSpecs, isEditorTool, type ClientCapabilities, type ClientInfo, type ClientToolCall } from './client-tools.js';
 import { VERSION } from './version.js';
 
 // ── ACP JSON-RPC types ───────────────────────────────────────────
@@ -265,6 +268,10 @@ export class AlmytyAcpAgent {
   private readonly agentDetails = new Map<string, AgentInfo>();
   /** What the client said it can do, at `initialize`. */
   private clientCapabilities: ClientCapabilities = {};
+  /** What the client said it is, at `initialize` (`clientInfo`). */
+  private clientInfo: ClientInfo | undefined;
+  /** Per session: keeps each tool call's status moving forward. */
+  private readonly statusGuards = new Map<string, ToolCallStatusGuard>();
   /** Requests to the client, and the editor tools that use them. */
   private readonly rpc: ClientRpc;
   private readonly clientTools: ClientToolRunner;
@@ -280,6 +287,7 @@ export class AlmytyAcpAgent {
     this.clientTools = new ClientToolRunner({
       rpc: this.rpc,
       capabilities: () => this.clientCapabilities,
+      clientInfo: () => this.clientInfo,
       update: (sessionId, update) => this.sendSessionUpdate(sessionId, update),
     });
   }
@@ -491,6 +499,7 @@ export class AlmytyAcpAgent {
       },
       terminal: caps?.terminal === true,
     };
+    this.clientInfo = clientInfoOf(params.clientInfo);
     return {
       protocolVersion: 1,
       agentCapabilities: {
@@ -628,13 +637,14 @@ export class AlmytyAcpAgent {
     // Extract text from ContentBlock array
     // ACP spec uses "prompt", some clients send "content"
     const content = (params.prompt || params.content) as ContentBlock[] | undefined;
-    const inputText = extractTextFromContent(content);
+    const inputText = extractTextFromContent(content, session.cwd);
 
     if (!inputText) {
       throw new JsonRpcError(INVALID_PARAMS, 'No text content in prompt');
     }
     this.sessions.record(session.id, 'user', inputText);
-
+    // A new turn: its tool calls start afresh (a workflow's node ids repeat every turn).
+    this.statusGuards.get(session.id)?.reset();
     // Set up abort controller for this prompt turn
     const abortController = new AbortController();
     this.sessions.update(sessionId, { abortController });
@@ -725,6 +735,7 @@ export class AlmytyAcpAgent {
   ): Promise<PromptResponse> {
     const text = autonomousTextStream();
     let run: AgentRun | undefined;
+    let startedHere = false;
 
     try {
       if (session.activeRunId) {
@@ -734,15 +745,27 @@ export class AlmytyAcpAgent {
       } else {
         // Start a new run, reusing the session's conversation for history.
         // The editor tools go with it when the client can run them.
+        // The editor tools go with it when the client can run them; the
+        // workspace (its folder's name) and the editor go beside the
+        // message, so the run's input is only what the user typed.
         const clientTools = clientToolSpecs(this.clientCapabilities);
-        const message = clientTools.length && !session.conversationId ? withWorkspaceNote(input, session.cwd) : input;
-        run = await this.call((p) => p.startRun(session.agentId, message, session.conversationId, { clientTools }));
+        run = await this.call((p) =>
+          p.startRun(session.agentId, input, session.conversationId, {
+            clientTools,
+            ...(clientTools.length ? { workspace: { name: workspaceLabel(session.cwd) } } : {}),
+            ...(this.clientInfo?.name ? { client: this.clientInfo } : {}),
+          }),
+        );
+        startedHere = true;
         this.sessions.update(session.id, {
           activeRunId: run.id,
           conversationId: run.conversationId || session.conversationId,
         });
       }
       const runId = run.id;
+      // A new run of a multi-phase strategy shows its phases as a plan.
+      const plan = startedHere ? StrategyPlanTracker.forStrategy(this.agentDetails.get(session.agentId)?.models?.strategy) : null;
+      if (plan) this.sendSessionUpdate(session.id, plan.plan());
 
       process.stderr.write(`[acp] Run started: ${runId} (status: ${run.status})\n`);
 
@@ -796,6 +819,9 @@ export class AlmytyAcpAgent {
             }
             this.sendSessionUpdate(session.id, update);
           }
+          // The strategy's phases, as the run goes through them.
+          const moved = plan?.update(event);
+          if (moved) this.sendSessionUpdate(session.id, moved);
 
           if (isTerminalEvent(event)) {
             terminal = event.event !== 'done';
@@ -1037,6 +1063,7 @@ export class AlmytyAcpAgent {
       throw new JsonRpcError(INVALID_PARAMS, 'sessionId is required');
     }
     const closed = this.sessions.close(sessionId);
+    this.statusGuards.delete(sessionId);
     process.stderr.write(`[acp] Session closed: ${sessionId} (found: ${closed})\n`);
     return { closed };
   }
@@ -1072,9 +1099,17 @@ export class AlmytyAcpAgent {
    * `sessionUpdate`, a chunk's text in its `content` block.
    */
   private sendSessionUpdate(sessionId: string, update: SessionUpdatePayload): void {
+    // A tool call's status only moves forward (events.ts ToolCallStatusGuard).
+    let guard = this.statusGuards.get(sessionId);
+    if (!guard) {
+      guard = new ToolCallStatusGuard();
+      this.statusGuards.set(sessionId, guard);
+    }
+    const sent = guard.filter(update);
+    if (!sent) return;
     this.sendNotification('session/update', {
       sessionId,
-      update: toSpecUpdate(update),
+      update: toSpecUpdate(sent),
     });
   }
 
@@ -1105,28 +1140,57 @@ function workingDirectory(cwd: unknown): string {
   return typeof cwd === 'string' && isAbsolute(cwd) ? cwd : process.cwd();
 }
 
-/** The first message of a session with editor tools: where the user works, said once. */
-function withWorkspaceNote(input: string, cwd: string): string {
-  return (
-    `[The user is in their editor, in the workspace ${cwd}. ` +
-    'Use the editor_* tools to read and change its files and run commands there; paths are relative to the workspace root.]\n\n' +
-    input
-  );
+/** The client's `clientInfo` from `initialize`: its name, title and version, each a short string. */
+export function clientInfoOf(raw: unknown): ClientInfo | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 100) : undefined);
+  const info: ClientInfo = { name: str(r.name), title: str(r.title), version: str(r.version) };
+  return info.name ? info : undefined;
+}
+
+/**
+ * The workspace as almyty is told it: its folder's name, never the
+ * absolute path on the user's machine. Sent with the run (`workspace`),
+ * not in the user's message, so the run's input is what the user typed.
+ */
+export function workspaceLabel(cwd: string): string {
+  return basename(cwd) || 'workspace';
+}
+
+/**
+ * A resource's URI as the run sees it: a file in the workspace by its path
+ * relative to the workspace, a file elsewhere by its name only. Other URIs
+ * are kept as they are.
+ */
+export function resourceLabel(uri: string, cwd: string): string {
+  if (!uri.startsWith('file:')) return uri;
+  let path: string;
+  try {
+    path = fileURLToPath(uri);
+  } catch {
+    return uri.split('/').pop() || uri;
+  }
+  const rel = relative(cwd, path);
+  if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
+  return basename(path);
 }
 
 /**
  * Extract plain text from an array of ACP ContentBlocks: text, embedded
  * resources (the file's text, with its name), and links to resources.
+ * Files are named relative to the workspace (resourceLabel).
  */
-function extractTextFromContent(content?: ContentBlock[]): string {
+function extractTextFromContent(content: ContentBlock[] | undefined, cwd: string): string {
   if (!content || !Array.isArray(content)) return '';
   const parts: string[] = [];
   for (const block of content) {
     if (block.type === 'text' && block.text) parts.push(block.text);
     else if (block.type === 'resource' && typeof block.resource?.text === 'string') {
-      parts.push(`Context from ${block.resource.uri ?? 'the editor'}:\n\`\`\`\n${block.resource.text}\n\`\`\``);
+      const from = block.resource.uri ? resourceLabel(block.resource.uri, cwd) : 'the editor';
+      parts.push(`Context from ${from}:\n\`\`\`\n${block.resource.text}\n\`\`\``);
     } else if (block.type === 'resource_link' && block.uri) {
-      parts.push(`(Referenced: ${block.name ? `${block.name} ` : ''}${block.uri})`);
+      parts.push(`(Referenced: ${block.name ? `${block.name} ` : ''}${resourceLabel(block.uri, cwd)})`);
     }
   }
   return parts.join('\n');

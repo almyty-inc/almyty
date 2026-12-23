@@ -64,6 +64,8 @@ export interface FakeClientOptions {
   /** What commands print and exit with. */
   command?: { output: string; exitCode: number };
   sessionStore?: any;
+  /** What `initialize` says the client is (ACP `clientInfo`). */
+  clientInfo?: { name: string; title?: string; version: string };
 }
 
 export class FakeAcpClient {
@@ -103,6 +105,7 @@ export class FakeAcpClient {
     return this.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: this.options.capabilities ?? { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
+      ...(this.options.clientInfo ? { clientInfo: this.options.clientInfo } : {}),
     });
   }
 

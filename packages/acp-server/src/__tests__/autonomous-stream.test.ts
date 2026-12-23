@@ -136,7 +136,8 @@ describe('ACP: an autonomous answer streams as it is written', () => {
 describe('ACP: an autonomous run’s tool calls reach the editor', () => {
   it('reads each event’s own fields from under `data`, as the run stream sends them', () => {
     expect(mapStreamEvent(ev('tool.started', { step: 0, toolCallId: 't1', tool: 'search_orders' }))).toEqual([
-      { type: 'tool_call', toolCallId: 't1', title: 'Search orders', kind: 'search', status: 'in_progress' },
+      { type: 'tool_call', toolCallId: 't1', title: 'Search orders', kind: 'search', status: 'pending' },
+      { type: 'tool_call_update', toolCallId: 't1', status: 'in_progress' },
     ]);
     expect(mapStreamEvent(ev('tool.result', { step: 0, toolCallId: 't1', tool: 'search_orders', success: true, executionTime: 40 }))).toEqual([
       { type: 'tool_call_update', toolCallId: 't1', status: 'completed' },
@@ -155,7 +156,8 @@ describe('ACP: an autonomous run’s tool calls reach the editor', () => {
   it('an event with no envelope (a workflow stream) is read as it is', () => {
     const plain: StreamEvent = { event: 'node.started', data: { nodeId: 'n1', nodeType: 'llm_call', label: 'Draft', data: { nested: true } } };
     expect(mapStreamEvent(plain)).toEqual([
-      { type: 'tool_call', toolCallId: 'n1', title: 'Draft', kind: 'think', status: 'in_progress' },
+      { type: 'tool_call', toolCallId: 'n1', title: 'Draft', kind: 'think', status: 'pending' },
+      { type: 'tool_call_update', toolCallId: 'n1', status: 'in_progress' },
     ]);
   });
 
@@ -169,7 +171,10 @@ describe('ACP: an autonomous run’s tool calls reach the editor', () => {
     const session = await h.call(2, 'session/new', { cwd: '/tmp' });
     await h.call(3, 'session/prompt', { sessionId: session.result.sessionId, prompt: [{ type: 'text', text: 'Where is my order?' }] });
     const updates = h.sent.map((m) => m?.params?.update).filter(Boolean);
-    expect(updates).toContainEqual(expect.objectContaining({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Search orders', status: 'in_progress' }));
+    const t1 = updates.filter((u: any) => u.toolCallId === 't1');
+    // Starts pending, then only moves forward.
+    expect(t1[0]).toMatchObject({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Search orders', status: 'pending' });
+    expect(t1.map((u: any) => u.status)).toEqual(['pending', 'in_progress', 'completed']);
     expect(updates).toContainEqual(expect.objectContaining({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' }));
   });
 });
