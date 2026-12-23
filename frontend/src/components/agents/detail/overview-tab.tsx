@@ -124,9 +124,16 @@ export function recentRunRows(executions: AgentExecution[], runs: AgentRun[]): R
     .slice(0, RECENT_RUNS_MAX)
 }
 
-/** The models that answered an autonomous run's calls, as its steps recorded them. */
-function runModels(run: AgentRun): string[] {
-  const models = (run.steps ?? []).map((s) => (s.output as any)?.model).filter((m): m is string => typeof m === 'string' && !!m)
+/**
+ * The models that answered an autonomous run's calls, as its steps recorded
+ * them: a step a child run stands behind (an explorer's) lists every model
+ * that child used.
+ */
+export function runModels(run: AgentRun): string[] {
+  const models = (run.steps ?? []).flatMap((s) => {
+    const out = s.output as any
+    return [out?.model, ...(Array.isArray(out?.models) ? out.models : [])]
+  }).filter((m): m is string => typeof m === 'string' && !!m)
   return [...new Set(models)]
 }
 

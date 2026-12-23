@@ -901,8 +901,12 @@ export class AlmytyAcpAgent {
       ? await this.clientTools.run(session, call, signal, already)
       : { error: `This editor does not run the tool ${tool}.` };
     if (signal.aborted) return;
+    // A call an explorer or teammate made (a child run of this run) names
+    // the run that waits on it and that run's own call id.
+    const target = typeof data.runId === 'string' && data.runId ? data.runId : runId;
+    const runToolCallId = typeof data.runToolCallId === 'string' && data.runToolCallId ? data.runToolCallId : toolCallId;
     try {
-      await this.call((p) => p.postClientToolResult(session.agentId, runId, { toolCallId, ...outcome }));
+      await this.call((p) => p.postClientToolResult(session.agentId, target, { toolCallId: runToolCallId, ...outcome }));
     } catch (err) {
       say(`\n\nCould not hand the result of ${toolTitle(tool, call.arguments)} back to the run: ${userMessage(err)}\n\n`);
     }

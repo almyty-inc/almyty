@@ -34,6 +34,7 @@ import {
   STRATEGY_LABELS,
   WORK_MODE_SLOTS,
   canBeAgent,
+  explorersWithoutReadTools,
   newRole,
   withWorkMode,
   type SlotSpec,
@@ -46,9 +47,12 @@ export interface WorkModeSectionProps {
   /** This agent, left out of the agents a panelist can be. */
   agentId?: string
   availableAgents: Array<{ id: string; name: string }>
+  /** The tools the agent has, to say when its explorers could read with none of them. */
+  agentTools?: Array<{ sideEffect?: string | null; runnerConfig?: { method?: string | null } | null }>
 }
 
-export function WorkModeSection({ models, onChange, agentId, availableAgents }: WorkModeSectionProps) {
+export function WorkModeSection({ models, onChange, agentId, availableAgents, agentTools }: WorkModeSectionProps) {
+  const explorerWarning = agentTools ? explorersWithoutReadTools(models, agentTools) : null
   const otherAgents = availableAgents.filter((a) => a.id !== agentId)
   const roles = models.roles
   const setRoles = (next: AgentModelRole[]) => onChange({ ...models, roles: next })
@@ -96,6 +100,11 @@ export function WorkModeSection({ models, onChange, agentId, availableAgents }: 
               onAdd={() => addRole(slot.purpose)}
             />
           ))}
+          {explorerWarning && (
+            <p className="rounded-md bg-warning-subtle px-3 py-2 text-xs text-warning" role="status" data-testid="explorers-no-read-tools">
+              {explorerWarning}
+            </p>
+          )}
           {models.strategy === 'best_of_n' && (
             <div className="space-y-1.5">
               <Label htmlFor="best-of-n-candidates">Answers to choose from</Label>

@@ -1,6 +1,7 @@
 import type { Agent } from '../../entities/agent.entity';
 import type { AgentRun } from '../../entities/agent-run.entity';
 import { isSideEffect, toolClass, type ClassifiableTool } from '../tools/tool-side-effect';
+import { GUARDED_RUNNER_METHODS, READ_ONLY_RUNNER_METHODS, READ_ONLY_SHELL_NOTE } from '../runner/read-only-shell';
 
 /**
  * A read-only run: an explorer's own run in Explore, extract, patch
@@ -11,9 +12,13 @@ import { isSideEffect, toolClass, type ClassifiableTool } from '../tools/tool-si
  * What a read-only run is given:
  *  - of the agent's tools, only those whose side-effect class is `read`
  *    (tools/tool-side-effect.ts), plus the runner methods that only report
- *    on the machine (`runner.info`, `agent.list`). A runner's `shell.exec`
- *    can run anything and the runner has no read-only mode, so it is left
- *    out: a shell that can `git push` is not a read tool.
+ *    on the machine (`runner.info`, `agent.list`), plus a runner's
+ *    `shell.exec` behind the read-only command policy
+ *    (runner/read-only-shell.ts). The runner has no read-only mode and no
+ *    read-only checkout, so that policy is the guard: every call carries
+ *    `readOnly` and ToolExecutorService refuses, before dispatch, any
+ *    command that is not a read (`git push`, `>`, `tee`, `$(...)`, ...).
+ *    The shell's description tells the model what it may run.
  *  - of the built-ins, only `wait` (a hosted machine waking sleeps the run
  *    through it). No ask_user or request_approval: an explorer has no person
  *    to ask, its parent does. No memory writes, no agents created, called or
@@ -23,8 +28,7 @@ import { isSideEffect, toolClass, type ClassifiableTool } from '../tools/tool-si
  * one by name is refused like any tool the run does not hold.
  */
 
-/** Runner methods that only report on the runner; every other runner method can change the machine. */
-export const READ_ONLY_RUNNER_METHODS: ReadonlySet<string> = new Set(['runner.info', 'agent.list']);
+export { READ_ONLY_RUNNER_METHODS };
 
 /** The built-ins a read-only run may call. */
 export const READ_ONLY_BUILT_INS: ReadonlySet<string> = new Set(['wait']);
@@ -32,22 +36,60 @@ export const READ_ONLY_BUILT_INS: ReadonlySet<string> = new Set(['wait']);
 /** Every built-in a read-only run is refused (agent-builtin-tools.helper.ts, the memory tools). */
 const WRITING_BUILT_INS: ReadonlySet<string> = new Set(['ask_user', 'request_approval', 'store_memory', 'create_agent', 'invoke_agent']);
 
+type ReadableTool = ClassifiableTool & { description?: string | null; runnerConfig?: { method?: string | null } | null };
+
 /** Whether this run may only read. */
 export function isReadOnlyRun(run: Pick<AgentRun, 'metadata'> | null | undefined): boolean {
   return run?.metadata?.readOnly === true;
 }
 
-/** Whether a tool only reads: its side-effect class, or a runner method that only reports. */
-export function isReadOnlyTool(tool: ClassifiableTool & { runnerConfig?: { method?: string | null } | null }): boolean {
+/**
+ * Whether a read-only run holds this tool: its side-effect class is read, or
+ * it is a runner method that only reports, or a runner shell (held behind
+ * the read-only command policy).
+ */
+export function isReadOnlyTool(tool: ReadableTool): boolean {
   const method = tool.runnerConfig?.method;
-  if (method) return READ_ONLY_RUNNER_METHODS.has(method);
+  if (method) return READ_ONLY_RUNNER_METHODS.has(method) || GUARDED_RUNNER_METHODS.has(method);
   const sideEffect = isSideEffect(tool.sideEffect) ? tool.sideEffect : toolClass(tool).sideEffect;
   return sideEffect === 'read';
 }
 
-/** The tools a read-only run is given. */
-export function readOnlyTools<T extends ClassifiableTool & { runnerConfig?: { method?: string | null } | null }>(tools: T[]): T[] {
-  return tools.filter(isReadOnlyTool);
+/** Whether this tool is a runner shell a read-only run holds only behind the command policy. */
+export function isGuardedShell(tool: Pick<ReadableTool, 'runnerConfig'>): boolean {
+  const method = tool.runnerConfig?.method;
+  return !!method && GUARDED_RUNNER_METHODS.has(method);
+}
+
+/**
+ * The tools a read-only run is given. A shell comes as a copy whose
+ * description says it only runs read commands, so the model knows before
+ * its first call; the tool row is not changed.
+ */
+export function readOnlyTools<T extends ReadableTool>(tools: T[]): T[] {
+  return tools.filter(isReadOnlyTool).map((tool) => {
+    if (!isGuardedShell(tool)) return tool;
+    const copy = Object.assign(Object.create(Object.getPrototypeOf(tool)), tool) as T;
+    copy.description = [tool.description, READ_ONLY_SHELL_NOTE].filter(Boolean).join('\n\n');
+    return copy;
+  });
+}
+
+/**
+ * Why explorers would have nothing to look with, or null: the agent's work
+ * mode has explorer roles, and none of its tools is one a read-only run
+ * holds (no read-class tool, no reporting runner method, no runner shell).
+ * Said when the agent is saved and on the Work mode card; not a refusal.
+ */
+export function explorersWithoutReadTools(
+  agent: { models?: { strategy?: string; roles?: Array<{ purpose?: string }> } | null },
+  tools: ReadableTool[],
+): string | null {
+  const models = agent.models;
+  if (models?.strategy !== 'explore_extract_patch') return null;
+  if (!models.roles?.some((r) => r.purpose === 'explorer')) return null;
+  if (tools.some(isReadOnlyTool)) return null;
+  return 'The explorers have no tools they can read with: explorers only get tools that read (lookups, a runner shell limited to read commands). Add one, or they report nothing and the run still pays for them.';
 }
 
 /**

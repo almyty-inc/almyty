@@ -610,6 +610,46 @@ describe('ToolExecutorService', () => {
 
       expect(runnerCalls.dispatch).toHaveBeenCalledWith('runner-1', 'shell.exec', { command: 'uname' }, undefined, expect.objectContaining({ pinned: false }));
     });
+
+    // An explorer's shell (read-only-shell.ts): checked before dispatch.
+    describe('from a read-only run', () => {
+      const prepare = (method = 'shell.exec') => {
+        toolRepository.findOne.mockResolvedValue({ ...runnerTool(), runnerConfig: { runnerId: 'runner-1', method, requiresWorkspace: false } });
+        userRepository.findOne.mockResolvedValue({ id: 'user-1', hasPermissionInOrganization: jest.fn().mockReturnValue(true) } as any);
+        jest.spyOn((service as any).stats, 'validateParameters').mockResolvedValue({ isValid: true, errors: [] });
+        return (service as any).runnerCalls;
+      };
+
+      it('runs a read command', async () => {
+        const runnerCalls = prepare();
+        await service.executeTool('tool-runner-1', { command: 'git log --oneline -5' }, { userId: 'user-1', organizationId: 'org-1', readOnly: true });
+        expect(runnerCalls.dispatch).toHaveBeenCalledWith('runner-1', 'shell.exec', { command: 'git log --oneline -5' }, undefined, expect.any(Object));
+      });
+
+      it.each(['git push origin main', 'ls && rm -rf .', 'cat a > b', 'ls $(touch x)'])('refuses "%s" without dispatching it', async (command) => {
+        const runnerCalls = prepare();
+        const out = await service.executeTool('tool-runner-1', { command }, { userId: 'user-1', organizationId: 'org-1', readOnly: true });
+        expect(out.success).toBe(false);
+        expect(out.error).toMatch(/Explorers can only read/);
+        expect(runnerCalls.dispatch).not.toHaveBeenCalled();
+      });
+
+      it('refuses an env parameter and any runner method that is not a read', async () => {
+        let runnerCalls = prepare();
+        const env = await service.executeTool('tool-runner-1', { command: 'git log', env: { GIT_PAGER: 'sh' } }, { userId: 'user-1', organizationId: 'org-1', readOnly: true });
+        expect(env.error).toMatch(/environment variables/);
+        runnerCalls = prepare('process.spawn');
+        const spawn = await service.executeTool('tool-runner-1', { command: 'ls' }, { userId: 'user-1', organizationId: 'org-1', readOnly: true });
+        expect(spawn.error).toMatch(/process.spawn is not available while exploring/);
+        expect(runnerCalls.dispatch).not.toHaveBeenCalled();
+      });
+
+      it('leaves a call that is not read-only alone', async () => {
+        const runnerCalls = prepare();
+        await service.executeTool('tool-runner-1', { command: 'git push' }, { userId: 'user-1', organizationId: 'org-1' });
+        expect(runnerCalls.dispatch).toHaveBeenCalled();
+      });
+    });
   });
 
   // A runner method that works inside a workspace, called by an agent run

@@ -77,10 +77,33 @@ export function normalizeClientTools(raw: unknown): ClientToolSpec[] {
   });
 }
 
-/** The client tools declared on a run. */
+/**
+ * The client tools that only read in the caller's editor. An explorer (a
+ * read-only run, read-only-run.ts) is given only these of its parent's:
+ * never editor_write_file or editor_run_command.
+ */
+export const READ_ONLY_CLIENT_TOOLS: ReadonlySet<string> = new Set(['editor_read_file']);
+
+/** The client tools a read-only run may hold, of `tools`. */
+export function readOnlyClientTools(tools: ClientToolSpec[]): ClientToolSpec[] {
+  return tools.filter((t) => READ_ONLY_CLIENT_TOOLS.has(t.name));
+}
+
+/**
+ * The client tools a strategy's child run is started with: its parent's,
+ * so the explorers and teammates of a run started from an editor work on
+ * the same files; only the read ones for a read-only child.
+ */
+export function childClientTools(parent: Pick<AgentRun, 'metadata'>, readOnly: boolean): ClientToolSpec[] {
+  const tools = clientToolsOf(parent);
+  return readOnly ? readOnlyClientTools(tools) : tools;
+}
+
+/** The client tools declared on a run (only the read ones on a read-only run, whatever its metadata lists). */
 export function clientToolsOf(run: Pick<AgentRun, 'metadata'>): ClientToolSpec[] {
   const tools = run.metadata?.clientTools;
-  return Array.isArray(tools) ? tools.filter((t: any) => t && typeof t.name === 'string') : [];
+  const declared: ClientToolSpec[] = Array.isArray(tools) ? tools.filter((t: any) => t && typeof t.name === 'string') : [];
+  return run.metadata?.readOnly === true ? readOnlyClientTools(declared) : declared;
 }
 
 /** Whether a tool call names one of the run's client tools. */

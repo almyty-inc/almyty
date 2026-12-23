@@ -67,6 +67,28 @@ describe('editor tools: the run reads and changes local files through the editor
     expect(client.violations).toEqual([]);
   });
 
+  it("answers an explorer's read (a child run of the run) to that child run, with its own call id", async () => {
+    const posted: any[] = [];
+    const child = { runId: 'child-1', key: 'explorer_1', name: 'Explorer 1', purpose: 'explorer', label: 'Explorer 1 · kimi' };
+    const { proxy } = backend(
+      [
+        ev('client_tool.requested', { step: 0, toolCallId: 'child-1:c1', runToolCallId: 'c1', runId: 'child-1', tool: 'editor_read_file', arguments: { path: 'src/app.ts' }, child }),
+        ev('tool.result', { toolCallId: 'child-1:c1', ranIn: 'editor', success: true, child }),
+        ev('run.completed', { output: 'Done.' }),
+      ],
+      {
+        postClientToolResult: async (agentId: string, runId: string, outcome: any) => {
+          posted.push({ agentId, runId, outcome });
+          return { id: runId, status: 'running' };
+        },
+      },
+    );
+    const client = new FakeAcpClient({ proxy, files: { [`${WS}/src/app.ts`]: 'export const x = 1;\n' } });
+    await prompt(client);
+    expect(posted).toEqual([{ agentId: 'a1', runId: 'child-1', outcome: { toolCallId: 'c1', result: 'export const x = 1;\n' } }]);
+    expect(client.violations).toEqual([]);
+  });
+
   it('declares none when the client advertises none', async () => {
     const { proxy, calls } = backend([ev('run.completed', { output: 'Done.' })]);
     const client = new FakeAcpClient({ proxy, capabilities: {} });

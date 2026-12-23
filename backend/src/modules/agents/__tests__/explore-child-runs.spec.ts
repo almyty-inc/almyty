@@ -143,6 +143,33 @@ describe('explorers that sleep while their machine wakes', () => {
   });
 });
 
+describe('explorers of a run started from an editor (ACP)', () => {
+  const tool = (name: string) => ({ name, description: name, parameters: { type: 'object', properties: {} } });
+
+  it('start with only the editor tool that reads, and are waited on while the editor answers', async () => {
+    const waitForEditor = (row: any) => {
+      row.status = AgentRunStatus.WAITING_CLIENT_TOOL;
+      return 'waiting' as const;
+    };
+    // Waits on the editor, is not claimable while it does, then (answered) finishes.
+    const h = harness({ children: [{ script: [waitForEditor, notDue, notDue, complete('addItem drops the quantity')], calls: 0 }] });
+    h.run.metadata = { clientTools: [tool('editor_read_file'), tool('editor_write_file'), tool('editor_run_command')] };
+
+    const brief = await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 'Fix issue #7', limits });
+
+    expect(brief.relevantFiles).toEqual(['src/cart.ts']);
+    expect(h.started[0].options.clientTools.map((t: any) => t.name)).toEqual(['editor_read_file']);
+    expect(h.started[0].options.metadata).toMatchObject({ readOnly: true });
+    expect(h.ended).toEqual([]);
+  });
+
+  it('start with no client tools when the parent has none', async () => {
+    const h = harness({ children: [{ script: [complete('found it')], calls: 0 }] });
+    await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 't', limits });
+    expect(h.started[0].options.clientTools).toBeUndefined();
+  });
+});
+
 describe('a child that stops for a person', () => {
   it('is surfaced to the parent with its question, and cancelled', async () => {
     const h = harness({

@@ -43,6 +43,7 @@ describe('AgentsController', () => {
       runStats: jest.fn().mockResolvedValue(new Map()),
       viewerCanManage: jest.fn().mockResolvedValue(false),
       updateAgent: jest.fn(),
+      saveWarnings: jest.fn().mockResolvedValue([]),
       deleteAgent: jest.fn(),
       activateAgent: jest.fn(),
       deactivateAgent: jest.fn(),
@@ -298,7 +299,29 @@ describe('AgentsController', () => {
       expect(result.success).toBe(true);
       expect(result.data).toBe(mockAgent);
       expect(result.message).toBe('Agent updated successfully');
+      expect(result.warnings).toEqual([]);
       expect(agentsService.updateAgent).toHaveBeenCalledWith('agent-1', updateDto, 'org-1', 'user-1');
+    });
+
+    it('carries what the person should know about what they saved', async () => {
+      const mockAgent = { id: 'agent-1', organizationId: 'org-1' } as any;
+      agentsService.updateAgent.mockResolvedValue(mockAgent);
+      agentsService.saveWarnings.mockResolvedValueOnce(['The explorers have no tools they can read with: ...']);
+
+      const result = await controller.updateAgent('agent-1', {} as any, mockRequest);
+
+      expect(agentsService.saveWarnings).toHaveBeenCalledWith(mockAgent);
+      expect(result.warnings).toEqual(['The explorers have no tools they can read with: ...']);
+    });
+
+    it('still saves when the warnings cannot be worked out', async () => {
+      agentsService.updateAgent.mockResolvedValue({ id: 'agent-1' } as any);
+      agentsService.saveWarnings.mockRejectedValueOnce(new Error('db down'));
+
+      const result = await controller.updateAgent('agent-1', {} as any, mockRequest);
+
+      expect(result.success).toBe(true);
+      expect(result.warnings).toEqual([]);
     });
 
     it('should handle update error', async () => {
