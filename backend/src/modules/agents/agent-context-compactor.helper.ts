@@ -217,6 +217,8 @@ export interface CompactionResult {
   compacted: boolean;
   /** Messages newly folded into the summary this call; 0 when the cached summary was reused. */
   folded: number;
+  /** The model that wrote the summary this call, when one was asked. */
+  model?: string;
 }
 
 /**
@@ -394,6 +396,7 @@ export class AgentContextCompactor {
     let cost = 0;
     let costs: Costs = {};
     let tokens = 0;
+    let model: string | undefined;
 
     if (strategy === 'truncate') {
       newText = `[${foldedTotal} earlier message(s) omitted]`;
@@ -411,6 +414,7 @@ export class AgentContextCompactor {
         cost = summary.cost;
         costs = summary.costs;
         tokens = summary.tokens;
+        model = summary.model;
       } catch (err: any) {
         this.logger.warn(
           `Context summarization failed for run ${run.id}; falling back to truncation: ${err?.message}`,
@@ -434,7 +438,7 @@ export class AgentContextCompactor {
     };
     run.workingMemory = { ...(run.workingMemory || {}), contextSummary: newCache };
 
-    return { messages: render(newCache), cost, costs, tokens, compacted: true, folded: toCompact.length };
+    return { messages: render(newCache), cost, costs, tokens, compacted: true, folded: toCompact.length, ...(model ? { model } : {}) };
   }
 
   /**
@@ -496,7 +500,7 @@ export class AgentContextCompactor {
     organizationId: string,
     userId: string | ExecutionPrincipal | undefined,
     signal?: AbortSignal,
-  ): Promise<{ text: string; cost: number; costs: Costs; tokens: number }> {
+  ): Promise<{ text: string; cost: number; costs: Costs; tokens: number; model?: string }> {
     const providerId = config.providerId;
     if (!providerId) {
       throw new Error('compaction has no providerId (and agent provider was not supplied)');
@@ -541,6 +545,8 @@ export class AgentContextCompactor {
     );
 
     const text = replyText(response?.message?.content).trim() || priorSummary || '[summary unavailable]';
-    return { text, cost: response?.cost || 0, costs: spentCosts(response), tokens: response?.usage?.totalTokens || 0 };
+    // The model that answered: the routed card, else the one asked for (the provider's default when none was).
+    const model = response?.routing?.vendorModelId || response?.model || config.model || undefined;
+    return { text, cost: response?.cost || 0, costs: spentCosts(response), tokens: response?.usage?.totalTokens || 0, ...(model ? { model } : {}) };
   }
 }

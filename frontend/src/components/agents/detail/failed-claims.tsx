@@ -16,6 +16,8 @@ import { plainText } from './step-body'
 export interface ClaimFailure {
   rule?: string
   evidence?: string
+  /** The source the checker named for the evidence ("KB-150"), kept apart by the backend. */
+  source?: string
   checker?: string
   claim?: string
   /** The checker's own words for a finding the platform verified ("Switzerland is not among them"). */
@@ -80,30 +82,130 @@ function claimKey(f: ClaimFailure): string {
   return m ? `item:${m[1]}` : `claim:${text.toLowerCase()}`
 }
 
-/** Evidence as compared: without a source label before it, a parenthetical after it, quote marks, case and spacing. */
-function evidenceKey(text: string): string {
+const QUOTE_KEYS = ['excerpt', 'quote', 'text', 'evidence', 'content', 'snippet', 'passage', 'body']
+const SOURCE_KEYS = ['source', 'id', 'sourceId', 'doc', 'document', 'kb', 'article']
+/** A JSON key leaking into the front of a checker's evidence: `excerpt":"`, `"excerpt": "`. */
+const LEAKED_KEY = new RegExp(`^"?(${[...QUOTE_KEYS, ...SOURCE_KEYS].join('|')})"?\\s*:\\s*`, 'i')
+/** A source id in front of a quote: "KB-150", "FAQ-12". */
+const LEADING_SOURCE_ID = /^([A-Z][A-Z0-9_]*-\d+[A-Za-z0-9]*)(?=\s*[:"“,—–-]|\s*$)[\s:,—–-]*/
+/** A source id after a quote, the way a checker quotes: "the passage" (KB-150). */
+const TRAILING_SOURCE_ID = /^([\s\S]*?)\s*\(([A-Z][A-Z0-9_]*-\d+[A-Za-z0-9]*)\)\s*$/
+
+function tidyQuote(text: string): string {
   return text
+    .replace(/\\"/g, '"')
+    .replace(/^[\s{[,"“”'‘’]+/, '')
+    .replace(/[\s}\],"“”'‘’]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * A checker's evidence as the passage it quotes and the source it names,
+ * apart, whichever way it came: the backend's `evidence` + `source`, JSON,
+ * or a string with JSON leaking into it (`KB-150 "excerpt": "Return any
+ * grinder…"`, `excerpt":"Return any grinder…`). Mirrors the backend's
+ * splitEvidence (checker-findings.ts), for runs stored before it.
+ */
+export function parseEvidence(raw: unknown, givenSource?: string): { quote: string; source?: string } {
+  const fromObject = (o: Record<string, unknown>) => {
+    const quoteKey = QUOTE_KEYS.find((k) => typeof o[k] === 'string' && (o[k] as string).trim())
+    if (!quoteKey) return null
+    const sourceKey = SOURCE_KEYS.find((k) => (typeof o[k] === 'string' || typeof o[k] === 'number') && String(o[k]).trim())
+    const inner = parseEvidence(o[quoteKey])
+    const source = sourceKey ? String(o[sourceKey]).trim() : inner.source
+    return { quote: inner.quote, ...(source ? { source } : {}) }
+  }
+  const withGiven = (r: { quote: string; source?: string }) => {
+    const source = givenSource?.trim() || r.source
+    return { quote: r.quote, ...(source ? { source } : {}) }
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return withGiven(fromObject(raw as Record<string, unknown>) ?? { quote: '' })
+  let s = String(raw ?? '').trim()
+  if (/^\{[\s\S]*\}$/.test(s)) {
+    try {
+      const parsed = JSON.parse(s)
+      const got = parsed && typeof parsed === 'object' ? fromObject(parsed) : null
+      if (got) return withGiven(got)
+    } catch {
+      // Not JSON after all: read it as text.
+    }
+  }
+  let source: string | undefined
+  for (let i = 0; i < 6; i++) {
+    s = s.replace(/^[\s{[,]+/, '')
+    const id = source ? null : LEADING_SOURCE_ID.exec(s)
+    if (id) {
+      source = id[1]
+      s = s.slice(id[0].length)
+      continue
+    }
+    const key = LEAKED_KEY.exec(s)
+    if (!key) break
+    s = s.slice(key[0].length)
+    if (SOURCE_KEYS.some((k) => k.toLowerCase() === key[1].toLowerCase())) {
+      const value = /^"([^"]*)"\s*,?\s*/.exec(s)
+      if (value) {
+        source = source ?? (value[1].trim() || undefined)
+        s = s.slice(value[0].length)
+      }
+    }
+  }
+  const tail = TRAILING_SOURCE_ID.exec(s)
+  if (tail && tail[1].trim()) {
+    s = tail[1]
+    source = source ?? tail[2]
+  }
+  return withGiven({ quote: tidyQuote(s), ...(source ? { source } : {}) })
+}
+
+/** How the card shows a passage: its source first when the checker named one ("KB-150: Return any grinder…"). */
+export function evidenceText(e: { quote: string; source?: string }): string {
+  return e.source ? `${e.source}: ${e.quote}` : e.quote
+}
+
+/** Evidence as compared: the quote alone, without a source label before it, a parenthetical after it, quote marks, an ellipsis, case and spacing. */
+function evidenceKey(quote: string): string {
+  return quote
     .replace(/^[^:"“”\n]{1,40}:\s*/, '')
     .replace(/\s*\([^()]{1,120}\)\s*$/, '')
     .replace(/["“”'‘’]/g, '')
+    .replace(/(…|\.{3})\s*$/, '')
     .replace(/[.\s]+$/, '')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase()
 }
 
-/** Each passage of evidence once: one the checkers quote alike, or that another holds, is shown once. */
-export function distinctEvidence(texts: string[]): string[] {
-  const kept: Array<{ text: string; key: string }> = []
-  for (const raw of texts) {
-    const text = String(raw ?? '').trim()
-    const key = evidenceKey(text)
+/** A piece of evidence as a failure carries it: the text, and the source when the backend kept it apart. */
+export type EvidenceInput = string | { evidence?: unknown; source?: string }
+
+/**
+ * Each passage of evidence once, cleaned for reading: one the checkers
+ * quote alike, or that another holds, is shown once, with its source when
+ * any of them named it.
+ */
+export function distinctEvidence(items: EvidenceInput[]): string[] {
+  const kept: Array<{ quote: string; source?: string; key: string }> = []
+  for (const item of items) {
+    const parsed = typeof item === 'string' || item == null ? parseEvidence(item) : parseEvidence(item.evidence, item.source)
+    const key = evidenceKey(parsed.quote)
     if (!key) continue
-    if (kept.some((k) => k.key.includes(key))) continue
-    for (let i = kept.length - 1; i >= 0; i--) if (key.includes(kept[i].key)) kept.splice(i, 1)
-    kept.push({ text, key })
+    const holder = kept.find((k) => k.key.includes(key))
+    if (holder) {
+      if (!holder.source && parsed.source) holder.source = parsed.source
+      continue
+    }
+    let source = parsed.source
+    for (let i = kept.length - 1; i >= 0; i--) {
+      if (key.includes(kept[i].key)) {
+        source = source ?? kept[i].source
+        kept.splice(i, 1)
+      }
+    }
+    kept.push({ quote: parsed.quote, ...(source ? { source } : {}), key })
   }
-  return kept.map((k) => k.text)
+  return kept.map(evidenceText)
 }
 
 /** A claim the check showed wrong, the failures about it, and the evidence once. */
@@ -123,7 +225,7 @@ export function failedClaims(failures: ClaimFailure[]): FailedClaim[] {
     group.failures.push(f)
     groups.set(key, group)
   }
-  return Array.from(groups.values()).map((g) => ({ ...g, evidence: distinctEvidence(g.failures.map((f) => f.evidence ?? '')) }))
+  return Array.from(groups.values()).map((g) => ({ ...g, evidence: distinctEvidence(g.failures.map((f) => ({ evidence: f.evidence, source: f.source }))) }))
 }
 
 /** A note in which a checker says the answer is wrong. */

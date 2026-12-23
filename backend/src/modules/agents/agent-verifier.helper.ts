@@ -13,7 +13,7 @@ import { strongestFirst, type FailureKind } from './checker-guards';
 import { itemsOutsideWindow } from './window-check';
 import { selfContradictions } from './answer-contradiction';
 import { answerCodeFindings, CODE_CHECKER, type WholeToolResult } from './answer-checks';
-import { disputesAnswer, noteAsCorrection, unreadSource, verifiedRule, verifyCheckerFinding, verifyCorrection } from './checker-findings';
+import { disputesAnswer, noteAsCorrection, splitEvidence, unreadSource, verifiedRule, verifyCheckerFinding, verifyCorrection } from './checker-findings';
 import { screenNotes } from './checker-notes';
 import { isOutOfCredits, withNoCreditsReason } from '../llm-providers/model-errors';
 import { LLM_CALL_CEILING_MS } from '../llm-providers/call-timeout';
@@ -31,6 +31,8 @@ export type VerifyPolicy = 'all_pass' | 'majority' | 'any_fail_blocks';
 export interface VerifyFailure {
   rule: string;
   evidence: string;
+  /** The source a checker named for the evidence ("KB-150"); `evidence` is then the quote alone. */
+  source?: string;
   checker: string;
   /** The claim in the answer the failure is about, when the checker named it. */
   claim?: string;
@@ -62,6 +64,8 @@ export interface CheckerNote {
   claim?: string;
   /** The evidence the checker quoted for it, when it quoted any. */
   evidence?: string;
+  /** The source the checker named for that evidence ("KB-150"), apart from the quote. */
+  source?: string;
   /** For a failure the code could not verify, why it is a note. */
   why?: string;
   /** The checker says the answer is wrong and the code could not show it: the run view does not show such a check green. */
@@ -200,6 +204,11 @@ function withUnread(note: CheckerNote, evidence: string): CheckerNote {
   return unread ? { ...note, unread } : note;
 }
 
+/** A failure's evidence as stored: the quote, its source apart when the checker named one (splitEvidence). */
+function shownEvidence(shown: { quote: string; source?: string }, raw: string): { evidence: string; source?: string } {
+  return shown.quote ? { evidence: shown.quote, ...(shown.source ? { source: shown.source } : {}) } : { evidence: raw };
+}
+
 /** A checker's own words for a finding, kept beside the code's template (VerifyFailure.reason). */
 function ownWords(text: string): { reason?: string } {
   const said = oneLine(String(text ?? ''), 400).trim();
@@ -209,10 +218,10 @@ function ownWords(text: string): { reason?: string } {
 function ownCorrection(rule: string, claim: string | undefined, cited: string, answer: string, evidence: string, now: Date): Omit<VerifyFailure, 'checker'> | null {
   const check = claim ? verifyCorrection(claim, cited, rule, answer, evidence, now) : null;
   if (check?.verified && check.finding) {
-    return { rule: verifiedRule(check.finding), evidence: cited, claim, kind: 'evidence', field: check.finding.field, ...ownWords(rule) };
+    return { rule: verifiedRule(check.finding), ...shownEvidence(splitEvidence(cited), cited), claim, kind: 'evidence', field: check.finding.field, ...ownWords(rule) };
   }
   const note = noteAsCorrection(rule, answer, evidence, now, cited);
-  return note ? { rule: verifiedRule(note.finding), evidence: note.evidence, claim: note.claim, kind: 'evidence', field: note.finding.field, ...ownWords(rule) } : null;
+  return note ? { rule: verifiedRule(note.finding), ...shownEvidence(splitEvidence(note.evidence), note.evidence), claim: note.claim, kind: 'evidence', field: note.finding.field, ...ownWords(rule) } : null;
 }
 /**
  * The checker's reply, as a JSON schema for providers that take one
@@ -859,7 +868,14 @@ export class AgentVerifierHelper {
     const discarded: Array<{ rule: string; reason: string }> = [];
     for (const f of items) {
       const rule = String((f && typeof f === 'object' ? f.rule : f) ?? 'unspecified');
-      const evidenceText = String((f && typeof f === 'object' ? f.evidence : '') ?? '');
+      const rawEvidence: unknown = f && typeof f === 'object' ? f.evidence : '';
+      // The passage the checker quoted and the source it named, apart
+      // (splitEvidence): what the run view shows. The code verifies the
+      // checker's own string, or for an object the quote with its source
+      // after it, the way a checker quotes.
+      const shown = splitEvidence(rawEvidence);
+      const evidenceText =
+        rawEvidence && typeof rawEvidence === 'object' ? (shown.source ? `"${shown.quote}" (${shown.source})` : shown.quote) : String(rawEvidence ?? '');
       const claim = f && typeof f === 'object' && f.claim !== undefined && f.claim !== null ? String(f.claim) : undefined;
       const status = f && typeof f === 'object' && typeof f.status === 'string' ? f.status.trim().toLowerCase() : '';
       if (status ? !FAILED_STATUSES.has(status) : parsed.verdict === 'pass') {
@@ -880,7 +896,7 @@ export class AgentVerifierHelper {
           const found = check.finding;
           failures.push({
             rule: verifiedRule(found),
-            evidence: evidenceText,
+            ...shownEvidence(shown, evidenceText),
             checker,
             ...(claim ? { claim } : {}),
             kind: 'evidence',
@@ -889,7 +905,7 @@ export class AgentVerifierHelper {
             ...ownWords(rule),
           });
         } else {
-          notes.push({ checker, text: rule, ...(claim ? { claim } : {}), ...(evidenceText.trim() ? { evidence: evidenceText.trim() } : {}), why: check.why, disputes: true });
+          notes.push({ checker, text: rule, ...(claim ? { claim } : {}), ...(evidenceText.trim() ? shownEvidence(shown, evidenceText.trim()) : {}), why: check.why, disputes: true });
         }
         continue;
       }
@@ -899,7 +915,7 @@ export class AgentVerifierHelper {
         discarded.push({ rule, reason: wrongOrder ?? `its day arithmetic is wrong: ${wrongDays}` });
         continue;
       }
-      failures.push({ rule, evidence: evidenceText, checker, ...(claim ? { claim } : {}), kind: 'evidence' });
+      failures.push({ rule, ...shownEvidence(shown, evidenceText), checker, ...(claim ? { claim } : {}), kind: 'evidence' });
     }
     if (Array.isArray(parsed.notes)) {
       for (const n of parsed.notes) {
@@ -911,7 +927,7 @@ export class AgentVerifierHelper {
         if (corrected) {
           failures.push({
             rule: verifiedRule(corrected.finding),
-            evidence: corrected.evidence,
+            ...shownEvidence(splitEvidence(corrected.evidence), corrected.evidence),
             checker,
             claim: corrected.claim,
             kind: 'evidence',

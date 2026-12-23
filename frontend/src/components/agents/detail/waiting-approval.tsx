@@ -16,7 +16,7 @@ export const WAITING_APPROVAL = 'waiting_approval'
 /** At the top of the agent's page when its latest run waits for a person. */
 export function WaitingApprovalBanner({ run }: { run: { error?: string | null } }) {
   return (
-    <div role="status" className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-subtle p-3 text-sm text-foreground">
+    <div role="status" data-testid="waiting-approval-banner" className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-subtle p-3 text-sm text-foreground">
       <Clock className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
       <p>
         <span className="font-medium">{waitingLine(run)}</span>{' '}

@@ -51,6 +51,8 @@ export interface RoleCost {
   costs?: Record<string, number>
   tokens: number | { input: number; output: number }
   calls: number
+  /** The model(s) a line ran on when its calls have no step of their own (context summaries). */
+  model?: string
 }
 
 /** Whose memory an agent reads and writes. */
