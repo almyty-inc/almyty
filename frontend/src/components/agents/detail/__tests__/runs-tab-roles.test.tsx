@@ -183,8 +183,10 @@ describe('an autonomous run with several models', () => {
     // and with no purpose saying more on any row there is no empty Purpose column at all.
     expect(within(table).queryByRole('columnheader', { name: 'Purpose' })).toBeNull()
     const cells = (id: string) => within(within(table).getByTestId(id)).getAllByRole('cell').map((c) => c.textContent)
-    expect(cells('role-cost-main')).toEqual(['Main', '1', '1,900', '$0.02'])
-    expect(cells('role-cost-drafter')).toEqual(['Drafter', '2', '3,000', '$0.001'])
+    // Main names the model its steps ran on, as the checker rows do.
+    expect(cells('role-cost-main')).toEqual(['Maingpt-4o', '1', '1,900', '$0.02'])
+    expect(within(within(table).getByTestId('role-cost-main')).getByTestId('role-cost-model')).toHaveTextContent('gpt-4o')
+    expect(cells('role-cost-drafter')).toEqual(['Draftergpt-4o-mini', '2', '3,000', '$0.001'])
     // The exact amount stays in the tooltip.
     expect(within(within(table).getByTestId('role-cost-main')).getByText('$0.02')).toHaveAttribute('title', '$0.0204')
 
