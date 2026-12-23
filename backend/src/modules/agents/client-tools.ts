@@ -110,3 +110,33 @@ export function clientToolStep(call: PendingClientToolCall, outcome: { result?: 
     ...(outcome.error ? { error: outcome.error } : {}),
   };
 }
+
+/**
+ * The editor workspace a run with client tools works in, as the ACP server
+ * sends it (`workspace: { name }`): a folder's name only. Whatever the
+ * caller sends, a path is cut to its last part, so no absolute local path
+ * is ever kept on the run. Null when there is none.
+ */
+export function workspaceOf(raw: unknown): { name: string } | null {
+  const name = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).name : undefined;
+  if (typeof name !== 'string') return null;
+  const last = name.split(/[\\/]/).filter(Boolean).pop()?.trim().slice(0, 100);
+  return last ? { name: last } : null;
+}
+
+/**
+ * What the model is told about the editor a run's client tools run in:
+ * that the user works there, in which workspace, and that paths are
+ * relative to it. Kept out of the user's message, so the run's input is
+ * what the user typed. Null for a run without client tools.
+ */
+export function editorContextNote(run: Pick<AgentRun, 'metadata'>): string | null {
+  const tools = clientToolsOf(run);
+  if (!tools.length) return null;
+  const workspace = workspaceOf(run.metadata?.workspace);
+  return (
+    `[EDITOR]\nThe user is in their editor${workspace ? `, in the workspace "${workspace.name}"` : ''}. ` +
+    `Use the editor tools (${tools.map((t) => t.name).join(', ')}) to read and change its files and run commands there; ` +
+    'paths are relative to the workspace root.'
+  );
+}

@@ -5,6 +5,7 @@ import { Message } from '../../entities/message.entity';
 import { AgentRuntimeService } from './agent-runtime.service';
 import { writeRun } from './run-event-writer';
 import { clientToolStep, clientToolTimeoutMs, pendingClientToolCalls, type PendingClientToolCall } from './client-tools';
+import { maskSecretText } from './tool-event-details';
 
 /** The longest result of a client tool call kept as its tool result. */
 export const MAX_CLIENT_TOOL_RESULT_CHARS = 200_000;
@@ -68,9 +69,13 @@ export class ClientToolsService implements OnModuleInit, OnModuleDestroy {
     if (run.status !== AgentRunStatus.WAITING_CLIENT_TOOL) {
       throw new BadRequestException(`Run is not waiting for an editor tool result (it is ${run.status})`);
     }
+    // Secrets in what the editor handed back (`env`, a .env file) are masked
+    // before the run keeps it or the model reads it (tool-event-details.ts);
+    // the ACP server redacts them on the user's machine first, this is the
+    // floor for any other caller.
     const outcome: ClientToolOutcome = args.error !== undefined
-      ? { error: clip(args.error as string) || 'The editor tool call failed' }
-      : { result: clip(args.result as string) };
+      ? { error: maskSecretText(clip(args.error as string)) || 'The editor tool call failed' }
+      : { result: maskSecretText(clip(args.result as string)) };
     const written = await this.resolve(run, args.toolCallId, outcome);
     if (!written) throw new BadRequestException(`No editor tool call ${args.toolCallId} is waiting on this run`);
     return written;

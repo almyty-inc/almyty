@@ -26,7 +26,7 @@ export const REDACTED = '[redacted]';
 const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASS\b|AUTH|CREDENTIAL|COOKIE|SESSION|PRIVATE/i;
 
 /** One `NAME=value` line (optionally `export NAME=value` or `declare -x NAME="value"`). */
-const ENV_LINE = /^([ \t]*(?:export\s+|declare\s+-x\s+)?)([A-Za-z_]\w*)=(.*)$/gm;
+const ENV_LINE = /^([ \t]*(?:export\s+|declare\s+-x\s+)?)([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|\S*)/gm;
 
 /** A result's text with secret-looking values replaced by `[redacted]`. */
 export function redactSecrets(text: string): string {

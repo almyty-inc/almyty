@@ -102,3 +102,10 @@ describe('helpers', () => {
     expect(maskArguments({ headers: { 'X-Api-Key': 'k' } })).toEqual({ headers: { 'X-Api-Key': '********' } });
   });
 });
+
+describe('maskSecretText: env lines', () => {
+  it('masks a value whose variable is named like a secret, and keeps the rest', () => {
+    const out = maskSecretText('HOME=/home/me\nGITHUB_TOKEN=abc123\nAWS_SECRET_ACCESS_KEY=wJalr\n  export DB_PASSWORD="hunter2"\nSESSION_ID=s1\nPATH=/usr/bin\nEMPTY_KEY=');
+    expect(out).toBe('HOME=/home/me\nGITHUB_TOKEN=[redacted]\nAWS_SECRET_ACCESS_KEY=[redacted]\n  export DB_PASSWORD=[redacted]\nSESSION_ID=[redacted]\nPATH=/usr/bin\nEMPTY_KEY=');
+  });
+});

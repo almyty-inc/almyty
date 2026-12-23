@@ -15,6 +15,7 @@ import { memorySettings, type AgentMemoryConfig } from './agent-memory-settings'
 import { tagStoredMessage } from './agent-context-compactor.helper';
 import { REPORT_RULE } from './always-on/always-on-report';
 import { windowNote } from './date-arithmetic';
+import { editorContextNote } from './client-tools';
 
 /**
  * What the store_memory tool tells the model: when to save (every time it
@@ -161,6 +162,11 @@ export class AgentRuntimeBuilders {
     if (run.metadata?.triggerType === 'always_on') {
       parts.push(`[ALWAYS ON]\nYou work in the background for your owner, who is not watching. ${REPORT_RULE}`);
     }
+
+    // [EDITOR] — a run whose caller runs editor tools (the ACP server): where
+    // the user works, said here rather than in their message (client-tools.ts).
+    const editorNote = editorContextNote(run);
+    if (editorNote) parts.push(editorNote);
 
     // [CURRENT TIME] is not written here: every model call of the run is
     // given it when it is made (`currentTime: true`, common/utils/current-time.ts),
