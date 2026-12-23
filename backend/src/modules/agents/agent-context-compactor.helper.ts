@@ -4,6 +4,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Costs, spentCosts } from '../../common/money';
 
 import { AgentRun } from '../../entities/agent-run.entity';
+import { UNFINISHED_RUN_STATUSES } from './always-on/unfinished-wakes';
 import { LlmProvidersService } from '../llm-providers/llm-providers.service';
 import type { ExecutionPrincipal } from '../../common/authorization/execution-access.service';
 
@@ -278,9 +279,13 @@ function clipEarlierToolResults(history: any[], runStartedAt: Date | string | un
  * at the inbox spent. Where it ends is found in the new run's window the
  * same way a later step finds it (locate). Only a summary that names that
  * edge is carried: a bare count means nothing in another run's window.
+ *
+ * Never one a run that was cancelled or failed left: it summarizes that
+ * run's unfinished plan ("review #26, not posted yet"), which the next wake
+ * then picked up as its own (always-on/unfinished-wakes.ts).
  */
 export async function carriedContextSummary(
-  runs: { find(options: any): Promise<Array<Pick<AgentRun, 'id' | 'workingMemory'>>> },
+  runs: { find(options: any): Promise<Array<Pick<AgentRun, 'id' | 'workingMemory'> & { status?: AgentRun['status'] }>> },
   run: Pick<AgentRun, 'id' | 'conversationId' | 'workingMemory'>,
 ): Promise<ContextSummaryCache | null> {
   if (!run.conversationId || run.workingMemory?.contextSummary) return null;
@@ -288,10 +293,11 @@ export async function carriedContextSummary(
     where: { conversationId: run.conversationId },
     order: { createdAt: 'DESC' },
     take: 5,
-    select: { id: true, workingMemory: true },
+    select: { id: true, status: true, workingMemory: true },
   });
   for (const r of earlier) {
     if (r.id === run.id) continue;
+    if (r.status && UNFINISHED_RUN_STATUSES.includes(r.status)) continue;
     const summary = r.workingMemory?.contextSummary as ContextSummaryCache | undefined;
     if (summary?.nextKey && summary.text) return summary;
   }

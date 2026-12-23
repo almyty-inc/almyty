@@ -224,6 +224,22 @@ export function decisionForModel(status: 'approved' | 'rejected' | 'expired', de
 }
 
 /**
+ * A held call or a request_approval a person rejected, as the agent reads it:
+ * who, their note, and that the run goes on without it. A rejection does
+ * not end the run (only "Reject and stop run" does), so the agent must be
+ * told plainly not to try the same thing again.
+ */
+export function rejectionForModel(decidedBy: string | null, note: string | null): string {
+  const said = note?.trim() ? `: ${note.trim()}` : '';
+  // A note that ends its own sentence gets no second full stop.
+  const stop = /[.!?]$/.test(said) ? '' : '.';
+  return (
+    `Rejected by ${decidedBy || 'a person'}${said}${stop} This action was not done. Do not make the same call again; ` +
+    (said ? 'carry on with the rest of your work without it, taking their note into account.' : 'carry on with the rest of your work without it.')
+  );
+}
+
+/**
  * A call of this kind waiting for its person, on
  * `run.workingMemory.unknownOutcomeCalls`. No arguments and no results: those
  * stay in the conversation and on the approval, never in working memory.

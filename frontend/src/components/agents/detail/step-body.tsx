@@ -14,6 +14,7 @@ import type { AgentRunStep } from '@/types'
 import { RecalledMemories } from './recalled-memories'
 import { ShellOutput, StepMachineLine, shellResultOf } from './runner-step'
 import { ToolResultView, hasToolResultView } from './tool-result-view'
+import { AssistantMarkdown } from '@/components/hosted-chat/assistant-markdown'
 
 type Step = Pick<AgentRunStep, 'type' | 'input' | 'output'> & Partial<Pick<AgentRunStep, 'machine'>>
 
@@ -237,22 +238,28 @@ export function outputText(output: unknown): string | null {
 const LONG_CHARS = 280
 const LONG_LINES = 3
 
-/** Text folded to its first lines until "Show all"; `code` shows it as data. */
-export function ExpandableText({ text, code = false, testId }: { text: string; code?: boolean; testId?: string }) {
+/**
+ * Text folded to its first lines until "Show all"; `code` shows it as data,
+ * `markdown` renders what a model wrote (a teammate's "## Findings") the way
+ * the run's answer is rendered.
+ */
+export function ExpandableText({ text, code = false, markdown = false, testId }: { text: string; code?: boolean; markdown?: boolean; testId?: string }) {
   const [open, setOpen] = useState(false)
   const long = text.length > LONG_CHARS || text.split('\n').length > LONG_LINES
   return (
     <div data-testid={testId}>
       <div
         className={cn(
-          'whitespace-pre-wrap [overflow-wrap:anywhere]',
-          code
+          markdown ? 'break-words text-sm [overflow-wrap:anywhere]' : 'whitespace-pre-wrap [overflow-wrap:anywhere]',
+          !markdown && (code
             ? 'rounded border bg-code p-2 font-mono text-[0.75rem] leading-5 text-code-foreground'
-            : 'text-sm',
-          long && !open ? (code ? 'max-h-[3.75rem] overflow-hidden' : 'line-clamp-3') : code ? 'max-h-[400px] overflow-auto' : '',
+            : 'text-sm'),
+          long && !open
+            ? markdown ? 'max-h-[4.5rem] overflow-hidden' : code ? 'max-h-[3.75rem] overflow-hidden' : 'line-clamp-3'
+            : code ? 'max-h-[400px] overflow-auto' : '',
         )}
       >
-        {text}
+        {markdown ? <AssistantMarkdown>{text}</AssistantMarkdown> : text}
       </div>
       {long && (
         <Button variant="link" size="sm" className="h-auto px-0 pt-0.5 text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -321,13 +328,13 @@ export function TeammateExchange({ step, index }: { step: Step; index: number })
       {request && (
         <div>
           <div className="text-xs font-medium text-muted-foreground">Asked</div>
-          <ExpandableText text={request} testId={`run-step-${index}-teammate-request`} />
+          <ExpandableText text={request} markdown testId={`run-step-${index}-teammate-request`} />
         </div>
       )}
       {answer && (
         <div>
           <div className="text-xs font-medium text-muted-foreground">Answered</div>
-          <ExpandableText text={answer} testId={`run-step-${index}-teammate-answer`} />
+          <ExpandableText text={answer} markdown testId={`run-step-${index}-teammate-answer`} />
         </div>
       )}
     </div>

@@ -25,7 +25,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
-import { formatDateTime, pluralized } from '@/lib/utils'
+import { cn, formatDateTime, pluralized } from '@/lib/utils'
+import { stoppedOn, type StoppedRun } from '@/lib/run-stopped'
+import { RunStoppedNote } from './run-stopped'
 import { runInputText, runListLine, runWokenBy } from '@/lib/run-input'
 import { runStartedFrom } from '@/lib/run-source'
 import { agentsApi } from '@/lib/api'
@@ -272,14 +274,14 @@ export function RunsTab({ runs, executions = [], agentId, openRunId, ownerUserId
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-8"></TableHead>
+                  <TableHead className="hidden w-8 sm:table-cell"></TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Input</TableHead>
-                  <TableHead>Steps</TableHead>
+                  <TableHead className="w-full">Input</TableHead>
+                  <TableHead className={PHONE_HIDDEN}>Steps</TableHead>
                   <TableHead>Cost</TableHead>
-                  <TableHead>Tokens</TableHead>
-                  <TableHead>Duration</TableHead>
-                  <TableHead>Created</TableHead>
+                  <TableHead className={PHONE_HIDDEN}>Tokens</TableHead>
+                  <TableHead className={PHONE_HIDDEN}>Duration</TableHead>
+                  <TableHead className={PHONE_HIDDEN}>Created</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -339,11 +341,27 @@ function ListRow({ onOpen, testId, children }: { onOpen: () => void; testId?: st
         }
       }}
     >
-      <TableCell className="px-2">
+      <TableCell className="hidden px-2 sm:table-cell">
         <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
       </TableCell>
       {children}
     </TableRow>
+  )
+}
+
+/**
+ * Columns a phone leaves out: it shows Status, Input and Cost. The rest
+ * hold their width and never wrap, so Input takes what is left.
+ */
+const PHONE_HIDDEN = 'hidden whitespace-nowrap sm:table-cell'
+
+/** The Input cell: all the width left, two lines at most, the whole line on hover. */
+function InputCell({ line, run }: { line: string; run: { id: string; metadata?: Record<string, any> | null; parentRunId?: string | null } }) {
+  return (
+    <TableCell className="w-full min-w-[9rem] text-sm" data-testid={`run-row-input-${run.id}`}>
+      <div className="line-clamp-2 break-words [overflow-wrap:anywhere]" title={line}>{line}</div>
+      <StartedFromLine run={run} />
+    </TableCell>
   )
 }
 
@@ -352,27 +370,24 @@ function RunRow({ run, onOpen }: { run: AgentRun; onOpen: () => void }) {
   return (
     <ListRow onOpen={onOpen}>
       <TableCell>
-        <RunStatusBadge status={run.status} />
+        <RunStatusBadge status={run.status} stopped={stoppedOn(run)} />
         <UnverifiedNote run={run} compact />
         <DeliveryNote outcome={run.metadata?.channelDelivery} />
       </TableCell>
-      <TableCell className="text-sm max-w-[200px]">
-        <div className="truncate">{runListLine(run)}</div>
-        <StartedFromLine run={run} />
-      </TableCell>
-      <TableCell className="text-sm" title={runTurnsTitle(run)}>
+      <InputCell line={runListLine(run)} run={run} />
+      <TableCell className={cn('text-sm', PHONE_HIDDEN)} title={runTurnsTitle(run)}>
         {runStepCount(run)}
       </TableCell>
-      <TableCell className="text-sm" title={costsTitle(run.costs, run.totalCost)}>
+      <TableCell className="whitespace-nowrap text-sm" title={costsTitle(run.costs, run.totalCost)}>
         {formatCosts(run.costs, run.totalCost)}
       </TableCell>
-      <TableCell className="text-sm">
+      <TableCell className={cn('text-sm', PHONE_HIDDEN)}>
         {run.totalTokens > 0 ? run.totalTokens.toLocaleString() : '--'}
       </TableCell>
-      <TableCell className="text-sm">
+      <TableCell className={cn('text-sm', PHONE_HIDDEN)}>
         {formatDuration(run.executionTime)}
       </TableCell>
-      <TableCell className="text-sm text-muted-foreground">
+      <TableCell className={cn('text-sm text-muted-foreground', PHONE_HIDDEN)}>
         {formatDateTime(run.createdAt)}
       </TableCell>
     </ListRow>
@@ -389,21 +404,18 @@ function ExecutionRow({ exec, onOpen }: { exec: AgentExecution; onOpen: () => vo
         <UnverifiedNote run={exec} compact />
         <DeliveryNote outcome={exec.metadata?.channelDelivery} />
       </TableCell>
-      <TableCell className="text-sm max-w-[200px]">
-        <div className="truncate">{runListLine(exec)}</div>
-        <StartedFromLine run={exec} />
-      </TableCell>
-      <TableCell className="text-sm">{steps.length}</TableCell>
-      <TableCell className="text-sm" title={costsTitle(exec.costs, exec.totalCost)}>
+      <InputCell line={runListLine(exec)} run={exec} />
+      <TableCell className={cn('text-sm', PHONE_HIDDEN)}>{steps.length}</TableCell>
+      <TableCell className="whitespace-nowrap text-sm" title={costsTitle(exec.costs, exec.totalCost)}>
         {formatCosts(exec.costs, exec.totalCost)}
       </TableCell>
-      <TableCell className="text-sm">
+      <TableCell className={cn('text-sm', PHONE_HIDDEN)}>
         {exec.totalTokens > 0 ? exec.totalTokens.toLocaleString() : '--'}
       </TableCell>
-      <TableCell className="text-sm">
+      <TableCell className={cn('text-sm', PHONE_HIDDEN)}>
         {formatDuration(exec.executionTime)}
       </TableCell>
-      <TableCell className="text-sm text-muted-foreground">
+      <TableCell className={cn('text-sm text-muted-foreground', PHONE_HIDDEN)}>
         {formatDateTime(exec.createdAt)}
       </TableCell>
     </ListRow>
@@ -416,6 +428,7 @@ function ExecutionRow({ exec, onOpen }: { exec: AgentExecution; onOpen: () => vo
  */
 function OpenedRunHeader({
   status,
+  stopped,
   createdAt,
   facts,
   onClose,
@@ -424,6 +437,8 @@ function OpenedRunHeader({
   origin,
 }: {
   status: string
+  /** A failed run that stopped on a limit (lib/run-stopped.ts). */
+  stopped?: StoppedRun | null
   createdAt: string
   facts: Array<[label: string, value: string, title?: string]>
   onClose: () => void
@@ -446,7 +461,7 @@ function OpenedRunHeader({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <CardTitle className="text-base">Run of {formatDateTime(createdAt)}</CardTitle>
-        <RunStatusBadge status={status} />
+        <RunStatusBadge status={status} stopped={stopped} />
         {notes}
       </div>
       {startedFrom && (
@@ -495,11 +510,13 @@ function OpenedRun({
   })
   // A teammate's tool id read by the name set on the page, for steps recorded before calls carried it.
   const toolLabels = teammateToolLabels(run)
+  const stopped = stoppedOn(run)
 
   return (
     <Card data-testid={`opened-run-${run.id}`}>
       <OpenedRunHeader
         status={run.status}
+        stopped={stopped}
         createdAt={run.createdAt}
         onClose={onClose}
         origin={run}
@@ -601,8 +618,10 @@ function OpenedRun({
             </div>
           </Disclosure>
         )}
-        {/* Error */}
-        {run.error && (
+        {/* Error: a run that stopped on a limit says which, and what it had done (lib/run-stopped.ts). */}
+        {stopped ? (
+          <RunStoppedNote stopped={stopped} />
+        ) : run.error && (
           <div className="rounded-lg border border-danger-border bg-danger-subtle p-3 text-sm text-danger">
             {run.error}
           </div>

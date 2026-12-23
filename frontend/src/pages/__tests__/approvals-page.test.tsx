@@ -217,14 +217,16 @@ describe('ApprovalsPage', () => {
     ;(approvalsApi.reject as any).mockResolvedValue({})
     render(<ApprovalsPage />)
 
-    fireEvent.click(await screen.findByRole('button', { name: /Reject/ }))
+    // A plain rejection goes back to the agent; stopping the run is its own button.
+    expect(await screen.findByRole('button', { name: 'Reject and stop run' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
     const form = screen.getByRole('form', { name: 'Reject this action' })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(within(form).getByText(/cannot be resumed/)).toBeInTheDocument()
+    expect(within(form).getByText(/carries on without it/)).toBeInTheDocument()
 
     fireEvent.change(within(form).getByLabelText('Note (optional)'), { target: { value: 'Wrong customer' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Reject' }))
-    await waitFor(() => expect(approvalsApi.reject).toHaveBeenCalledWith('a-2', 'Wrong customer'))
+    await waitFor(() => expect(approvalsApi.reject).toHaveBeenCalledWith('a-2', 'Wrong customer', false))
     expect(approvalsApi.approve).not.toHaveBeenCalled()
   })
 

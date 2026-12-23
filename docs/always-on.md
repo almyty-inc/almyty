@@ -105,10 +105,13 @@ send (To, Subject and the text), or the tool and what it would pass to it.
 - On **Telegram, Slack, Microsoft Teams and Discord** the message has
   **Approve** and **Reject** buttons.
 - On every channel you can also answer in words: **yes** or **approve** to
-  let it go ahead, **no** or **reject** to stop it, in any case. Reply to
-  the message, or just write it when only one thing is waiting. When more
+  let it go ahead, **no** or **reject** to turn it down, in any case. Reply
+  to the message, or just write it when only one thing is waiting. When more
   than one is waiting, it lists them with a short ref each; answer
   "yes 3F9A1C" for the one you mean.
+- A rejection goes back to the agent with your note, and it carries on
+  without that action. To end the run as well, use **Reject and stop run**
+  on the approval in **Approvals**.
 
 Only you can decide there, from your own address on that channel. Anyone
 else who presses a button or answers "yes" to it is told, politely, that
@@ -130,7 +133,10 @@ channel. Reply there and it carries on.
    its next step ("While you were working: ..."). It never runs twice at
    once.
 3. Otherwise it starts on its conversation again, with its standing
-   instructions and the list of what happened.
+   instructions and the list of what happened. A wake that was cancelled or
+   failed is not picked up again: what it was asked and what it planned is
+   left out, and a one-line note says it stopped and what it had already
+   done, so each wake works on what woke it.
 4. It works with its own run limits (steps, cost, time), the same ones you
    set under **Run limits**.
 5. When it finishes, it answers you where you wrote, and reports where you
@@ -222,7 +228,13 @@ previous run of the thread left (`carriedContextSummary`), so it folds in
 only what came after it, and a tool result from an earlier wake is cut to
 2,000 characters (`earlierToolResultChars`); the run's own results stay
 whole. `always-on-wake-cost.spec.ts` measures what a wake that only looks
-costs.
+costs. A run of the thread that ended cancelled, failed or timed out is
+left out of what later wakes read (`always-on/unfinished-wakes.ts`, from
+`AgentRuntimeBuilders.buildMessages`): its messages, its opening request
+included, give way to an `[EARLIER WAKES THAT DID NOT FINISH]` note naming
+the tools it had already used that change something, and its summary is
+never carried. Summarizing costs a line of its own in Cost by role
+(`context_summary`).
 
 **Timers.** `reconcileTimer` on every change; `restoreTimers` at boot
 removes every `always-on-tick` and legacy `heartbeat` repeatable job and

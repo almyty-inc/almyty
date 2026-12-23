@@ -26,6 +26,7 @@ function purposeLabel(purpose: string): string {
   if (purpose === 'specialist') return 'Specialist'
   // A coding CLI's model calls on a hosted machine (backend agents/machine-spend.ts).
   if (purpose === 'machine') return 'Hosted machine'
+  if (purpose === 'other') return ''
   return PURPOSE_LABELS[purpose as RolePurpose] ?? purpose
 }
 
@@ -177,6 +178,22 @@ export function SpecialistLine({ step }: { step: AgentRunStep }) {
       )}
     </div>
   )
+}
+
+/**
+ * The run's spend that no row accounts for, as a line of its own, or null.
+ * Run bb646519's rows summed to $0.89 of its $1.82: its context summaries
+ * (compaction) were added to the total and to no role. The backend now
+ * charges them to a 'context_summary' line; runs recorded before, and any
+ * other spend without a role, show here so the rows add up to the header.
+ */
+export function unaccountedCost(run: Pick<AgentRun, 'totalCost' | 'costs'>, lines: Record<string, Pick<CostLine, 'cost' | 'costs'>>): CostLine | null {
+  const accounted = Object.values(lines).reduce<Record<string, number>>((sum, l) => addCosts(sum, costsOf(l)), {})
+  const left = remainder(costsOf({ cost: run.totalCost, costs: run.costs }), accounted)
+  // Rounding dust is no line.
+  for (const [currency, amount] of Object.entries(left)) if (amount < 0.00005) delete left[currency]
+  if (Object.keys(left).length === 0) return null
+  return { name: 'Other (context summaries, retries)', purpose: 'other', calls: 0, cost: left.USD ?? 0, costs: left }
 }
 
 /** A currency map minus another, never below zero, zero entries left out. */
@@ -453,7 +470,11 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
   const checks = unchargedChecks(run, roleCosts)
   const own: Record<string, RoleCost> = checks ? { ...roleCosts, answer_check: checks } : roleCosts
   const lines = splitAnswerCheck(run, own, providerLabel)
-  const rows = Object.entries<CostLine>({ ...lines, ...specialistCosts(run, own) }).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
+  const all: Record<string, CostLine> = { ...lines, ...specialistCosts(run, own) }
+  // What the run cost beyond its rows, so the rows add up to the run's total.
+  const other = unaccountedCost(run, all)
+  if (other) all.other = other
+  const rows = Object.entries<CostLine>(all).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
   if (rows.length === 0) return null
   // A purpose that only repeats the name is not shown; with none left, neither is the column.
   const purposes = rows.map(([key, line]) => purposeBesideName(line?.purpose ?? '', line?.name || key))
@@ -492,7 +513,7 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
                   {model && <span className="block font-mono font-normal text-muted-foreground sm:ml-1.5 sm:inline" data-testid="role-cost-model">{model}</span>}
                 </td>
                 {showPurpose && <td className={cn('whitespace-nowrap px-2 py-1.5', WIDE_ONLY)}>{purposes[i]}</td>}
-                <td className="whitespace-nowrap px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-right">{key === 'other' ? '--' : line?.calls ?? 0}</td>
                 <td className={cn('whitespace-nowrap px-2 py-1.5 text-right', WIDE_ONLY)}>{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
                 <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono" title={costsTitle(line?.costs, line?.cost)}>{formatCosts(line?.costs, line?.cost)}</td>
               </tr>
