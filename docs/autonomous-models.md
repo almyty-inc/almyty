@@ -477,4 +477,3 @@ the run or `maxTemporaryAgentsAlive` across the agent's runs. `runAs`
 (`owner` or `agent`, Business) says who its unattended runs act as: an
 agent acting as itself uses only what is granted to it and is named as the
 actor in the audit log ([enterprise.md](enterprise.md#agents-that-act-as-themselves)).
-actor in the audit log ([enterprise.md](enterprise.md#agents-that-act-as-themselves)).
