@@ -92,6 +92,33 @@ export const STREAM_OPENS_PER_IP: VisitorWindow[] = [
   { label: 'hour', seconds: 3600, limit: 2400 },
 ];
 
+/**
+ * Fetches of a public agent card from one address. The card is a public
+ * document a client reads before its first call and again whenever it
+ * reconnects; it starts no run and spends nothing, so it never counts
+ * against the run budget, only against this loose bound on a scraper.
+ */
+export const CARD_FETCHES_PER_IP: VisitorWindow[] = [
+  { label: 'minute', seconds: 60, limit: 60 },
+  { label: 'hour', seconds: 3600, limit: 1200 },
+];
+
+/**
+ * A2A calls that start nothing (GetTask, ListTasks, CancelTask,
+ * SubscribeToTask) from one caller. A client polling a task every half
+ * second stays inside it; a loop does not.
+ */
+export const A2A_READS_PER_CALLER: VisitorWindow[] = [
+  { label: 'minute', seconds: 60, limit: 150 },
+  { label: 'hour', seconds: 3600, limit: 4000 },
+];
+
+/** The same for one address: several callers can share one. */
+export const A2A_READS_PER_IP: VisitorWindow[] = [
+  { label: 'minute', seconds: 60, limit: 300 },
+  { label: 'hour', seconds: 3600, limit: 8000 },
+];
+
 @Injectable()
 export class GatewayRateLimitService {
   private readonly logger = new Logger(GatewayRateLimitService.name);
@@ -188,6 +215,41 @@ export class GatewayRateLimitService {
       'stream:',
       (what, window, retryAfterSeconds) =>
         `Reconnecting too often from ${what} (${window.limit} per ${window.label}). ` +
+        `Please wait ${retryAfterSeconds} seconds.`,
+    );
+  }
+
+  /**
+   * Requests that spend nothing on an A2A channel, counted apart from the
+   * run budget: a public agent card fetch (`card`, per address) and the
+   * calls that read, cancel or re-attach to a task (`read`, per caller
+   * and per address). Never a bucket for the whole channel. Fails open,
+   * like the message limits.
+   */
+  async checkA2ALight(
+    gateway: Gateway,
+    kind: 'card' | 'read',
+    who: { endUserId?: string | null; clientHash?: string | null },
+  ): Promise<GatewayRateLimitResult> {
+    const scopes: ScopeWindows[] = [];
+    if (kind === 'read' && who.endUserId) {
+      scopes.push({ scope: 'user', id: who.endUserId, what: 'this caller', windows: A2A_READS_PER_CALLER });
+    }
+    if (who.clientHash) {
+      scopes.push({
+        scope: 'ip',
+        id: who.clientHash,
+        what: 'your network',
+        windows: kind === 'card' ? CARD_FETCHES_PER_IP : A2A_READS_PER_IP,
+      });
+    }
+    if (scopes.length === 0) return { limited: false };
+    return this.countScopes(
+      gateway,
+      scopes,
+      `${kind}:`,
+      (what, window, retryAfterSeconds) =>
+        `Too many ${kind === 'card' ? 'agent card fetches' : 'requests'} from ${what} (${window.limit} per ${window.label}). ` +
         `Please wait ${retryAfterSeconds} seconds.`,
     );
   }

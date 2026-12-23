@@ -356,7 +356,14 @@ const mockRedis = {
       provide: ChannelGatewayService,
       useValue: { handleInboundMessage: async () => ({ ok: true }), testConnection: async () => ({ ok: true }) },
     },
-    { provide: GatewayRateLimitService, useValue: { check: async () => ({ limited: false }) } },
+    {
+      provide: GatewayRateLimitService,
+      useValue: {
+        check: async () => ({ limited: false }),
+        checkVisitor: async () => ({ limited: false }),
+        checkA2ALight: async () => ({ limited: false }),
+      },
+    },
 
     // Redis mock
     { provide: 'default_IORedisModuleConnectionToken', useValue: mockRedis },

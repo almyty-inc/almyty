@@ -96,7 +96,7 @@ describe('agent cards are served only for an active agent the gateway may serve'
       {} as any,
       new A2AAgentCardService(),
       config,
-      { check: async () => ({ limited: false }), checkVisitor: async () => ({ limited: false }) } as any,
+      { check: async () => ({ limited: false }), checkVisitor: async () => ({ limited: false }), checkA2ALight: async () => ({ limited: false }) } as any,
       {} as any,
     );
   });
@@ -223,7 +223,7 @@ describe('agent cards are served only for an active agent the gateway may serve'
         answer(a2aCalls) as any,
         new A2AAgentCardService(),
         config,
-        { check: async () => ({ limited: false }), checkVisitor: async () => ({ limited: false }) } as any,
+        { check: async () => ({ limited: false }), checkVisitor: async () => ({ limited: false }), checkA2ALight: async () => ({ limited: false }) } as any,
         {} as any,
       );
     });

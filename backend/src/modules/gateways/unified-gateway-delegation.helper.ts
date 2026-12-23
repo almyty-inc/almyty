@@ -11,7 +11,7 @@ import { Gateway, GatewayType } from '../../entities/gateway.entity';
 import { MetricsRecorderService } from '../../common/metrics/metrics-recorder.service';
 import { MetricType, MetricStatus } from '../../entities/usage-metric.entity';
 import { setProtocolContext } from '../../common/interceptors/protocol-context';
-import { GatewayRateLimitService } from './gateway-rate-limit.service';
+import { GatewayRateLimitService, type GatewayRateLimitResult } from './gateway-rate-limit.service';
 import { ChannelGatewayService } from './channels/channel-gateway.service';
 import { WhatsAppCloudAdapter } from './channels/adapters/whatsapp-cloud.adapter';
 import { ChannelCredentialService } from './channels/channel-credential.service';
@@ -159,8 +159,11 @@ export class UnifiedGatewayDelegation {
     });
 
     // Per-gateway rate limits (configured in the dashboard). Enforced
-    // here so every protocol behind the unified endpoint honors them.
-    const rate = await this.gatewayRateLimit.check(gateway);
+    // here so every protocol behind the unified endpoint honors them. Not
+    // on A2A: an A2A channel's limits are each caller's own, counted per
+    // request kind in delegateA2A (a run, a read, a card fetch), never one
+    // bucket every caller and every card fetch shares.
+    const rate = gateway.type === GatewayType.A2A ? { limited: false as const } : await this.gatewayRateLimit.check(gateway);
     if (rate.limited) {
       if (rate.retryAfterSeconds) {
         res.setHeader('Retry-After', String(rate.retryAfterSeconds));
@@ -466,6 +469,13 @@ export class UnifiedGatewayDelegation {
       if (!agent) {
         throw new HttpException('Agent not found for this A2A gateway', HttpStatus.NOT_FOUND);
       }
+      // A public document: its own loose per-address bound, apart from the run budget.
+      this.refuseA2A(
+        res,
+        await this.gatewayRateLimit.checkA2ALight(gateway, 'card', {
+          clientHash: HostedChatService.hashClient(trustedClientIp(req as any)),
+        }),
+      );
       const baseUrl =
         this.configService.get<string>('BASE_URL') || `${req.protocol}://${req.get('host')}`;
       const card = this.a2aAgentCardService.buildAgentCard(gateway, agent, organization, baseUrl);
@@ -489,7 +499,20 @@ export class UnifiedGatewayDelegation {
     // A message that starts or continues a task spends against the channel:
     // the caller's own share first (per credential, and per address), then
     // the spend allowance the channel draws on. Reads and cancels do not.
-    const policy = A2A_RUN_METHODS.has(body?.method) ? await this.admitA2ACall(gateway, auth, req, res) : null;
+    // Everything else (reads, cancels, re-attaching) has its own light
+    // per-caller bound, so polling a task never eats the caller's run share.
+    let policy: ChannelPolicy | null = null;
+    if (A2A_RUN_METHODS.has(body?.method)) {
+      policy = await this.admitA2ACall(gateway, auth, req, res);
+    } else {
+      this.refuseA2A(
+        res,
+        await this.gatewayRateLimit.checkA2ALight(gateway, 'read', {
+          endUserId: a2aCallerId(auth),
+          clientHash: HostedChatService.hashClient(trustedClientIp(req as any)),
+        }),
+      );
+    }
 
     const baseUrl =
       this.configService.get<string>('BASE_URL') || `${req.protocol}://${req.get('host')}`;
@@ -517,23 +540,27 @@ export class UnifiedGatewayDelegation {
       endUserId: a2aCallerId(auth),
       clientHash: HostedChatService.hashClient(trustedClientIp(req as any)),
     });
-    if (own.limited) {
-      if (own.retryAfterSeconds) res.setHeader('Retry-After', String(own.retryAfterSeconds));
-      throw new HttpException(
-        {
-          message: own.message ?? 'Too many requests from this caller.',
-          code: own.code ?? 'VISITOR_RATE_LIMITED',
-          errorCode: own.code ?? 'VISITOR_RATE_LIMITED',
-          ...(own.retryAfterSeconds ? { retryAfter: own.retryAfterSeconds } : {}),
-          ...(own.bucket ? { bucket: own.bucket } : {}),
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    this.refuseA2A(res, own);
     if (!this.channelPolicy) return null;
     // Each run is filed under the caller's credential, so the owner can
     // answer that caller's data request (VisitorDataService.forA2ACaller).
     return withA2ACaller(await this.channelPolicy.admit(gateway), gateway.id, a2aCallerId(auth));
+  }
+
+  /** A 429 for an A2A caller over one of its own limits; nothing when it is not. */
+  private refuseA2A(res: Response, own: GatewayRateLimitResult): void {
+    if (!own.limited) return;
+    if (own.retryAfterSeconds) res.setHeader('Retry-After', String(own.retryAfterSeconds));
+    throw new HttpException(
+      {
+        message: own.message ?? 'Too many requests from this caller.',
+        code: own.code ?? 'VISITOR_RATE_LIMITED',
+        errorCode: own.code ?? 'VISITOR_RATE_LIMITED',
+        ...(own.retryAfterSeconds ? { retryAfter: own.retryAfterSeconds } : {}),
+        ...(own.bucket ? { bucket: own.bucket } : {}),
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
   }
 
   private async delegateUtcp(
