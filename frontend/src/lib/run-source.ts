@@ -3,7 +3,7 @@
  * "Started from: OpenCode (OpenAI-compatible)", "Started from: almyty chat".
  *
  * The server stamps `metadata.source` (the surface: `openai_compat`,
- * `anthropic_messages`, `mcp`, `chat_cli`, `a2a`, `web_chat`, a messaging
+ * `anthropic_messages`, `mcp`, `chat_cli`, `acp` (an editor, through the ACP server), `a2a`, `web_chat`, a messaging
  * channel's type) and, for API callers, `metadata.client` (named from the
  * caller's User-Agent). A scheduled or always-on run says so with
  * `metadata.triggerType`; a run a teammate or a parent run started has a
@@ -15,6 +15,7 @@ const SOURCE_LABELS: Record<string, string> = {
   anthropic_messages: 'Anthropic-compatible API',
   mcp: 'MCP',
   chat_cli: 'almyty chat',
+  acp: 'Editor (ACP)',
   a2a: 'A2A',
   web_chat: 'Web chat',
   hosted_chat: 'Web chat',
@@ -51,6 +52,7 @@ const PROTOCOL_SHORT: Record<string, string> = {
   mcp: 'MCP',
   api: 'API',
   a2a: 'A2A',
+  acp: 'ACP',
 }
 
 function sourceLabel(source: string): string {

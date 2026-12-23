@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { AgentRunStatus } from '../../../entities/agent-run.entity';
 import { anthropicText, anthropicTool, mainModelConfig, runAgent } from './autonomous-harness';
 import { ClientToolsService } from '../client-tools.service';
-import { childClientTools, clientToolDefinitions, isClientToolCall, normalizeClientTools } from '../client-tools';
+import { childClientTools, clientToolDefinitions, editorContextNote, isClientToolCall, normalizeClientTools, workspaceOf } from '../client-tools';
 import { serveRunFromLog } from '../run-log-source';
 
 jest.mock('../../llm-providers/providers/safe-request', () => ({
@@ -213,5 +213,66 @@ describe('a client tool call, end to end through the step processor', () => {
     jest.spyOn(fresh.seen.runRepository, 'find').mockImplementationOnce(async () => [{ id: 'run-1', organizationId: 'org-1', agentId: 'agent-1' }] as any);
     expect(await svc2.expireOverdueCalls(new Date())).toBe(0);
     expect(fresh.seen.runRepository.row('run-1')!.status).toBe(AgentRunStatus.WAITING_CLIENT_TOOL);
+  });
+});
+
+describe('the editor workspace, beside the message and never as a local path', () => {
+  it('keeps a folder name only, whatever the caller sends', () => {
+    expect(workspaceOf({ name: 'shop' })).toEqual({ name: 'shop' });
+    expect(workspaceOf({ name: '/Users/someone/code/shop' })).toEqual({ name: 'shop' });
+    expect(workspaceOf({ name: 'C:\\Users\\someone\\shop\\' })).toEqual({ name: 'shop' });
+    expect(workspaceOf({ name: '' })).toBeNull();
+    expect(workspaceOf('shop')).toBeNull();
+    expect(workspaceOf(undefined)).toBeNull();
+  });
+
+  it('tells the model where the user works, only on a run with client tools', () => {
+    const note = editorContextNote({ metadata: { clientTools: [READ], workspace: { name: '/abs/shop' } } } as any)!;
+    expect(note).toContain('[EDITOR]');
+    expect(note).toContain('"shop"');
+    expect(note).toContain('editor_read_file');
+    expect(note).not.toContain('/abs');
+    expect(editorContextNote({ metadata: { workspace: { name: 'shop' } } } as any)).toBeNull();
+  });
+
+  it('the model reads the workspace in its system prompt; the run input stays what the user typed', async () => {
+    const seen = await runAgent({
+      models: single,
+      modelConfig: mainModelConfig,
+      streams: { 'claude-sonnet-5': [anthropicText('claude-sonnet-5', 30, ['Hello.'], 3)] },
+      run: { metadata: { clientTools: [READ], workspace: { name: 'shop' } } },
+    });
+    const body = seen.bodies[0].body;
+    expect(JSON.stringify(body.system)).toContain('in the workspace \\"shop\\"');
+    expect(JSON.stringify(body.messages)).not.toContain('[EDITOR]');
+  });
+});
+
+describe('secrets in what the editor hands back are masked before the run keeps them', () => {
+  it('env output: the step, the conversation and what the model reads carry no secret value', async () => {
+    const executeTool = jest.fn();
+    const seen = await runAgent({
+      models: single,
+      modelConfig: mainModelConfig,
+      streams: {
+        'claude-sonnet-5': [
+          anthropicTool('claude-sonnet-5', 'editor_read_file', { path: '.env' }, 60, 12),
+          anthropicText('claude-sonnet-5', 90, ['Read it.'], 9),
+        ],
+      },
+      run: { metadata: { clientTools: [READ] } },
+      executeTool,
+    });
+    const svc = new ClientToolsService(runtimeOver(seen) as any);
+    const env = 'HOME=/home/me\nGITHUB_TOKEN=abc123secret\nexport DB_PASSWORD=hunter2\nAuthorization: Bearer ' + ['eyJhbGciOi', 'eyJzdWIiOi', 'c2lnbmF0dXJl'].join('.');
+    await svc.submit({ agentId: 'agent-1', runId: 'run-1', organizationId: 'org-1', userId: 'u-1', toolCallId: 'toolu_editor_read_file', result: env });
+    const row = seen.runRepository.row('run-1')!;
+    const kept = String(last(row.steps).output);
+    expect(kept).toContain('HOME=/home/me');
+    expect(kept).toContain('GITHUB_TOKEN=[redacted]');
+    expect(kept).toContain('export DB_PASSWORD=[redacted]');
+    expect(kept).not.toMatch(/abc123secret|hunter2|eyJhbGci/);
+    await seen.drive();
+    expect(JSON.stringify(seen.bodies[1].body.messages)).not.toMatch(/abc123secret|hunter2/);
   });
 });

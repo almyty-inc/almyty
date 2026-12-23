@@ -61,9 +61,11 @@ describe('editor tools: the run reads and changes local files through the editor
     await prompt(client);
     const [, input, , extras] = calls.startRun[0];
     expect(extras.clientTools.map((t: any) => t.name)).toEqual(['editor_read_file', 'editor_write_file', 'editor_run_command']);
-    // The model hears once where the user works.
-    expect(input).toContain(WS);
-    expect(input).toContain('Fix the bug');
+    // The input is what the user typed; the workspace goes beside it, by
+    // its folder's name, never the local path.
+    expect(input).toBe('Fix the bug');
+    expect(extras.workspace).toEqual({ name: 'project' });
+    expect(JSON.stringify(calls.startRun[0])).not.toContain(WS);
     expect(client.violations).toEqual([]);
   });
 
@@ -114,10 +116,13 @@ describe('editor tools: the run reads and changes local files through the editor
     expect(toolCalls).toHaveLength(1);
     expect(toolCalls[0]).toMatchObject({ toolCallId: 'c1', kind: 'read' });
     // The call the run announced is updated with what it reads.
+    // The call the run announced is updated with what it reads, its status
+    // moving forward only: pending, in_progress, completed.
     expect(client.updates(sessionId)).toContainEqual(
-      expect.objectContaining({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', title: 'Read src/app.ts', kind: 'read', status: 'pending', rawInput: { path: 'src/app.ts' } }),
+      expect.objectContaining({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', title: 'Read src/app.ts', kind: 'read', rawInput: { path: 'src/app.ts' } }),
     );
-    expect(client.updates(sessionId)).toContainEqual(expect.objectContaining({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' }));
+    const statuses = client.updates(sessionId).filter((u) => u.toolCallId === 'c1' && u.status).map((u) => u.status);
+    expect(statuses).toEqual(['pending', 'in_progress', 'completed']);
     // Reads never ask.
     expect(client.requests.some((r) => r.method === 'session/request_permission')).toBe(false);
     expect(reply.result).toEqual({ stopReason: 'end_turn' });
@@ -133,7 +138,9 @@ describe('editor tools: the run reads and changes local files through the editor
     const { sessionId } = await prompt(client);
 
     const ask = client.requests.find((r) => r.method === 'session/request_permission')!;
-    expect(ask.params.toolCall).toMatchObject({ toolCallId: 'c1', kind: 'edit', status: 'pending' });
+    expect(ask.params.toolCall).toMatchObject({ toolCallId: 'c1', kind: 'edit' });
+    // The prompt never moves the call's status (it stays pending until allowed).
+    expect(ask.params.toolCall.status).toBeUndefined();
     expect(ask.params.toolCall.content).toEqual([
       { type: 'diff', path: `${WS}/src/app.ts`, oldText: 'export const x = 1;\n', newText: 'export const x = 2;\n' },
     ]);

@@ -25,9 +25,22 @@ export type HideValues = (values: any[]) => Promise<any[]>;
 
 const HIDDEN = '[hidden]';
 
-/** Secrets inside free text: tokens in headers, key=value pairs, JWTs, provider token prefixes. */
+/** An environment variable name that says it holds a secret. */
+const SECRET_ENV_NAME = /TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASS\b|AUTH|CREDENTIAL|COOKIE|SESSION|PRIVATE/i;
+/** One `NAME=value` line (`env`, a .env file, `export NAME=value`). */
+const ENV_LINE = /^([ \t]*(?:export\s+|declare\s+-x\s+)?)([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|\S*)/gm;
+
+/**
+ * Secrets inside free text: env lines named like a secret (`GITHUB_TOKEN=...`),
+ * tokens in headers, key=value pairs, JWTs, provider token prefixes.
+ * Mirrored by packages/acp-server/src/secrets.ts, which redacts editor
+ * tool results before they leave the user's machine.
+ */
 export function maskSecretText(text: string): string {
   return text
+    .replace(ENV_LINE, (line, lead: string, name: string, value: string) =>
+      SECRET_ENV_NAME.test(name) && value.trim() ? `${lead}${name}=[redacted]` : line,
+    )
     .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
     .replace(/\b(token|access_token|refresh_token|api[_-]?key|password|passwd|secret|client_secret|authorization)(["']?\s*[:=]\s*["']?)[^\s"',;}]+/gi, '$1$2[redacted]')
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[redacted]')
