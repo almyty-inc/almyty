@@ -52,10 +52,5 @@
     "n8n-workflow": "^3.5.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.1"
-  },
-  "overrides": {
-    "axios": "^1.22.0",
-    "semver@^7": "^7.8.6",
-    "semver@^6": "^6.3.2"
   }
 }
