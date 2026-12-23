@@ -1,5 +1,17 @@
 # @almyty/chat
 
+## 1.6.0
+
+### Minor Changes
+
+- e4b320a: Run as a channel's terminal app when built with one baked in: talk to that agent as a visitor through its public chat, with no login. Render italic, links, strikethrough, quotes and rules in answers.
+
+### Patch Changes
+
+- 683f027: Runs started from almyty chat record where they came from: every request sends `x-almyty-source: chat_cli` and an `almyty-chat/<version>` User-Agent, so the agent's run page says "Started from: almyty chat".
+- 05331c3: almyty chat shows which model is working: an explorer's start and end get a line ("Explorer 1 (kimi-k3.1-pro) started", "... done"), each of its tool calls names it, and the footer lists the team beside the main model.
+- @almyty/client@1.6.0
+
 ## 1.5.18
 
 ### Patch Changes
