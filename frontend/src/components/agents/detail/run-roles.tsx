@@ -419,6 +419,26 @@ function splitAnswerCheck(run: AgentRun, own: Record<string, RoleCost>, provider
   return out
 }
 
+/**
+ * The models each role's steps ran on, by role key: the Main row of "Cost
+ * by role" named no model while every checker row did (run f818950d), as
+ * the run's cost line for a role does not carry one.
+ */
+export function roleModels(run: Pick<AgentRun, 'steps'>): Record<string, string> {
+  const seen: Record<string, string[]> = {}
+  for (const step of Array.isArray(run.steps) ? run.steps : []) {
+    const key = step?.role?.key
+    const model = key ? stepModel(step) : undefined
+    if (!key || !model) continue
+    const list = (seen[key] ??= [])
+    if (!list.includes(model)) list.push(model)
+  }
+  return Object.fromEntries(Object.entries(seen).map(([key, models]) => [key, models.join(', ')]))
+}
+
+/** Columns a phone leaves out so Role, Calls and Cost fit without scrolling (run f818950d hid Cost off screen). */
+const WIDE_ONLY = 'hidden sm:table-cell'
+
 /** The role column, pinned while the rest of the row scrolls on a narrow screen; long names wrap. */
 const ROLE_CELL = 'sticky left-0 z-10 max-w-[45vw] sm:max-w-none'
 
@@ -438,6 +458,7 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
   // A purpose that only repeats the name is not shown; with none left, neither is the column.
   const purposes = rows.map(([key, line]) => purposeBesideName(line?.purpose ?? '', line?.name || key))
   const showPurpose = purposes.some(Boolean)
+  const models = roleModels(run)
   return (
     <div data-testid="role-costs" className="min-w-0 max-w-full">
       <h4 className="mb-2 text-sm font-medium">
@@ -454,25 +475,29 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
           <thead className="text-muted-foreground">
             <tr className="border-b">
               <th className={cn('px-2 py-1.5 text-left font-medium', ROLE_CELL, 'bg-card')}>Role</th>
-              {showPurpose && <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">Purpose</th>}
+              {showPurpose && <th className={cn('whitespace-nowrap px-2 py-1.5 text-left font-medium', WIDE_ONLY)}>Purpose</th>}
               <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Calls</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Tokens</th>
+              <th className={cn('whitespace-nowrap px-2 py-1.5 text-right font-medium', WIDE_ONLY)}>Tokens</th>
               <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Cost</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(([key, line], i) => (
+            {rows.map(([key, line], i) => {
+              // A checker line names its model; any other role, the model its steps ran on.
+              const model = line?.model || models[key]
+              return (
               <tr key={key} className="border-b last:border-0" data-testid={`role-cost-${key}`}>
                 <td className={cn('px-2 py-1.5 font-medium', ROLE_CELL, 'bg-card')}>
                   {line?.name || key}
-                  {line?.model && <span className="block font-mono font-normal text-muted-foreground sm:ml-1.5 sm:inline" data-testid="role-cost-model">{line.model}</span>}
+                  {model && <span className="block font-mono font-normal text-muted-foreground sm:ml-1.5 sm:inline" data-testid="role-cost-model">{model}</span>}
                 </td>
-                {showPurpose && <td className="whitespace-nowrap px-2 py-1.5">{purposes[i]}</td>}
+                {showPurpose && <td className={cn('whitespace-nowrap px-2 py-1.5', WIDE_ONLY)}>{purposes[i]}</td>}
                 <td className="whitespace-nowrap px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
-                <td className="whitespace-nowrap px-2 py-1.5 text-right">{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
+                <td className={cn('whitespace-nowrap px-2 py-1.5 text-right', WIDE_ONLY)}>{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
                 <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono" title={costsTitle(line?.costs, line?.cost)}>{formatCosts(line?.costs, line?.cost)}</td>
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
       </div>

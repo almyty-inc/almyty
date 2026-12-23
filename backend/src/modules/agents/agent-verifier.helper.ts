@@ -13,7 +13,7 @@ import { strongestFirst, type FailureKind } from './checker-guards';
 import { itemsOutsideWindow } from './window-check';
 import { selfContradictions } from './answer-contradiction';
 import { answerCodeFindings, CODE_CHECKER, type WholeToolResult } from './answer-checks';
-import { disputesAnswer, noteAsCorrection, verifiedRule, verifyCheckerFinding, verifyCorrection } from './checker-findings';
+import { disputesAnswer, noteAsCorrection, unreadSource, verifiedRule, verifyCheckerFinding, verifyCorrection } from './checker-findings';
 import { screenNotes } from './checker-notes';
 import { isOutOfCredits, withNoCreditsReason } from '../llm-providers/model-errors';
 import { LLM_CALL_CEILING_MS } from '../llm-providers/call-timeout';
@@ -41,6 +41,12 @@ export interface VerifyFailure {
   /** The item the failure is about ("dotenv", "#67427", a title) and its field ("status", "publication date"). */
   item?: string;
   field?: string;
+  /**
+   * For a checker's finding the code verified, the checker's own words
+   * ("Switzerland is not among them"): `rule` is the code's template, this
+   * says why. The run view leads with it.
+   */
+  reason?: string;
 }
 
 /**
@@ -62,6 +68,12 @@ export interface CheckerNote {
   disputes?: boolean;
   /** The code showed the note right (checker-notes.ts). A note it showed wrong is not kept. */
   checked?: boolean;
+  /**
+   * What the checker says the answer was written without reading ("KB-150",
+   * "the full article"), when the run's tool calls do not show it opened
+   * (unreadSource). The run view shows the check as a possible issue.
+   */
+  unread?: string;
 }
 
 /**
@@ -182,13 +194,25 @@ const FAILED_STATUSES = new Set(['fail', 'failed', 'failure', 'wrong', 'incorrec
  * code: the claim it quotes gives the wrong value and the evidence it cites
  * is in the request, the tool results or the run's date. Null otherwise.
  */
+/** A note marked with the source it says the answer was written without reading, when it says so. */
+function withUnread(note: CheckerNote, evidence: string): CheckerNote {
+  const unread = unreadSource(note.text, evidence);
+  return unread ? { ...note, unread } : note;
+}
+
+/** A checker's own words for a finding, kept beside the code's template (VerifyFailure.reason). */
+function ownWords(text: string): { reason?: string } {
+  const said = oneLine(String(text ?? ''), 400).trim();
+  return said ? { reason: said } : {};
+}
+
 function ownCorrection(rule: string, claim: string | undefined, cited: string, answer: string, evidence: string, now: Date): Omit<VerifyFailure, 'checker'> | null {
   const check = claim ? verifyCorrection(claim, cited, rule, answer, evidence, now) : null;
   if (check?.verified && check.finding) {
-    return { rule: verifiedRule(check.finding), evidence: cited, claim, kind: 'evidence', field: check.finding.field };
+    return { rule: verifiedRule(check.finding), evidence: cited, claim, kind: 'evidence', field: check.finding.field, ...ownWords(rule) };
   }
   const note = noteAsCorrection(rule, answer, evidence, now, cited);
-  return note ? { rule: verifiedRule(note.finding), evidence: note.evidence, claim: note.claim, kind: 'evidence', field: note.finding.field } : null;
+  return note ? { rule: verifiedRule(note.finding), evidence: note.evidence, claim: note.claim, kind: 'evidence', field: note.finding.field, ...ownWords(rule) } : null;
 }
 /**
  * The checker's reply, as a JSON schema for providers that take one
@@ -553,7 +577,8 @@ export class AgentVerifierHelper {
       ...(merged.unavailable ? { unavailable: true } : {}),
       policy,
       failures: merged.failures,
-      notes: screened.notes,
+      // A note that says the answer was written without reading its source is marked with it (unreadSource).
+      notes: evidence ? screened.notes.map((n) => withUnread(n, evidence)) : screened.notes,
       ...(screened.hidden.length ? { hiddenNotes: screened.hidden } : {}),
       passedRules: merged.passedRules,
       checkers: checkerResults.map((r) => {
@@ -861,6 +886,7 @@ export class AgentVerifierHelper {
             kind: 'evidence',
             ...(found.item ? { item: found.item } : {}),
             field: found.field,
+            ...ownWords(rule),
           });
         } else {
           notes.push({ checker, text: rule, ...(claim ? { claim } : {}), ...(evidenceText.trim() ? { evidence: evidenceText.trim() } : {}), why: check.why, disputes: true });
@@ -890,6 +916,7 @@ export class AgentVerifierHelper {
             claim: corrected.claim,
             kind: 'evidence',
             field: corrected.finding.field,
+            ...ownWords(text),
           });
           continue;
         }

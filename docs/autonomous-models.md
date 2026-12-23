@@ -345,8 +345,14 @@ results (and the articles they hold), or the date the run's models were
 told. A refund past its window is day arithmetic over a delivery date in
 the request and today's date, neither of them a tool result. Evidence is
 compared loosely (case, whitespace and markdown aside; a date matches in
-any of the usual spellings). A note that states such a correction and
-quotes one of those sources counts the same way.
+any of the usual spellings; a quote the checker wraps in a source label,
+quote marks or a "(KB-150)" after it is read without them). A correction
+may name only the right value ("The answer to (2) must be No: ..."): the
+item it names must then say the other of Yes and No. "The reply must
+tell her it costs £25, not that it is free" corrects a line that says
+"at no cost" too. A note that states such a correction and quotes one of
+those sources counts the same way, and fails that checker even when its
+own verdict said pass.
 
 **An answer that contradicts itself.** An answer that answers the same
 question both Yes and No ("(1) Full refund: Yes" and, after a "Revised
@@ -360,7 +366,11 @@ confirm. Notes are shown on the run's `verify` step under "Checker
 notes" and nowhere else: never on the answer, never in a visitor
 channel. They do not change the verdict, but a check that passed while
 a checker's note says the answer is wrong is shown amber ("Possible
-issue — check the notes"), not green. In six rounds of runs on staging
+issue — check the notes"), not green. So is one where a checker says
+the answer was written without reading its source ("relied on the KB-150
+search excerpt without reading the full article") and the run's tool
+calls do not show that source opened: the run view names what was not
+read and which checkers said so. In six rounds of runs on staging
 the platform's own checks were right every time, and a checker's rule
 and selection judgements were not; this is why only the first two kinds
 decide.
