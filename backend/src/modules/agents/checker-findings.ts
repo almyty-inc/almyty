@@ -724,15 +724,17 @@ const SOURCE_KEYS = ['source', 'id', 'sourceId', 'doc', 'document', 'kb', 'artic
 /** A JSON key a checker's evidence string starts with, the way models leak it: `excerpt":"`, `"excerpt": "`. */
 const LEAKED_KEY = new RegExp(`^"?(${[...QUOTE_KEYS, ...SOURCE_KEYS].join('|')})"?\\s*:\\s*`, 'i');
 /** A source id in front of a quote: "KB-150", "FAQ-12", "DOC_7-3". */
-const LEADING_SOURCE_ID = /^([A-Z][A-Z0-9_]*-\d+[A-Za-z0-9]*)(?=\s*[:"“,—–-]|\s*$)[\s:,—–-]*/;
+const LEADING_SOURCE_ID = /^([A-Z][A-Z0-9_]*-\d+(?:[A-Za-z][A-Za-z0-9]*)?)(?=\s*[:"“,—–-]|\s*$)[\s:,—–-]*/;
+
+const EDGE = new Set([...' \t\n\r{}[],"“”\'‘’']);
 
 function tidyQuote(text: string): string {
-  return text
-    .replace(/\\"/g, '"')
-    .replace(/^[\s{[,"“”'‘’]+/, '')
-    .replace(/[\s}\],"“”'‘’]+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const s = text.replace(/\\"/g, '"');
+  let start = 0;
+  let end = s.length;
+  while (start < end && EDGE.has(s[start])) start++;
+  while (end > start && EDGE.has(s[end - 1])) end--;
+  return s.slice(start, end).replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -785,10 +787,11 @@ export function splitEvidence(raw: unknown): { quote: string; source?: string } 
     }
   }
   // The way a checker quotes: "the passage" (KB-150).
-  const tail = /^([\s\S]*?)\s*\(([A-Z][A-Z0-9_]*-\d+[A-Za-z0-9]*)\)\s*$/.exec(s);
-  if (tail && tail[1].trim()) {
-    s = tail[1];
-    source = source ?? tail[2];
+  const open = s.lastIndexOf('(');
+  const tail = open > 0 ? /^\(([A-Z][A-Z0-9_]*-\d+(?:[A-Za-z][A-Za-z0-9]*)?)\)\s*$/.exec(s.slice(open)) : null;
+  if (tail && s.slice(0, open).trim()) {
+    s = s.slice(0, open).trimEnd();
+    source = source ?? tail[1];
   }
   return { quote: tidyQuote(s), ...(source ? { source } : {}) };
 }
