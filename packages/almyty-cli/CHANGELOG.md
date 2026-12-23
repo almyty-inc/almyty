@@ -1,5 +1,27 @@
 # @almyty/cli
 
+## 1.6.0
+
+### Patch Changes
+
+- Updated dependencies [0b20bf5]
+- Updated dependencies [ff2c9ff]
+- Updated dependencies [bab5852]
+- Updated dependencies [683f027]
+- Updated dependencies [05331c3]
+- Updated dependencies [c127a5b]
+- Updated dependencies [215b490]
+- Updated dependencies [e4b320a]
+  - @almyty/acp-server@1.6.0
+  - @almyty/chat@1.6.0
+  - @almyty/mcp-server@1.6.0
+  - @almyty/skills@1.6.0
+  - @almyty/agents@1.6.0
+  - @almyty/auth@1.6.0
+  - @almyty/credentials@1.6.0
+  - @almyty/models@1.6.0
+  - @almyty/runner@1.6.0
+
 ## 1.5.18
 
 ### Patch Changes
