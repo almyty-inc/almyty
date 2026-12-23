@@ -208,14 +208,19 @@ export function rateLimitFor(limits: VisitorLimits, type: ChannelType | string =
     ...(perIp > 0 ? { perIpPerHour: perIp } : {}),
   };
 
-  // The web chat and the widget know their visitor and enforce the share
-  // per visitor only. Messaging channels enforce it per platform sender as
-  // well, but their webhook ingress also keeps a surface ceiling: a public
-  // Slack or Telegram channel is the customer's model keys on the open
-  // internet, and the ceiling is the spend bound while the sender is still
-  // unverified. A2A callers are machines holding a key, so they get the
-  // surface ceiling too.
-  if (type !== ChannelType.WEB && type !== ChannelType.WIDGET && type !== ChannelType.TUI) {
+  // The web chat, the widget and A2A know their caller and enforce the
+  // share per caller only: per visitor, or per A2A credential, and per
+  // address, each with its own burst (gateway-rate-limit.service.ts). An
+  // A2A caller is a machine holding a key the operator issued, so one
+  // caller cannot use up another's share, and the channel's spend cap is
+  // the bound on the whole. A shared surface ceiling here capped the
+  // channel at a couple of requests a minute for every caller together.
+  // Messaging channels enforce the share per platform sender as well, but
+  // their webhook ingress also keeps a surface ceiling: a public Slack or
+  // Telegram channel is the customer's model keys on the open internet,
+  // and the ceiling is the spend bound while the sender is still
+  // unverified.
+  if (type !== ChannelType.WEB && type !== ChannelType.WIDGET && type !== ChannelType.TUI && type !== ChannelType.A2A) {
     const perHour = Math.max(perUser, perIp);
     return {
       enabled: true,
