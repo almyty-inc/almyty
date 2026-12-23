@@ -51,7 +51,7 @@ describe('McpController', () => {
       organizationId: 'org-a',
       userId: 'user-a',
       gateway: { type: 'mcp' },
-      auth: { isValid: true, userId: 'user-a', scopes: ['mcp:*'], metadata: { authMethod: 'oauth2' } },
+      auth: { isValid: true, userId: 'user-a', scopes: ['mcp:*'], metadata: { authMethod: 'oauth2', clientId: 'client-cc' } },
     };
 
     it("answers with the chosen organization's management tools, not the org tool surface", async () => {
@@ -64,6 +64,8 @@ describe('McpController', () => {
         'org-a',
         'user-a',
         expect.anything(),
+        // The token's OAuth client, so a run it starts names it.
+        { oauthClientId: 'client-cc' },
       );
       expect(mcpService.handleJsonRpcMessage).not.toHaveBeenCalled();
       expect(res.statusCode).toBe(200);

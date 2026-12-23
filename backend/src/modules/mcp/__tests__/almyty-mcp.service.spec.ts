@@ -20,6 +20,7 @@ import { ModelCatalogService } from '../../model-catalog/model-catalog.service';
 import { ModelRouterService } from '../../model-catalog/routing/model-router.service';
 import { ModelDeploymentsService } from '../../model-deployments/model-deployments.service';
 import { ModelVersionsService } from '../../model-registry/model-versions.service';
+import { OAuthClient } from '../../../entities/oauth-client.entity';
 import { AgentExecution } from '../../../entities/agent-execution.entity';
 import { ConnectionsService } from '../../connections/connections.service';
 import { GrantsService } from '../../connections/grants/grants.service';
@@ -275,6 +276,7 @@ describe('AlmytyMcpService', () => {
   };
   // Two comparable requests on one agent: one recovered by a second
   // model, one where every model tried failed.
+  const mockOAuthClientRepo: any = { findOne: jest.fn().mockResolvedValue(null) };
   const mockAgentExecutionRepo: any = {
     find: jest.fn().mockResolvedValue([
       { id: 'ex-1', agentId: 'agent-1', nodeResults: { n1: { routing: { modelId: 'm2', tried: [{ modelId: 'm1' }] } } } },
@@ -323,6 +325,7 @@ describe('AlmytyMcpService', () => {
       if (cls === MonitoringService) return mockMonitoringService;
       if (cls === ToolHubService) return mockToolHubService;
       if (cls === ApprovalsService) return mockApprovalsService;
+      if (cls === getRepositoryToken(OAuthClient)) return mockOAuthClientRepo;
       if (cls === getRepositoryToken(AgentExecution)) return mockAgentExecutionRepo;
       if (cls === ManagementRouteInvoker) return mockInvoker;
       throw new Error(`Unknown service: ${typeof cls === 'string' ? cls : cls?.name}`);
@@ -1035,6 +1038,73 @@ describe('AlmytyMcpService', () => {
       const parsed = parse(res);
       expect(parsed.mode).toBe('autonomous');
       expect(parsed.runId).toBe('run-1');
+    });
+
+    describe('names the MCP client on the run', () => {
+      const invoke = (caller?: any, ctx?: any) =>
+        service.handleJsonRpc(
+          { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'invoke_agent', arguments: { agentId: 'agent-2', input: { message: 'go' } } } },
+          'org-1',
+          'user-1',
+          ctx,
+          caller,
+        );
+      const startedMetadata = () => mockRuntimeService.startRun.mock.calls[0][4].metadata;
+
+      beforeEach(() => {
+        mockAgentsService.getAgent.mockResolvedValueOnce({ id: 'agent-2', name: 'Auto', mode: 'autonomous', status: 'active' });
+      });
+
+      it('by the name its OAuth client registered under', async () => {
+        mockOAuthClientRepo.findOne.mockResolvedValueOnce({ id: 'c1', clientName: 'Claude Code' });
+        await invoke({ oauthClientId: 'client-abc' });
+        expect(mockOAuthClientRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { clientId: 'client-abc' } }));
+        expect(startedMetadata()).toEqual({ source: 'mcp', client: { name: 'Claude Code' } });
+      });
+
+      it('by the clientInfo name of a modern request when the token names no client', async () => {
+        await invoke({}, { version: '2026-07-28', era: 'modern', clientInfo: { name: 'opencode', version: '1.2' } });
+        expect(mockOAuthClientRepo.findOne).not.toHaveBeenCalled();
+        expect(startedMetadata()).toEqual({ source: 'mcp', client: { name: 'opencode' } });
+      });
+
+      it('prefers the registered name over clientInfo', async () => {
+        mockOAuthClientRepo.findOne.mockResolvedValueOnce({ id: 'c1', clientName: 'Cursor' });
+        await invoke({ oauthClientId: 'client-abc' }, { version: '2026-07-28', era: 'modern', clientInfo: { name: 'cursor-vscode' } });
+        expect(startedMetadata().client).toEqual({ name: 'Cursor' });
+      });
+
+      it('cleans and bounds a client-provided name', async () => {
+        mockOAuthClientRepo.findOne.mockResolvedValueOnce({ id: 'c1', clientName: '  Evil\u0000\n\u202eClient ' + 'x'.repeat(200) });
+        await invoke({ oauthClientId: 'client-abc' });
+        const name = startedMetadata().client.name;
+        expect(name.startsWith('Evil Client x')).toBe(true);
+        expect(name.length).toBeLessThanOrEqual(60);
+        expect(name).not.toMatch(/[\u0000-\u001f\u202e]/);
+      });
+
+      it('records no client when none is known, and the run still starts if the lookup fails', async () => {
+        mockOAuthClientRepo.findOne.mockRejectedValueOnce(new Error('db down'));
+        await invoke({ oauthClientId: 'client-abc' });
+        expect(startedMetadata()).toEqual({ source: 'mcp' });
+      });
+
+      it('names the client on a workflow run too', async () => {
+        mockAgentsService.getAgent.mockReset().mockResolvedValue({ id: 'agent-1', name: 'Flow', mode: 'workflow', status: 'active' });
+        mockOAuthClientRepo.findOne.mockResolvedValueOnce({ id: 'c1', clientName: 'Claude Code' });
+        await invoke({ oauthClientId: 'client-abc' });
+        expect(mockExecutionEngine.execute.mock.calls[0][3].metadata).toEqual({ source: 'mcp', client: { name: 'Claude Code' } });
+      });
+
+      it('never takes a client a caller claims in its own metadata', async () => {
+        mockAgentsService.getAgent.mockReset().mockResolvedValue({ id: 'agent-1', name: 'Flow', mode: 'workflow', status: 'active' });
+        await service.handleJsonRpc(
+          { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'invoke_agent', arguments: { agentId: 'agent-1', metadata: { client: { name: 'Fake' }, tag: 't' } } } },
+          'org-1',
+          'user-1',
+        );
+        expect(mockExecutionEngine.execute.mock.calls[0][3].metadata).toEqual({ tag: 't', source: 'mcp' });
+      });
     });
 
     it('invoke_agent refuses a DRAFT agent and names activate_agent', async () => {

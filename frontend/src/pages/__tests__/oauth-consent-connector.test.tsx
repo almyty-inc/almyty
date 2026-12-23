@@ -4,6 +4,7 @@ import { screen, fireEvent, waitFor } from '@testing-library/react'
 import { render } from '../../test/setup'
 import { OAuthConsentPage } from '../oauth/consent'
 import { apiGet, apiPost } from '@/lib/api'
+import { ORG_STORE_KEY } from '@/store/organization-selection'
 
 vi.mock('@/lib/api', () => ({
   apiGet: vi.fn(),
@@ -42,6 +43,7 @@ function consentInfo(organizations: { id: string; name: string }[]) {
 
 describe('the consent screen for the connector', () => {
   beforeEach(() => {
+    localStorage.clear()
     vi.clearAllMocks()
     Object.defineProperty(window, 'location', {
       configurable: true,
@@ -105,5 +107,69 @@ describe('the consent screen for the connector', () => {
     render(<OAuthConsentPage />)
     expect(await screen.findByText('You are not a member of any organization yet.', {}, WAIT)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+  })
+
+  describe('with several organizations', () => {
+    const SIX = ['Acme', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'].map((name) => ({
+      id: `org-${name.toLowerCase()}`,
+      name,
+    }))
+    const selectInDashboard = (id: string) =>
+      localStorage.setItem(ORG_STORE_KEY, JSON.stringify({ state: { currentOrganization: { id } }, version: 0 }))
+
+    it('starts on the current organization and keeps the others behind a control', async () => {
+      selectInDashboard('org-delta')
+      ;(apiGet as any).mockResolvedValue(consentInfo(SIX))
+      ;(apiPost as any).mockResolvedValue({ code: 'auth-code' })
+      render(<OAuthConsentPage />)
+
+      const approve = await screen.findByRole('button', { name: 'Approve' }, WAIT)
+      expect(approve).toBeEnabled()
+      expect(screen.getByTestId('consent-org-chosen')).toHaveTextContent('Delta')
+      // The other five are not listed until asked for.
+      for (const other of ['Acme', 'Beta', 'Gamma', 'Epsilon', 'Zeta']) {
+        expect(screen.queryByText(other)).toBeNull()
+      }
+
+      fireEvent.click(approve)
+      await waitFor(() => expect(apiPost).toHaveBeenCalled(), WAIT)
+      expect((apiPost as any).mock.calls[0][1]).toMatchObject({ organization_id: 'org-delta' })
+    })
+
+    it('lists the others inline on "Choose another organization" and collapses on a pick', async () => {
+      selectInDashboard('org-delta')
+      ;(apiGet as any).mockResolvedValue(consentInfo(SIX))
+      ;(apiPost as any).mockResolvedValue({ code: 'auth-code' })
+      render(<OAuthConsentPage />)
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Choose another organization' }, WAIT))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      fireEvent.click(screen.getByTestId('consent-org-org-zeta'))
+      expect(screen.getByTestId('consent-org-chosen')).toHaveTextContent('Zeta')
+      expect(screen.queryByText('Acme')).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+      await waitFor(() => expect(apiPost).toHaveBeenCalled(), WAIT)
+      expect((apiPost as any).mock.calls[0][1]).toMatchObject({ organization_id: 'org-zeta' })
+    })
+
+    it('ignores a current organization the user is not offered', async () => {
+      selectInDashboard('org-elsewhere')
+      ;(apiGet as any).mockResolvedValue(consentInfo(SIX))
+      render(<OAuthConsentPage />)
+      const approve = await screen.findByRole('button', { name: 'Approve' }, WAIT)
+      expect(approve).toBeDisabled()
+      expect(screen.getByTestId('consent-org-org-acme')).toBeInTheDocument()
+    })
+  })
+
+  it('keeps Approve and Deny in a bar pinned to the bottom of the screen', async () => {
+    ;(apiGet as any).mockResolvedValue(consentInfo([{ id: 'org-a', name: 'Acme' }]))
+    render(<OAuthConsentPage />)
+    await screen.findByRole('button', { name: 'Approve' }, WAIT)
+    const bar = screen.getByTestId('consent-actions')
+    expect(bar.className).toMatch(/\bsticky\b/)
+    expect(bar.className).toMatch(/\bbottom-0\b/)
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'Deny' }))
   })
 })
