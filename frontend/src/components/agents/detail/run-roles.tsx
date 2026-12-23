@@ -111,12 +111,30 @@ export function stepSummary(step: AgentRunStep): string | null {
     case 'extract_context':
       return out.brief ? `Brief: ${truncate(out.brief)}` : 'Wrote the brief'
     case 'teammate_call': {
-      const who = typeof input.teammate === 'string' ? input.teammate : 'a teammate'
-      return `Handed work to ${who}${out.preview ? ` — ${truncate(out.preview)}` : ''}`
+      // The name set on the page ("Security reviewer (DeepSeek)"), not the role's key.
+      const named = [input.teammateName, step.role?.name].find((v) => typeof v === 'string' && v.trim())
+      const who = named ?? (typeof input.teammate === 'string' ? input.teammate : 'a teammate')
+      return `Handed work to ${who}${out.preview && !out.answer ? ` — ${truncate(out.preview)}` : ''}`
     }
     default:
       return null
   }
+}
+
+/**
+ * A teammate's tool id (`ask_teammate_1`) to the name set on the page, from
+ * the run's cost lines: the engine offers a teammate as `ask_<key>` and
+ * keeps its name on `roleCosts[key]`. For steps recorded before the call
+ * carried its own label.
+ */
+export function teammateToolLabels(run: Pick<AgentRun, 'metadata'>): Record<string, string> {
+  const roleCosts = run.metadata?.roleCosts
+  const out: Record<string, string> = {}
+  if (!roleCosts || typeof roleCosts !== 'object') return out
+  for (const [key, line] of Object.entries(roleCosts as Record<string, RoleCost>)) {
+    if (line?.purpose === 'teammate' && typeof line.name === 'string' && line.name.trim()) out[`ask_${key}`] = line.name
+  }
+  return out
 }
 
 /** The specialist a step handed work to: another agent of the organization, and the run it started for it. */

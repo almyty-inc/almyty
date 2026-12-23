@@ -96,7 +96,7 @@ export function plainText(text: string): string {
 }
 
 /** What the model answered on a step, in words: its reply, the tools it called, or what it is waiting for. */
-export function modelCallReply(step: Step): string | null {
+export function modelCallReply(step: Step, toolLabels: Record<string, string> = {}): string | null {
   if (typeof step.output === 'string') return step.output.trim() ? plainText(step.output) : null
   const out = obj(step.output)
   if (typeof out.content === 'string' && out.content.trim()) {
@@ -104,7 +104,10 @@ export function modelCallReply(step: Step): string | null {
     return out.content.length >= REPLY_RECORDED_CHARS ? `${text}…` : text
   }
   if (Array.isArray(out.toolCalls) && out.toolCalls.length) {
-    const names = out.toolCalls.map((t: any) => t?.name).filter((n: unknown) => typeof n === 'string' && n)
+    // A teammate by the name set on the page, not its tool id.
+    const names = out.toolCalls
+      .map((t: any) => (typeof t?.label === 'string' && t.label ? t.label : typeof t?.name === 'string' ? toolLabels[t.name] ?? t.name : null))
+      .filter((n: unknown) => typeof n === 'string' && n)
     return names.length ? `Called ${names.join(', ')}` : `Called ${pluralized(out.toolCalls.length, 'tool')}`
   }
   switch (out.status) {
@@ -271,6 +274,36 @@ export function RawStepData({ input, output, testId }: { input?: unknown; output
 }
 
 /**
+ * What the lead sent a teammate and what came back, each folded to its
+ * first lines until "Show all". Steps recorded before the whole texts were
+ * kept carry only the answer's first 200 characters, shown as they are.
+ */
+export function TeammateExchange({ step, index }: { step: Step; index: number }) {
+  if (step.type !== 'teammate_call') return null
+  const input = obj(step.input)
+  const out = obj(step.output)
+  const request = typeof input.request === 'string' && input.request.trim() ? input.request : null
+  const answer = typeof out.answer === 'string' && out.answer.trim() ? out.answer : null
+  if (!request && !answer) return null
+  return (
+    <div className="space-y-1.5 pt-0.5" data-testid={`run-step-${index}-teammate`}>
+      {request && (
+        <div>
+          <div className="text-xs font-medium text-muted-foreground">Asked</div>
+          <ExpandableText text={request} testId={`run-step-${index}-teammate-request`} />
+        </div>
+      )}
+      {answer && (
+        <div>
+          <div className="text-xs font-medium text-muted-foreground">Answered</div>
+          <ExpandableText text={answer} testId={`run-step-${index}-teammate-answer`} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
  * The body of an autonomous run's step, by type: memory lookups and saves,
  * model calls and tool calls each in their own words; any other step its
  * input as label and value and its output as text.
@@ -280,12 +313,15 @@ export function StepBody({
   index,
   agentId,
   hideOutput = false,
+  toolLabels,
 }: {
   step: Step
   index: number
   agentId?: string
   /** The output is shown another way (a machine that could not start). */
   hideOutput?: boolean
+  /** Names to show for tool ids (a teammate's `ask_teammate_1`): teammateToolLabels. */
+  toolLabels?: Record<string, string>
 }) {
   const id = `run-step-${index}`
   switch (step.type) {
@@ -316,7 +352,7 @@ export function StepBody({
     }
     case 'llm_call': {
       const context = modelCallContext(step)
-      const reply = hideOutput ? null : modelCallReply(step)
+      const reply = hideOutput ? null : modelCallReply(step, toolLabels)
       return (
         <>
           {context && <div className="text-xs text-muted-foreground" data-testid={`${id}-context`}>{context}</div>}
