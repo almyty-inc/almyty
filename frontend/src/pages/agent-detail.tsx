@@ -44,7 +44,7 @@ import { PromotedSkillsTab } from '@/components/agents/detail/promoted-skills-ta
 import { ConstraintsTab } from '@/components/agents/detail/constraints-tab'
 import { RunPanel } from '@/components/agents/detail/run-panel'
 import { getApiErrorMessage, isNotFoundError } from '@/lib/api-error'
-import { runsListPollInterval } from '@/lib/agent-run'
+import { agentStatsPollInterval, runStatsBehind, runsListPollInterval } from '@/lib/agent-run'
 
 export function AgentDetailPage() {
   useEffect(() => {
@@ -79,8 +79,8 @@ export function AgentDetailPage() {
     enabled: !!id,
     // Asking again for an agent that is not there gets the same answer.
     retry: (count, err) => !isNotFoundError(err) && count < 1,
-    // While a run is going, the header's numbers are read again, so it counts it and then its end.
-    refetchInterval: (query) => (((query.state.data as Agent | undefined)?.runStats?.active ?? 0) > 0 ? 10_000 : false),
+    // While a run is going (and for an always-on agent, whose wakes start runs by themselves) the header's numbers are read again.
+    refetchInterval: (query) => agentStatsPollInterval(query.state.data as Agent | undefined),
   })
 
   const agent = agentData as Agent | undefined
@@ -169,6 +169,11 @@ export function AgentDetailPage() {
   })
   const runs: AgentRun[] = runsData?.items ?? []
   const runsTotal = (runsData?.total ?? runs.length) + (executionsData?.total ?? executions.length)
+  // A run the header does not count yet (a push wake or a timer started it, not this page): read the agent again.
+  const statsBehind = runStatsBehind(agent, runs, runsData?.total ?? runs.length)
+  useEffect(() => {
+    if (statsBehind) void refetchAgent()
+  }, [statsBehind, runsData, refetchAgent])
 
   // Fetch memories: the memory this agent's runs read and write, per its
   // Memory section (whose memory: its own, each person's, or shared).
