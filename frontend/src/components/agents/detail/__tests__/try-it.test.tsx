@@ -35,7 +35,8 @@ describe('Try it', () => {
     fireEvent.change(box, { target: { value: 'Find the discount files\nin the Sales folder' } })
     fireEvent.keyDown(box, { key: 'Enter' })
     expect(await screen.findByText('Done.')).toBeInTheDocument()
-    expect(agentsApi.invoke).toHaveBeenCalledWith('a-1', { message: 'Find the discount files\nin the Sales folder' })
+    // Try it says it started the run: the run page reads "Started from: Try it".
+    expect(agentsApi.invoke).toHaveBeenCalledWith('a-1', { message: 'Find the discount files\nin the Sales folder' }, undefined, { source: 'try_it' })
   })
 
   it('keeps the question above the answer after the box clears', async () => {

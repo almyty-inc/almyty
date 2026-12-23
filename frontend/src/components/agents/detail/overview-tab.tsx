@@ -262,6 +262,8 @@ export function OverviewTab({
       const input = messageInput(agent.mode === 'autonomous' ? undefined : inputSchemaOf(agent.pipeline?.nodes as any), message)
       // An autonomous run is answered while it is still going; wait for it.
       settled = invokeAndSettle(agent.id, input, {
+        // The run page says "Started from: Try it".
+        source: 'try_it',
         // Listed, and counted in the header, from the moment it starts.
         onStarted: () => {
           queryClient.invalidateQueries({ queryKey: ['agent-runs', agent.id] })

@@ -71,6 +71,8 @@ export function RunPanel({ agent, onClose }: RunPanelProps) {
       }
       // An autonomous run is answered while it is still going; wait for it.
       return invokeAndSettle(agent.id, input, {
+        // The run page says "Started from: Dashboard" (the header's Run button).
+        source: 'manual',
         // Listed, and counted in the header, from the moment it starts.
         onStarted: () => {
           queryClient.invalidateQueries({ queryKey: ['agent-runs', agent.id] })

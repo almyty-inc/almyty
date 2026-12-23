@@ -33,10 +33,21 @@ describe('invokeAndSettle', () => {
   it('both places that start a run refetch the runs and the agent when it starts', () => {
     for (const file of ['../../components/agents/detail/run-panel.tsx', '../../components/agents/detail/overview-tab.tsx']) {
       const src = readFileSync(join(__dirname, file), 'utf8')
-      expect(src).toMatch(/invokeAndSettle\(agent\.id, input, \{\s*\/\/[^\n]*\n\s*onStarted: \(\) => \{\s*queryClient\.invalidateQueries\(\{ queryKey: \['agent-runs', agent\.id\] \}\)\s*queryClient\.invalidateQueries\(\{ queryKey: \['agent', agent\.id\] \}\)/)
+      expect(src).toMatch(/invokeAndSettle\(agent\.id, input, \{\s*\/\/[^\n]*\n\s*source: '\w+',\s*\/\/[^\n]*\n\s*onStarted: \(\) => \{\s*queryClient\.invalidateQueries\(\{ queryKey: \['agent-runs', agent\.id\] \}\)\s*queryClient\.invalidateQueries\(\{ queryKey: \['agent', agent\.id\] \}\)/)
     }
   })
 
+
+  it('says where the run is started from: Try it, and the header\'s Run button', async () => {
+    expect(readFileSync(join(__dirname, '../../components/agents/detail/overview-tab.tsx'), 'utf8')).toMatch(/invokeAndSettle\(agent\.id, input, \{[^}]*source: 'try_it'/)
+    expect(readFileSync(join(__dirname, '../../components/agents/detail/run-panel.tsx'), 'utf8')).toMatch(/invokeAndSettle\(agent\.id, input, \{[^}]*source: 'manual'/)
+    invoke.mockResolvedValue({ status: 'completed', output: 'ok' })
+    await invokeAndSettle('agent-1', { message: 'hi' }, { source: 'try_it', wait: noWait })
+    expect(invoke).toHaveBeenCalledWith('agent-1', { message: 'hi' }, undefined, { source: 'try_it' })
+    invoke.mockClear()
+    await invokeAndSettle('agent-1', { message: 'hi' }, { wait: noWait })
+    expect(invoke).toHaveBeenCalledWith('agent-1', { message: 'hi' }, undefined, undefined)
+  })
 
   it('waits for an autonomous run, which invoke answers while it is still running', async () => {
     invoke.mockResolvedValue({ id: 'run-1', mode: 'autonomous', status: 'running', output: null })
