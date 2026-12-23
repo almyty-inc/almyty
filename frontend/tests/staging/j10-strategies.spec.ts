@@ -37,7 +37,9 @@ async function runInMode(page: Page, agentId: string, label: string): Promise<st
     const runs = page.getByRole('tabpanel', { name: 'Runs' })
     await expect(runs.getByRole('heading', { name: 'Steps' })).toBeVisible({ timeout: 60_000 })
     const text = (await runs.innerText()).replace(/\s+/g, ' ')
-    const mode = text.match(/Cost by role\s*(.+?) Role Purpose/)?.[1] ?? '?'
+    // The Purpose and Model columns are hidden when every row's value is
+    // empty, so the header after "Role" may be Purpose, Model or Calls.
+    const mode = text.match(/Cost by role\s*(.+?) Role (?:Purpose|Model|Calls)/)?.[1] ?? '?'
     seen.push(mode)
     if (mode === label) {
       // Status labels are sentence case ("Completed").
