@@ -33,6 +33,7 @@ import { AlwaysOnService } from '../always-on.service';
 import { readAlwaysOn } from '../always-on.types';
 import { PUSH_WAKE_PRESETS, pushWakePreset } from './push-wake-presets';
 import { parseExpiry, render, renderText, selectAll, selectOne } from './push-wake-template';
+import { MAX_STORED_PUSH_BYTES, MAX_STORED_PUSHES, PUSH_DATA_BUDGET, parsePushBody, receivedPushes, templateHeaders, type ReceivedPush, type StoredPush } from './push-wake-body';
 import {
   MAX_DEBOUNCE_SECONDS,
   MAX_PUSH_DETAILS,
@@ -574,7 +575,7 @@ export class PushWakesService implements OnModuleInit {
     }
     await this.credentialRefs?.releaseManaged(sub.organizationId, sub.verifyCredentialId, managedBy(sub.id)).catch(() => false);
     await this.subs.delete({ id: sub.id });
-    await this.redis.del(this.pendingKey(sub.id), this.countKey(sub.id)).catch(() => 0);
+    await this.redis.del(this.pendingKey(sub.id), this.countKey(sub.id), this.sentKey(sub.id)).catch(() => 0);
     return { stopped, error, shared: false };
   }
 
@@ -657,6 +658,47 @@ export class PushWakesService implements OnModuleInit {
   }
   private countKey(id: string) {
     return `push-wake:count:${id}`;
+  }
+  private sentKey(id: string) {
+    return `push-wake:sent:${id}`;
+  }
+
+  /** Keep what a verified push carried until the window's wake (the newest few, secrets out of the headers). */
+  private async keepSent(sub: PushSubscription, push: InboundPush): Promise<void> {
+    try {
+      const entry: StoredPush = { headers: templateHeaders(push.headers), raw: String(push.rawBody ?? '').slice(0, MAX_STORED_PUSH_BYTES) };
+      const prior = JSON.parse((await this.redis.get(this.sentKey(sub.id))) ?? '[]');
+      const list = [...(Array.isArray(prior) ? prior : []), entry].slice(-MAX_STORED_PUSHES);
+      await this.redis.set(this.sentKey(sub.id), JSON.stringify(list), 'PX', (sub.debounceSeconds + 3600) * 1000);
+    } catch (err: any) {
+      // The wake still comes; it just cannot say what was sent.
+      this.logger.warn(`Push subscription ${sub.id}: could not keep what a push sent: ${err?.message ?? err}`);
+    }
+  }
+
+  /**
+   * What the window's pushes carried, taken (so the next window starts
+   * empty): the newest push's body and headers for the wake line's
+   * template, and the pushes, compacted to a budget, for the wake payload.
+   */
+  private async takeSent(id: string): Promise<{ context: { body?: unknown; headers?: Record<string, string> }; payload: (budget: number) => { received?: ReceivedPush[] } }> {
+    let list: StoredPush[] = [];
+    try {
+      const raw = await this.redis.get(this.sentKey(id));
+      await this.redis.del(this.sentKey(id));
+      const parsed = JSON.parse(raw ?? '[]');
+      list = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      list = [];
+    }
+    const newest = list[list.length - 1];
+    return {
+      context: newest ? { body: parsePushBody(newest.raw, newest.headers), headers: newest.headers } : {},
+      payload: (budget) => {
+        const received = receivedPushes(list, budget);
+        return received.length ? { received } : {};
+      },
+    };
   }
 
   private async lock(id: string, ms = 120_000): Promise<string | null> {
@@ -795,6 +837,7 @@ export class PushWakesService implements OnModuleInit {
     await this.subs.update({ id: sub.id }, { lastPushAt: new Date(), pushCount: (sub.pushCount ?? 0) + 1 } as any);
     await this.redis.incr(this.countKey(sub.id));
     await this.redis.pexpire(this.countKey(sub.id), (sub.debounceSeconds + 3600) * 1000);
+    await this.keepSent(sub, push);
     // The first push of a window queues the job; the rest of the window rides on it.
     const first = await this.redis.set(this.pendingKey(sub.id), '1', 'PX', (sub.debounceSeconds + 300) * 1000, 'NX');
     if (first === 'OK') {
@@ -860,11 +903,13 @@ export class PushWakesService implements OnModuleInit {
       }
 
       const name = sub.name;
+      // What the pushes of this window carried: the wake line can quote the newest, the run reads them all.
+      const sent = await this.takeSent(sub.id);
       if (!sub.spec.changes) {
         const woke = await this.fanOut(sub, targets, {
-          summary: renderText(sub.spec.summary, { count: pushes, name }) || `${name}: something changed`,
+          summary: renderText(sub.spec.summary, { count: pushes, name, ...sent.context }) || `${name}: something changed`,
           dedupeKey: `push:${sub.id}:${Date.now()}`,
-          payload: { name, pushes },
+          payload: { name, pushes, ...sent.payload(PUSH_DATA_BUDGET) },
         });
         await this.markValid(sub);
         return woke ? 'woke' : 'quiet';
@@ -890,13 +935,13 @@ export class PushWakesService implements OnModuleInit {
       const kept = changes.items;
       const summary = changes.unknown
         ? `${name}: something changed (it could not tell what: ${changes.unknown})`
-        : renderText(sub.spec.summary, { count: changes.total, first: kept[0], last: kept[kept.length - 1], name });
+        : renderText(sub.spec.summary, { count: changes.total, first: kept[0], last: kept[kept.length - 1], name, ...sent.context });
       const digest = createHash('sha256').update(`${before ?? ''}>${changes.cursor ?? ''}>${kept.map((i) => i.id ?? '').join(',')}`).digest('hex').slice(0, 24);
       const woke = await this.fanOut(sub, targets, {
         summary,
         // The same change read twice (a retried job) is one wake for each agent.
         dedupeKey: `push:${sub.id}:${digest}`,
-        payload: { name, pushes, changes: kept, ...(changes.total > kept.length ? { more: changes.total - kept.length } : {}) },
+        payload: { name, pushes, changes: kept, ...(changes.total > kept.length ? { more: changes.total - kept.length } : {}), ...sent.payload(PUSH_DATA_BUDGET / 2) },
       });
       await this.markValid(sub, { state });
       return woke ? 'woke' : 'quiet';

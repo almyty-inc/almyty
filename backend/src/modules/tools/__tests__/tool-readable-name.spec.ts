@@ -51,3 +51,13 @@ describe('readableToolName for an approval: the name chosen for people, never th
     ).toBe('Create comment');
   });
 });
+
+describe('readableToolName for a tool made by hand', () => {
+  it('is the name its maker gave it, never its description sentence', () => {
+    // The approval card read: Apply a discount to a customer quote after checking the trade terms.
+    const tool = { name: 'apply_discount', apiId: null, operationId: null, description: 'Apply a discount to a customer quote after checking the trade terms.' };
+    expect(readableToolName(tool)).toBe('Apply discount');
+    expect(readableToolName({ ...tool, name: 'Apply discount' })).toBe('Apply discount');
+    expect(readableToolName({ ...tool, metadata: { displayName: 'Discount a quote' } })).toBe('Discount a quote');
+  });
+});

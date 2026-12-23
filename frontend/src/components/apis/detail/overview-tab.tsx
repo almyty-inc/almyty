@@ -22,6 +22,7 @@ import { getApiErrorMessage } from '@/lib/api-error'
 import { cn, pluralized } from '@/lib/utils'
 import { connectionTestMessage } from '@/lib/connection-test'
 import { addToolPath } from './operations-tab'
+import { AllToolsAgentsNotice } from '@/components/apis/all-tools-agents-notice'
 import { authTypeLabel, isManualHttp, MANUAL_OPERATIONS_HINT, MANUAL_OPERATIONS_LABEL } from '@/lib/api-operations'
 
 /** The tool list filtered to one API's tools. */
@@ -214,6 +215,8 @@ export function OverviewTab({
           Expose via gateway
         </Button>
       </div>
+      {/* Tools made here reach the agents that have this API's "All tools": say who. */}
+      <AllToolsAgentsNotice apiId={api.id} />
 
       {/* Test Results: the sentence the server wrote, never the raw answer. */}
       {testResults && (

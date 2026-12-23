@@ -25,6 +25,7 @@ import { emailPreviewOf } from '@/lib/email-preview'
 import { actionDetailsOf, callTitle, isLongValue, policyStepOf, withoutInternalFields, type ActionDetail } from '@/lib/approval-summary'
 import { ChangeSetView } from '@/components/approvals/change-set-view'
 import type { ChangeSetEntry } from '@/types'
+import { AssistantMarkdown } from '@/components/hosted-chat/assistant-markdown'
 
 export interface ApprovalRequest {
   id: string
@@ -115,8 +116,9 @@ function DetailRow({ detail, nested = false }: { detail: ActionDetail; nested?: 
     return (
       <div className={cn('space-y-1', nested ? 'py-1.5' : 'py-2.5')}>
         <dt className="text-muted-foreground">{detail.label}</dt>
-        <dd className="min-w-0 whitespace-pre-wrap break-words text-left text-sm" data-testid="approval-detail-text">
-          {detail.value}
+        {/* Text an agent wrote (a review, a comment body) is markdown: rendered, as its answers are. */}
+        <dd className="min-w-0 break-words text-left text-sm" data-testid="approval-detail-text">
+          <AssistantMarkdown>{detail.value}</AssistantMarkdown>
         </dd>
       </div>
     )
@@ -207,7 +209,10 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
         </div>
       </div>
 
-      <p className={cn('mt-4 text-foreground', compact ? 'text-sm' : 'text-base')}>{row.reason}</p>
+      {/* The agent's own words: its markdown rendered (raw HTML skipped), never shown as backticks and asterisks. */}
+      <div className={cn('mt-4 text-foreground', compact ? 'text-sm' : 'text-base')} data-testid="approval-reason">
+        <AssistantMarkdown>{row.reason}</AssistantMarkdown>
+      </div>
       {row.payload?.tool && (row.agentId || compact) && (
         <p className="mt-2 text-sm font-semibold text-selection-foreground [overflow-wrap:anywhere]" data-testid="approval-call-title">{callTitle(row.payload) ?? row.payload.tool}</p>
       )}

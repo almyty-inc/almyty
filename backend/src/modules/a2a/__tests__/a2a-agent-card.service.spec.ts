@@ -225,4 +225,26 @@ describe('A2AAgentCardService', () => {
     expect(scheme.httpAuthSecurityScheme).toEqual({ scheme: 'bearer', bearerFormat: 'JWT' });
     expect(scheme.type).toBeUndefined();
   });
+
+  // A calling agent picks a skill by its tags and examples; empty ones told it nothing.
+  it('fills the skill tags from the agent and the examples from its suggested prompts', () => {
+    const card = service.buildAgentCard(
+      makeGateway(),
+      makeAgent({
+        name: 'Northwind Sales',
+        description: 'Quotes wholesale orders with your agreed terms.',
+        branding: { suggestedPrompts: ['Quote 500 units of NW-100', '  ', 'What are your delivery times?'] } as any,
+      }),
+      makeOrg(),
+      'https://api.example.com',
+    );
+    expect(card.skills[0].tags).toEqual(['northwind', 'sales', 'quotes', 'wholesale', 'orders']);
+    expect(card.skills[0].examples).toEqual(['Quote 500 units of NW-100', 'What are your delivery times?']);
+  });
+
+  it('leaves examples empty only when the agent has no suggested prompts', () => {
+    const card = service.buildAgentCard(makeGateway(), makeAgent(), makeOrg(), 'https://api.example.com');
+    expect(card.skills[0].tags).toEqual(['test']);
+    expect(card.skills[0].examples).toEqual([]);
+  });
 });

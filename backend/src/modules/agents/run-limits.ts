@@ -1,7 +1,7 @@
 import { Agent } from '../../entities/agent.entity';
 import { AgentRun } from '../../entities/agent-run.entity';
 import { Organization } from '../../entities/organization.entity';
-import { CostCap, capTrip, describeCapTrip, parseCap } from '../../common/cost-caps';
+import { CapTrip, CostCap, capTrip, describeCapTrip, parseCap } from '../../common/cost-caps';
 import { costsOf, normaliseCurrency } from '../../common/money';
 
 /** The currency an organization works in: its setting, USD when unset. Caps without a currency of their own are in it, and "cheapest" ranks it first. */
@@ -325,7 +325,7 @@ export const RUN_LIMIT_REASONS = Object.freeze({
   MAX_STEPS_EXCEEDED:
     'The run reached its maximum number of steps. Raise max steps on the agent, or split the work across more than one run.',
   BUDGET_EXCEEDED:
-    'The run reached its cost cap. Raise the cost cap on the agent, or reduce how much work each run does.',
+    "The run reached its cost cap. Raise the spending cap under the agent's Run limits (up to what your organization and deployment allow), or reduce how much work each run does.",
   TIMEOUT:
     'The run reached its wall-clock timeout. Raise the timeout on the agent, or move long work to a scheduled run.',
   TOKEN_LIMIT_EXCEEDED:
@@ -347,6 +347,20 @@ export interface RunLimitTrip {
 
 export function describeLimitTrip(code: RunLimitReasonCode): RunLimitTrip {
   return { code, message: RUN_LIMIT_REASONS[code] };
+}
+
+/**
+ * What a run that hit its cost cap is told. Hitting the default cap
+ * ($1 per run, in the organization's currency, when nobody set one) says
+ * so and that it can be raised: people read "cost cap" as a fixed limit,
+ * when the agent's own spending cap may go higher, up to the
+ * organization's and the deployment's.
+ */
+export function budgetMessage(over: CapTrip, limits: Pick<ResolvedRunLimits, 'currency'>): string {
+  const spent = describeCapTrip(over);
+  const atDefault = !over.noLimit && over.currency === normaliseCurrency(limits.currency) && over.limitCents === DEFAULT_RUN_LIMITS.maxCostCents;
+  if (!atDefault) return `${RUN_LIMIT_REASONS.BUDGET_EXCEEDED} (${spent})`;
+  return `The run reached the default cost cap of ${over.currency} ${(DEFAULT_RUN_LIMITS.maxCostCents / 100).toFixed(2)} per run (${spent}). Set a higher spending cap under the agent's Run limits to let runs like this finish; it can go up to what your organization and deployment allow.`;
 }
 
 /**
@@ -381,7 +395,7 @@ export function checkRunLimits(
 ): RunLimitTrip | null {
   if (stepsSpent(run) >= limits.maxSteps) return describeLimitTrip('MAX_STEPS_EXCEEDED');
   const over = capTrip(costsOf(run), costCapOf(limits), { inclusive: true });
-  if (over) return { ...describeLimitTrip('BUDGET_EXCEEDED'), message: `${RUN_LIMIT_REASONS.BUDGET_EXCEEDED} (${describeCapTrip(over)})` };
+  if (over) return { ...describeLimitTrip('BUDGET_EXCEEDED'), message: budgetMessage(over, limits) };
   if (run.createdAt && now - new Date(run.createdAt).getTime() > limits.maxDurationMs) {
     return describeLimitTrip('TIMEOUT');
   }

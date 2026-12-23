@@ -51,6 +51,17 @@ describe('list endpoints clamp a caller-set limit', () => {
       expect(options.select.status).toBe(true);
     });
 
+    // A row said nothing about the channel or surface a run came in on.
+    it('lists each run with its channel and where it came from', async () => {
+      const { service, runRepository } = makeService();
+      runRepository.findAndCount.mockResolvedValue([[{ id: 'r1', channelId: 'ch-1', metadata: { source: 'a2a' }, steps: [] }, { id: 'r2', channelId: null, metadata: {}, steps: [] }], 2]);
+
+      const result = await service.listRuns('agent-1', 'org-1');
+
+      expect(runRepository.findAndCount.mock.calls[0][0].select.channelId).toBe(true);
+      expect(result.data.map((r: any) => [r.channelId, r.source])).toEqual([['ch-1', 'a2a'], [null, null]]);
+    });
+
     it('falls back to the default for a nonsense limit or page', async () => {
       const { service, runRepository } = makeService();
 

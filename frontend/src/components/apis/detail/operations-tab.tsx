@@ -22,6 +22,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { QueryError } from '@/components/ui/query-error'
 import { OperationPicker } from '@/components/apis/operation-picker'
+import { AllToolsAgentsNotice } from '@/components/apis/all-tools-agents-notice'
 
 import { Api, ApiOperation, Tool } from '@/types'
 import { apisApi } from '@/lib/api'
@@ -69,6 +70,7 @@ function ChooseOperations({ apiId, total, onDone }: { apiId: string; total: numb
   })
   return (
     <div className="mb-6 space-y-3 rounded-md border p-4" data-testid="choose-operations">
+      <AllToolsAgentsNotice apiId={apiId} />
       {outline.data ? (
         generate.isPending ? (
           <p role="status" className="text-sm">Making the tools...</p>

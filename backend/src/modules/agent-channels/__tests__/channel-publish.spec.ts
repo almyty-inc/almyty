@@ -133,7 +133,7 @@ describe('rateLimitFor', () => {
     expect(rateLimitFor({})).toEqual({ enabled: false });
   });
 
-  it('keeps a surface ceiling for messaging channels and A2A, and shares the widget per visitor like the web chat', () => {
+  it('keeps a surface ceiling for messaging channels, and shares the widget and A2A per caller like the web chat', () => {
     const limits = { perUserRateLimit: 10, perIpRateLimit: 90 };
     expect(rateLimitFor(limits, ChannelType.SLACK)).toEqual({
       enabled: true,
@@ -142,7 +142,9 @@ describe('rateLimitFor', () => {
       perVisitorPerHour: 10,
       perIpPerHour: 90,
     });
-    expect(rateLimitFor(limits, ChannelType.A2A)).toMatchObject({ enabled: true, requestsPerHour: 90 });
+    // A2A: per caller (credential, address) only, never a bucket the whole channel shares.
+    expect(rateLimitFor(limits, ChannelType.A2A)).toEqual({ enabled: false, perVisitorPerHour: 10, perIpPerHour: 90 });
+    expect(rateLimitFor({ perUserRateLimit: 120, perIpRateLimit: 120 }, ChannelType.A2A)).not.toHaveProperty('requestsPerMinute');
     expect(rateLimitFor(limits, ChannelType.WIDGET)).toEqual(rateLimitFor(limits, ChannelType.WEB));
   });
 });

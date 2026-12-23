@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { render } from '../../../test/setup'
@@ -61,13 +61,28 @@ describe('the approval inspector, what it will do', () => {
   it('shows long and multi-line text left-aligned in the normal font, and short ids compact on the right', () => {
     render(<ApprovalInspector row={row({ tool: 'create_comment', parameters: { owner: 'almyty-inc', issue_number: 3, body: 'Hi!\n\nThanks for opening this.' } })} />)
     const text = screen.getByTestId('approval-detail-text')
-    expect(text.textContent).toBe('Hi!\n\nThanks for opening this.')
-    expect(text.className).toContain('whitespace-pre-wrap')
+    expect(text.textContent).toContain('Thanks for opening this.')
     expect(text.className).toContain('text-left')
     expect(text.className).not.toContain('font-mono')
     const owner = screen.getByText('almyty-inc')
     expect(owner.className).toContain('font-mono')
     expect(owner.className).toContain('text-right')
+  })
+
+  it('renders the markdown an agent wrote in a long value and in its reason, with raw HTML skipped', async () => {
+    const body = '## Review of PR #1478\n\n**Severity: high** in `src/db.ts`:\n\n- the query joins user input\n- no test covers it\n\n<img src=x onerror="alert(1)">'
+    render(<ApprovalInspector row={{ ...row({ tool: 'create_review', parameters: { pull_number: 1478, body } }), reason: 'Post the **review** on `#1478`?' }} />)
+    const text = screen.getByTestId('approval-detail-text')
+    await waitFor(() => expect(text.querySelector('strong')).not.toBeNull())
+    expect(text.querySelector('strong')!.textContent).toBe('Severity: high')
+    expect(text.querySelector('code')!.textContent).toBe('src/db.ts')
+    expect(text.querySelectorAll('li')).toHaveLength(2)
+    expect(text.textContent).not.toContain('**')
+    expect(text.textContent).not.toContain('`')
+    expect(text.querySelector('img')).toBeNull()
+    const reason = screen.getByTestId('approval-reason')
+    await waitFor(() => expect(reason.querySelector('strong')?.textContent).toBe('review'))
+    expect(reason.textContent).toBe('Post the review on #1478?')
   })
 })
 

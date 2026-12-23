@@ -151,6 +151,8 @@ export const AGENT_RUN_LIST_COLUMNS = {
   recursionDepth: true,
   toolCallCount: true,
   metadata: true,
+  // The channel a run came in on (web chat, A2A, Slack ...), null for the dashboard and the API.
+  channelId: true,
   // The seq of the run's last logged event: where a live view of it resumes.
   headSeq: true,
   limits: true,
@@ -678,7 +680,9 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
     });
     const served = await serveRunsFromLog(this.runRepository, rows, 'run_list');
     // Specialists' steps of runs from before they named their run (sub-agent-steps.ts).
-    const data = await linkSubAgentSteps(served, { runs: this.runRepository, agents: this.agentRepository });
+    const linked = await linkSubAgentSteps(served, { runs: this.runRepository, agents: this.agentRepository });
+    // Where each run came from (`metadata.source`: a2a, mcp, a channel's adapter ...), on the row itself.
+    const data = linked.map((run: any) => Object.assign(run, { source: run?.metadata?.source ?? null }));
     return { data, total, page: currentPage, limit: take, totalPages: Math.ceil(total / take) };
   }
 

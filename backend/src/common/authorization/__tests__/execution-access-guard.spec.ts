@@ -181,7 +181,8 @@ describe('every execution path goes through the shared scope check', () => {
     it('finds the calls it is guarding (so a renamed method cannot empty this list silently)', () => {
       const byEntry = (n: string) => calls.filter(([, name]) => name === n).length;
       expect(byEntry('ToolExecutorService.executeTool')).toBeGreaterThanOrEqual(9);
-      expect(byEntry('AgentRuntimeService.startRun')).toBeGreaterThanOrEqual(20);
+      // A2A's SendMessage and streaming share one new-run call (A2AMessageHandler.deliver).
+      expect(byEntry('AgentRuntimeService.startRun')).toBeGreaterThanOrEqual(19);
       // The OpenAI and Anthropic compat routes share one call in CompatAgentInvoker.
       expect(byEntry('AgentExecutionEngine.execute')).toBeGreaterThanOrEqual(8);
     });
