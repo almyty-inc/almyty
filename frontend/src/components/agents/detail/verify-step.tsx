@@ -13,6 +13,7 @@ import { StepRoleLine, checkerModel, checkerName, checkersWithSpend, useProvider
 import { pluralized } from '@/lib/utils'
 import { STEP_NAMES } from '../step-values'
 import { plainText } from './step-body'
+import { FailedClaims, type ClaimNote } from './failed-claims'
 
 /**
  * One wording for a check everywhere a run is shown (the runs list, the run
@@ -82,6 +83,47 @@ export function disputedNotes(out: { notes?: unknown } | null | undefined): Chec
   return notes.filter((n) => typeof n?.text === 'string' && n.text.trim() && (n.disputes === true || (typeof n.why === 'string' && n.why.trim() !== '')))
 }
 
+/**
+ * The notes in which a checker says the answer was written without reading
+ * its source ("relied on the KB-150 search excerpt without reading the full
+ * article", run 7cbe80b6). The backend marks them with what was not read
+ * (`unread`) when the run's tool calls do not show it opened.
+ */
+export function unreadNotes(out: { notes?: unknown } | null | undefined): CheckerNote[] {
+  const notes = Array.isArray(out?.notes) ? (out!.notes as CheckerNote[]) : []
+  return notes.filter((n) => typeof n?.unread === 'string' && n.unread.trim() && typeof n.text === 'string' && n.text.trim())
+}
+
+/** Whether a check that passed still needs a look: a checker disputes the answer, or says its source was not read. */
+export function possibleIssue(out: { notes?: unknown } | null | undefined): boolean {
+  return disputedNotes(out).length > 0 || unreadNotes(out).length > 0
+}
+
+function listed(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? ''
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/**
+ * What the checkers say was not read, in one line: "The answer was written
+ * without reading KB-150 in full (noted by Moonshot, DeepSeek and Amazon)."
+ * Null when no note says so.
+ */
+export function unreadLine(out: { notes?: unknown } | null | undefined): string | null {
+  const notes = unreadNotes(out)
+  if (notes.length === 0) return null
+  const sources = Array.from(new Set(notes.map((n) => n.unread!.trim())))
+  const who = Array.from(new Set(notes.map((n) => n.checker?.trim()).filter((c): c is string => !!c)))
+  const what = sources.map((s) => (/^the /i.test(s) ? s : `${s} in full`))
+  return `The answer was written without reading ${listed(what)}${who.length ? ` (noted by ${listed(who)})` : ''}.`
+}
+
+/** Checker notes with the ones that matter first: disputes of the answer and unread sources, then the rest in their order. */
+export function notesByWeight<N extends CheckerNote>(notes: N[]): N[] {
+  const weight = (n: N) => (n.disputes === true || (typeof n.why === 'string' && n.why.trim() !== '') ? 0 : typeof n.unread === 'string' && n.unread.trim() ? 1 : 2)
+  return notes.map((n, i) => ({ n, i })).sort((a, b) => weight(a.n) - weight(b.n) || a.i - b.i).map(({ n }) => n)
+}
+
 /** A quoted claim as prose: the answer's markdown marks ("**Yes**", "*Correction:*", `code`) taken out. */
 export function quotedText(text: string): string {
   return plainText(text)
@@ -96,6 +138,9 @@ interface VerifyFailure {
   evidence?: string
   checker?: string
   claim?: string
+  /** The checker's own words for a finding the platform verified. */
+  reason?: string
+  field?: string
 }
 
 /** What else a checker said: shown on the run only, never deciding the verdict. */
@@ -107,6 +152,9 @@ interface CheckerNote {
   why?: string
   /** The checker says the answer is wrong, and the platform could not show it. */
   disputes?: boolean
+  /** What the checker says the answer was written without reading ("KB-150"). */
+  unread?: string
+  evidence?: string
 }
 
 interface CheckerVerdict {
@@ -148,14 +196,15 @@ export function VerifyStepCard({ step, index }: { step: AgentRunStep; index: num
   // A check that only reports blocks nothing: the answer goes out either way.
   const blocking = !advisory && out.reportOnly !== true
   const failures: VerifyFailure[] = Array.isArray(out.failures) ? out.failures : []
-  const notes: CheckerNote[] = Array.isArray(out.notes) ? out.notes.filter((n: CheckerNote) => typeof n?.text === 'string' && n.text.trim()) : []
+  const notes: CheckerNote[] = notesByWeight(Array.isArray(out.notes) ? out.notes.filter((n: CheckerNote) => typeof n?.text === 'string' && n.text.trim()) : [])
   const hiddenNotes: CheckerNote[] = Array.isArray(out.hiddenNotes) ? out.hiddenNotes.filter((n: CheckerNote) => typeof n?.text === 'string' && n.text.trim()) : []
   const checkers: CheckerVerdict[] = Array.isArray(out.checkers) ? out.checkers : []
   const checkerLines = checkers.filter((c) => c?.error || c?.note)
   const inputTokens = Number(step.tokens?.input) || 0
   const spending = checkersWithSpend(step)
-  // Passed, but a checker said the answer is wrong and it could not be shown from the evidence: not green.
-  const doubtful = passed && disputedNotes(out).length > 0
+  // Passed, but a checker said the answer is wrong and it could not be shown, or that its source was not read: not green.
+  const doubtful = passed && possibleIssue(out)
+  const unread = doubtful ? unreadLine(out) : null
   const tone = VERDICT_TONE[verdictState({ passed, doubtful, unavailable })]
 
   return (
@@ -198,18 +247,13 @@ export function VerifyStepCard({ step, index }: { step: AgentRunStep; index: num
             {CHECK_PASSED_EXPLANATION}
           </p>
         )}
-        {failures.length > 0 && !unavailable && (
-          <ul className="mt-1 space-y-0.5" data-testid="verify-findings">
-            {failures.map((f, i) => (
-              <li key={i} className="text-xs text-muted-foreground">
-                {f.claim ? <span className="text-foreground">“{quotedText(f.claim)}”: </span> : null}
-                <span className="text-foreground">{f.rule || 'issue'}</span>
-                {f.evidence ? ` — ${f.evidence}` : ''}
-                {f.checker ? ` (${f.checker})` : ''}
-              </li>
-            ))}
-          </ul>
+        {unread && (
+          <p className="text-xs text-foreground" data-testid="verify-unread">
+            {unread}
+          </p>
         )}
+        {/* Each claim once, a row per checker with its verdict and its own reason. */}
+        {failures.length > 0 && !unavailable && <FailedClaims failures={failures} checkers={checkers} notes={notes as ClaimNote[]} />}
         {notes.length > 0 && (
           <div className="mt-2" data-testid="checker-notes">
             <div className="text-xs font-medium">Checker notes</div>
@@ -275,10 +319,14 @@ export function VerifySummary({ run }: { run: AgentRun }) {
   if (!v) return null
   const passed = v.verdict === 'pass'
   const unavailable = !passed && uncheckedAnswer(run)
-  // Passed, but a checker said the answer is wrong and it could not be shown: not green.
-  const doubtful = passed && disputedNotes(lastBlockingCheck(run)?.output).length > 0
+  const check = lastBlockingCheck(run)?.output
+  // Passed, but a checker said the answer is wrong and it could not be shown, or that its source was not read: not green.
+  const doubtful = passed && possibleIssue(check)
   const revisions = typeof v.revisions === 'number' ? v.revisions : 0
-  const reason = passed ? '' : firstReason(run)
+  // A failed check whose checkers named the claim: each claim once with a row per checker, in place of the first reason.
+  const failures: VerifyFailure[] = !passed && !unavailable && Array.isArray(check?.failures) ? check.failures : []
+  const grouped = failures.some((f) => f?.claim && f?.checker)
+  const reason = passed ? (doubtful ? unreadLine(check) ?? '' : '') : grouped ? '' : firstReason(run)
   const tone = VERDICT_TONE[verdictState({ passed, doubtful, unavailable })]
 
   return (
@@ -295,6 +343,11 @@ export function VerifySummary({ run }: { run: AgentRun }) {
         </div>
         {passed && !doubtful && <div data-testid="verify-summary-explanation">{CHECK_PASSED_EXPLANATION}</div>}
         {reason && <div data-testid="verify-summary-reason">{reason}</div>}
+        {grouped && (
+          <div className="text-foreground">
+            <FailedClaims failures={failures} checkers={Array.isArray(check?.checkers) ? check.checkers : []} notes={notesByWeight(Array.isArray(check?.notes) ? check.notes : [])} />
+          </div>
+        )}
       </div>
     </div>
   )
