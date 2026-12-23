@@ -64,6 +64,10 @@ export interface AgentRun {
     maxToolCalls?: number
   }
   parentRunId?: string
+  /** The channel the run came in on; null for the dashboard and the API. */
+  channelId?: string | null
+  /** Where the run came from (`metadata.source`: a2a, mcp, a channel's adapter ...), on list rows. */
+  source?: string | null
   createdAt: string
   updatedAt: string
 }

@@ -20,6 +20,9 @@ export interface NamedTool {
   } | null;
   /** `displayName`: the name tool generation chose for people (tool-display-name.ts). */
   metadata?: { displayName?: string | null; [key: string]: unknown } | null;
+  /** The tool's own columns: both null on a tool made by hand, not from an API. */
+  apiId?: string | null;
+  operationId?: string | null;
 }
 
 /** `value` without any leading or trailing `ch`, with no regex to backtrack. */
@@ -64,6 +67,12 @@ export function readableToolName(tool: NamedTool): string {
   // The name tool generation chose for people, as the dashboard reads it first.
   const chosen = typeof tool.metadata?.displayName === 'string' ? tool.metadata.displayName.trim() : '';
   if (chosen) return chosen;
+  // A tool made by hand (no API, no operation) carries the name its maker
+  // gave it; its description is a sentence about what it does, and an
+  // approval card titled with that sentence read as prose, not a tool.
+  if (tool.apiId === null && tool.operationId === null) {
+    return looksLikeMachineName(tool.name) ? humanize(tool.name) : tool.name;
+  }
   // A summary is a name here, so a sentence's closing full stop goes.
   let summary = tool.operation?.name?.trim();
   while (summary && summary.endsWith('.')) summary = summary.slice(0, -1);

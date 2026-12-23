@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 import { FormSection } from '@/components/layout/form-page'
 import { CopyField } from '@/components/ui/copy-field'
@@ -22,6 +23,7 @@ import { useEntitlements } from '@/hooks/use-entitlement'
 import { gatewaysApi, getApiBaseUrl } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { a2aAddresses, webChatUrl, type AgentChannel } from '@/lib/agent-channels'
+import { pluralized } from '@/lib/utils'
 
 /** The gateway a published channel answers on, once there is one. */
 function useChannelGateway(gatewayId: string | null) {
@@ -275,10 +277,13 @@ export function A2aChannelSettings({ channel, orgSlug }: { channel: AgentChannel
 
   if (!channel.gatewayId) {
     return (
-      <p className="text-sm text-muted-foreground" data-testid="a2a-pending">
-        Publishing puts it at <span className="font-mono text-foreground">{addresses.endpoint}</span>, with its agent card next
-        to it. Every caller signs in with a key you make here once it is published.
-      </p>
+      <>
+        <p className="text-sm text-muted-foreground" data-testid="a2a-pending">
+          Publishing puts it at <span className="font-mono text-foreground">{addresses.endpoint}</span>, with its agent card next
+          to it. Every caller signs in with a key you make here once it is published.
+        </p>
+        <A2aCallerRules channel={channel} />
+      </>
     )
   }
   if (!gateway) return null
@@ -301,11 +306,49 @@ export function A2aChannelSettings({ channel, orgSlug }: { channel: AgentChannel
             How other agents sign in
           </h2>
           <p className="text-sm text-muted-foreground">
-            Each caller sends a key in the x-api-key header. Make one per caller, so you can revoke one without the others.
+            Each caller sends its key as <span className="font-mono text-foreground">Authorization: Bearer &lt;key&gt;</span>, the way the
+            agent card declares it, or in the <span className="font-mono text-foreground">x-api-key</span> header. Make one per caller, so
+            you can revoke one without the others.
           </p>
         </div>
         <GatewayAuthSection gatewayId={gateway.id} gatewayName={gateway.name} />
       </section>
+      <A2aCallerRules channel={channel} />
     </>
+  )
+}
+
+/** How many an hour, or that there is no limit. */
+function perHour(n: number | null | undefined): string {
+  return n && n > 0 ? `${pluralized(n, 'request')} an hour` : 'no limit'
+}
+
+/**
+ * The visitor rules an A2A channel runs under. It has no rules of its own:
+ * they are the agent's, set on its Channels tab, so this shows them and
+ * links there.
+ */
+export function A2aCallerRules({ channel }: { channel: AgentChannel }) {
+  const { limits, ownSpend } = channel.effective.visitorRules
+  return (
+    <FormSection
+      title="Limits for callers"
+      description="Each caller has its own share; one caller cannot use up another's. Reading a task or the agent card does not count against it."
+    >
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="a2a-caller-rules">
+        <dt className="text-muted-foreground">Each caller key</dt>
+        <dd>{perHour(limits.perUserRateLimit)}</dd>
+        <dt className="text-muted-foreground">Each address</dt>
+        <dd>{perHour(limits.perIpRateLimit)}</dd>
+        <dt className="text-muted-foreground">Spending</dt>
+        <dd>{ownSpend ? 'This channel has its own allowance' : "Shares the agent's allowance with its other channels"}</dd>
+      </dl>
+      <p className="text-sm text-muted-foreground">
+        These are the agent&apos;s visitor rules, and the example requests on the agent card are its suggested prompts.{' '}
+        <Link className="text-primary underline-offset-4 hover:underline" to={`/agents/${channel.agentId}?tab=channels`} data-testid="a2a-visitor-rules-link">
+          Change them on the agent&apos;s Channels tab
+        </Link>
+      </p>
+    </FormSection>
   )
 }

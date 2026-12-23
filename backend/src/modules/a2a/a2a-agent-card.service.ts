@@ -66,14 +66,25 @@ export class A2AAgentCardService {
 
   // -------------------------------------------------------------------
 
+  /**
+   * The agent's one skill. A calling agent picks a skill by its tags and
+   * examples, so neither is left empty: the tags are the words of the
+   * agent's name and description that say what it is about, the examples
+   * the suggested prompts the owner set in the agent's branding (what the
+   * web chat offers people to start with).
+   */
   private buildSkills(agent: Agent): AgentSkill[] {
+    const examples = (agent.branding?.suggestedPrompts ?? [])
+      .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      .map((p) => p.trim())
+      .slice(0, 5);
     return [
       {
         id: `agent-${agent.id}`,
         name: agent.name,
         description: agent.description || `Interact with the ${agent.name} agent`,
-        tags: [],
-        examples: [],
+        tags: skillTagsOf(agent),
+        examples,
         inputModes: ['text'],
         outputModes: ['text'],
       },
@@ -185,4 +196,29 @@ export class A2AAgentCardService {
 
     return { securitySchemes, security };
   }
+}
+
+/** Words that say nothing about what an agent does. */
+const TAG_STOPWORDS = new Set([
+  'agent', 'agents', 'about', 'after', 'also', 'answer', 'answers', 'assistant', 'from', 'have', 'help', 'helps',
+  'into', 'like', 'make', 'more', 'only', 'other', 'over', 'that', 'their', 'them', 'then', 'there', 'these',
+  'they', 'this', 'what', 'when', 'where', 'which', 'while', 'with', 'your', 'will', 'would', 'each', 'every',
+]);
+
+/**
+ * Up to five tags for an agent's skill: the distinct words of its name,
+ * then of its description, lowercased, four letters or more, without
+ * filler. "Northwind Sales" quoting wholesale orders gives
+ * ["northwind", "sales", "quotes", "wholesale", "orders"].
+ */
+export function skillTagsOf(agent: Pick<Agent, 'name' | 'description'>): string[] {
+  const tags: string[] = [];
+  for (const source of [agent.name, agent.description]) {
+    for (const word of String(source ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+      if (word.length < 4 || TAG_STOPWORDS.has(word) || tags.includes(word)) continue;
+      tags.push(word);
+      if (tags.length === 5) return tags;
+    }
+  }
+  return tags;
 }

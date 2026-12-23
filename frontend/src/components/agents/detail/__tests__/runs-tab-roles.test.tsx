@@ -138,10 +138,12 @@ describe('an autonomous run with several models', () => {
 
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual(['role-cost-main', 'role-cost-checker', 'role-cost-drafter'])
-    // The role is named once: "Main", not "Main | Main" (the purpose only when it says more).
+    // The role is named once: "Main", not "Main | Main" (the purpose only when it says more),
+    // and with no purpose saying more on any row there is no empty Purpose column at all.
+    expect(within(table).queryByRole('columnheader', { name: 'Purpose' })).toBeNull()
     const cells = (id: string) => within(within(table).getByTestId(id)).getAllByRole('cell').map((c) => c.textContent)
-    expect(cells('role-cost-main')).toEqual(['Main', '', '1', '1,900', '$0.02'])
-    expect(cells('role-cost-drafter')).toEqual(['Drafter', '', '2', '3,000', '$0.001'])
+    expect(cells('role-cost-main')).toEqual(['Main', '1', '1,900', '$0.02'])
+    expect(cells('role-cost-drafter')).toEqual(['Drafter', '2', '3,000', '$0.001'])
     // The exact amount stays in the tooltip.
     expect(within(within(table).getByTestId('role-cost-main')).getByText('$0.02')).toHaveAttribute('title', '$0.0204')
 
