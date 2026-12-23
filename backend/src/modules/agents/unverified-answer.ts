@@ -1,22 +1,23 @@
 /**
- * The marker on an answer whose check did not pass.
+ * The note on an answer whose check did not pass.
  *
  * An autonomous run with a verify panel on its final output has the
  * answer checked. By default the check only reports: a failed check does
  * not send the answer back, and the run completes with the answer as
  * written. With `verify.revise` on, the answer is revised until the
  * checkers pass it or the revisions run out, and then the last draft is
- * delivered. Either way it is delivered marked: one plain line above the
- * answer says the check did not pass and why, in short.
+ * delivered.
  *
- * The marker is put on the answer itself, once, where the run completes
- * (agent-step-processor.ts): on `run.output` and on the assistant message
- * saved to the conversation. Every surface reads the finished answer from
- * one of those two -- a verify panel holds the streamed candidates back
- * (final-answer.ts withholdsCandidateAnswers), so hosted chat, the widget,
- * messaging channels, the API, the compat APIs and A2A all wait for the run
- * and read what it left -- so none of them can deliver it unmarked.
- * `unverified-answer-delivery.spec.ts` guards that.
+ * Either way the answer is delivered as the agent wrote it: `run.output`
+ * and the saved assistant message are what callers and channels receive,
+ * so the check's note is not in them. The note ("Note: this answer's check
+ * didn't pass: <reasons>.") is on the run (`metadata.verify.note`, with
+ * the top failure's kind in `metadata.verify.top`) and its verify step,
+ * where the run view shows it. Only an agent that turns
+ * `verify.markAnswer` on has the note put above the answer itself, once,
+ * where the run completes (agent-step-processor.ts), so every surface
+ * that reads the answer carries it. `unverified-answer-delivery.spec.ts`
+ * guards both.
  */
 
 import { strongestFirst } from './checker-guards';
@@ -34,7 +35,7 @@ export const UNCHECKED_ANSWER_LEAD = 'Note: this answer could not be checked';
 const MAX_REASON = 160;
 const MAX_REASONS = 3;
 
-type Failure = { rule?: unknown; evidence?: unknown; code?: unknown; kind?: unknown; instruction?: unknown } | null | undefined;
+type Failure = { rule?: unknown; evidence?: unknown; code?: unknown; kind?: unknown; instruction?: unknown; field?: unknown } | null | undefined;
 
 /** Whether these failures say no checker gave a verdict (agent-verifier.helper.ts mergeVerdicts). */
 export function checkUnavailable(failures: Failure[] | null | undefined): boolean {
@@ -95,4 +96,20 @@ export function markUnverifiedAnswer(content: string, failures: Failure[] | null
   if (text.startsWith(UNVERIFIED_ANSWER_LEAD) || text.startsWith(UNCHECKED_ANSWER_LEAD)) return text;
   const line = unverifiedLine(failures);
   return text.trim() ? `${line}\n\n${text}` : line;
+}
+
+/**
+ * What the strongest failure of a check is, so every place that words the
+ * verdict says the same thing: the answer contradicts itself, a checker
+ * showed it must be corrected ("must be No, not Yes"), or it does not
+ * match what the tools returned. `unchecked` when no checker gave a verdict.
+ */
+export type CheckFailureKind = 'self_contradiction' | 'correction' | 'tool_mismatch' | 'unchecked';
+
+export function topFailureKind(failures: Failure[] | null | undefined): CheckFailureKind {
+  if (checkUnavailable(failures)) return 'unchecked';
+  const top = strongestFirst((failures ?? []).filter(Boolean))[0];
+  if (top?.code === 'self_contradiction') return 'self_contradiction';
+  if (top?.field === 'answer') return 'correction';
+  return 'tool_mismatch';
 }

@@ -49,6 +49,8 @@ export interface SettleOptions {
   wait?: (ms: number) => Promise<void>
   /** Called once the run is started, before waiting for it: refetch what lists it. */
   onStarted?: (run: unknown) => void
+  /** Where the run is started from, for the run page's "Started from" (`try_it`). */
+  source?: string
 }
 
 type Run = { id?: string; mode?: string; status?: string; output?: unknown; error?: string | null; nextWakeAt?: string | null }
@@ -68,7 +70,7 @@ function isStartedAutonomousRun(result: unknown): result is Run & { id: string }
 }
 
 export async function invokeAndSettle(agentId: string, input: unknown, options: SettleOptions = {}): Promise<any> {
-  const first = await agentsApi.invoke(agentId, input)
+  const first = await agentsApi.invoke(agentId, input, undefined, options.source ? { source: options.source } : undefined)
   // The run exists now: the header's count and the Runs tab can list it while it goes.
   options.onStarted?.(first)
   if (!isStartedAutonomousRun(first)) return first

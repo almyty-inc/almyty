@@ -200,3 +200,78 @@ describe('a verify card shows what the checker read', () => {
     expect(screen.getByTestId('verify-input-tokens')).toHaveTextContent('48,213 tokens read')
   })
 })
+/**
+ * Reshoot on v0.2.70: Try it's note said the answer didn't match "what the
+ * tools returned" while the top failure was a self-contradiction, and the
+ * header badge was amber beside a red card for the same verdict.
+ */
+describe('the note says what the strongest failure is', () => {
+  const checked = (failures: any[], metadata: any = { verify: { verdict: 'fail', reportOnly: true } }) => ({
+    status: 'completed',
+    metadata,
+    steps: [{ type: 'verify', output: { verdict: 'fail', reportOnly: true, failures } }],
+  })
+  const contradiction = { rule: 'the answer contradicts itself: it answers "Full refund" both Yes and No', checker: 'code check', code: 'self_contradiction', field: 'answer' }
+  const correction = { rule: 'the answer says Yes, but the evidence shows it must be No', checker: 'Moonshot', field: 'answer' }
+  const mismatch = { rule: 'the answer gives DOI 10.1/x, but the tool results say 10.1/y', checker: 'Moonshot', field: 'DOI' }
+
+  it.each([
+    ['a self-contradiction', [contradiction, correction], 'the answer contradicts itself'],
+    ['a correction by a checker', [correction, mismatch], 'a checker showed where the answer must be corrected'],
+    ['a mismatch with the tool results', [mismatch], "don't match what the tools returned"],
+  ])('%s', (_kind, failures, words) => {
+    render(<UnverifiedNote run={checked(failures)} />)
+    expect(screen.getByTestId('unverified-note')).toHaveTextContent(words)
+  })
+
+  it('reads the kind the run recorded before the steps', () => {
+    render(<UnverifiedNote run={checked([mismatch], { verify: { verdict: 'fail', top: 'self_contradiction' } })} />)
+    expect(screen.getByTestId('unverified-note')).toHaveTextContent('the answer contradicts itself')
+  })
+})
+
+describe('one color for a verdict everywhere', () => {
+  const failed = {
+    status: 'completed',
+    metadata: { verify: { verdict: 'fail', reportOnly: true, reason: 'the answer contradicts itself' } },
+    steps: [{ type: 'verify', output: { verdict: 'fail', reportOnly: true, failures: [{ rule: 'the answer contradicts itself', code: 'self_contradiction' }] } }],
+  } as any
+  const unchecked = {
+    status: 'completed',
+    metadata: { verify: { verdict: 'fail', unavailable: true } },
+    steps: [{ type: 'verify', output: { verdict: 'fail', unavailable: true, failures: [] } }],
+  } as any
+
+  it('a failed check is red on the header badge, the banner, the card and the Try it note', () => {
+    render(
+      <>
+        <UnverifiedNote run={failed} compact />
+        <UnverifiedNote run={failed} />
+        <VerifySummary run={failed} />
+        <VerifyStepCard step={step(failed.steps[0])} index={0} />
+      </>,
+    )
+    expect(screen.getByTestId('unverified-badge').className).toMatch(/text-danger/)
+    expect(screen.getByTestId('unverified-note').className).toMatch(/border-danger-border/)
+    expect(screen.getByTestId('verify-summary').className).toMatch(/border-danger-border/)
+    expect(screen.getByTestId('verify-step-0').className).toMatch(/border-danger-border/)
+    for (const id of ['unverified-badge', 'unverified-note', 'verify-summary', 'verify-step-0']) {
+      expect(screen.getByTestId(id).className).not.toMatch(/warning/)
+    }
+  })
+
+  it('a check nobody could make is amber on all of them', () => {
+    render(
+      <>
+        <UnverifiedNote run={unchecked} compact />
+        <UnverifiedNote run={unchecked} />
+        <VerifySummary run={unchecked} />
+        <VerifyStepCard step={step(unchecked.steps[0])} index={0} />
+      </>,
+    )
+    for (const id of ['unverified-badge', 'unverified-note', 'verify-summary', 'verify-step-0']) {
+      expect(screen.getByTestId(id).className).toMatch(/warning/)
+      expect(screen.getByTestId(id).className).not.toMatch(/danger/)
+    }
+  })
+})

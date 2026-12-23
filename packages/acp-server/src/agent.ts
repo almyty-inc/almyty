@@ -272,6 +272,8 @@ export class AlmytyAcpAgent {
   private clientInfo: ClientInfo | undefined;
   /** Per session: keeps each tool call's status moving forward. */
   private readonly statusGuards = new Map<string, ToolCallStatusGuard>();
+  /** Per session: the entries of the plan last sent, so an identical one is not sent twice. */
+  private readonly lastPlans = new Map<string, string>();
   /** Requests to the client, and the editor tools that use them. */
   private readonly rpc: ClientRpc;
   private readonly clientTools: ClientToolRunner;
@@ -1069,6 +1071,7 @@ export class AlmytyAcpAgent {
     }
     const closed = this.sessions.close(sessionId);
     this.statusGuards.delete(sessionId);
+    this.lastPlans.delete(sessionId);
     process.stderr.write(`[acp] Session closed: ${sessionId} (found: ${closed})\n`);
     return { closed };
   }
@@ -1112,6 +1115,14 @@ export class AlmytyAcpAgent {
     }
     const sent = guard.filter(update);
     if (!sent) return;
+    // A plan update replaces the client's whole plan (ACP: "the agent MUST
+    // send a complete list of all plan entries"), so one identical to the
+    // last says nothing new and is not sent again.
+    if (sent.type === 'plan') {
+      const entries = JSON.stringify(sent.entries);
+      if (this.lastPlans.get(sessionId) === entries) return;
+      this.lastPlans.set(sessionId, entries);
+    }
     this.sendNotification('session/update', {
       sessionId,
       update: toSpecUpdate(sent),

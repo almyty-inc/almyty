@@ -50,6 +50,8 @@ export function VerifyConfigEditor({ agent, onDone }: { agent: Agent; onDone: ()
   const [policy, setPolicy] = useState<Policy>((v?.policy as Policy) ?? 'any_fail_blocks')
   // Off unless the agent turned it on: by default the checker only reports.
   const [revise, setRevise] = useState(v?.revise === true)
+  // Off unless the agent turned it on: visitors get the answer without the check's note.
+  const [markAnswer, setMarkAnswer] = useState(v?.markAnswer === true)
   const [maxReviseLoops, setMaxReviseLoops] = useState(v?.maxReviseLoops ?? 2)
   const [triggers, setTriggers] = useState<Trigger[]>((v?.triggers as Trigger[]) ?? ['on_final_output'])
   const [everyNSteps, setEveryNSteps] = useState(v?.everyNSteps ?? 5)
@@ -77,6 +79,7 @@ export function VerifyConfigEditor({ agent, onDone }: { agent: Agent; onDone: ()
             enabled,
             policy,
             revise,
+            markAnswer,
             maxReviseLoops: Number(maxReviseLoops),
             triggers,
             everyNSteps: Number(everyNSteps),
@@ -101,7 +104,7 @@ export function VerifyConfigEditor({ agent, onDone }: { agent: Agent; onDone: ()
 
   // Edited settings ask before a navigation throws them away. Cancel and a
   // save that lands both unmount the editor, so neither asks.
-  const current = JSON.stringify({ enabled, policy, revise, maxReviseLoops, triggers, everyNSteps, checkers })
+  const current = JSON.stringify({ enabled, policy, revise, markAnswer, maxReviseLoops, triggers, everyNSteps, checkers })
   const [seeded] = useState(current)
   const guard = useLeaveGuard(current !== seeded && !mutation.isPending)
 
@@ -126,9 +129,21 @@ export function VerifyConfigEditor({ agent, onDone }: { agent: Agent; onDone: ()
                   <Switch id="verify-revise" checked={revise} onCheckedChange={setRevise} />
                 </div>
                 <p className="text-xs text-muted-foreground" data-testid="verify-revise-help">
-                  Off: the checker gives its verdict and reasons, and the answer goes out as written, with a note when
+                  Off: the checker gives its verdict and reasons, and the answer goes out as written; the run says when
                   its check didn&apos;t pass. On: a failed check sends the answer back to be fixed, which can change
                   correct answers and costs a model call per round.
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="verify-mark-answer">Show the check&apos;s note with the answer</Label>
+                  <Switch id="verify-mark-answer" checked={markAnswer} onCheckedChange={setMarkAnswer} />
+                </div>
+                <p className="text-xs text-muted-foreground" data-testid="verify-mark-answer-help">
+                  Off: whoever receives the answer (a visitor, a channel, an API caller) gets it as the agent wrote it, and
+                  the check&apos;s note is on the run only. On: an answer whose check didn&apos;t pass goes out with the note
+                  above it.
                 </p>
               </div>
 

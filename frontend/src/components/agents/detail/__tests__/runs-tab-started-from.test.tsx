@@ -82,6 +82,8 @@ describe('where a run came from', () => {
 
 describe('runStartedFrom', () => {
   it.each([
+    [{ source: 'try_it' }, 'Try it'],
+    [{ source: 'manual' }, 'Dashboard'],
     [{ source: 'chat_cli' }, 'almyty chat'],
     [{ source: 'acp', client: { name: 'VS Code', id: 'vscode-acp-client' } }, 'VS Code (ACP)'],
     [{ source: 'acp', client: { name: 'Zed', id: 'zed' } }, 'Zed (ACP)'],

@@ -108,4 +108,32 @@ describe('maskSecretText: env lines', () => {
     const out = maskSecretText('HOME=/home/me\nGITHUB_TOKEN=abc123\nAWS_SECRET_ACCESS_KEY=wJalr\n  export DB_PASSWORD="hunter2"\nSESSION_ID=s1\nPATH=/usr/bin\nEMPTY_KEY=');
     expect(out).toBe('HOME=/home/me\nGITHUB_TOKEN=[redacted]\nAWS_SECRET_ACCESS_KEY=[redacted]\n  export DB_PASSWORD=[redacted]\nSESSION_ID=[redacted]\nPATH=/usr/bin\nEMPTY_KEY=');
   });
+
+describe('maskSecretText: source code', () => {
+  it('leaves code whose secret-named keys hold calls, property accesses, templates and identifiers', () => {
+    const source = [
+      "const body = { email: String(input.email ?? ''), password: String(input.password ?? '') };",
+      'const token = process.env.API_TOKEN;',
+      "const secret = config.get('secret');",
+      'const headers = { authorization: `Bearer ${token}` };',
+      'if (password === confirm) return { token: await sign(body), apiKey: input.apiKey };',
+      'return fetch(url, { headers, password: pwd, token });',
+      'interface Login { password: string; token?: string }',
+      "def connect(password=None, token=os.environ['TOKEN']):",
+    ].join('\n');
+    expect(maskSecretText(source)).toBe(source);
+  });
+
+  it('leaves obvious placeholders in test fixtures', () => {
+    const fixture = "const user = { email: 'ada@example.com', password: 'test-password' };\nawait login({ password: 'changeme', token: 'fake-token' });";
+    expect(maskSecretText(fixture)).toBe(fixture);
+  });
+
+  it('still masks real values: quoted literals, compact pairs, token shapes inside code', () => {
+    expect(maskSecretText("const db = { password: 'hunter2x' };")).toBe("const db = { password: '[redacted]' };");
+    expect(maskSecretText('{"token": "q8Zr2Lx0Pw"}')).toBe('{"token": "[redacted]"}');
+    expect(maskSecretText('GET /login?password=hunter&user=a')).toBe('GET /login?password=[redacted]&user=a');
+    expect(maskSecretText(`const auth = '${GH_SHORT}';`)).not.toContain('ghp_');
+  });
+});
 });
