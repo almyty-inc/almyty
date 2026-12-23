@@ -11,10 +11,11 @@ import { findGatewayRun } from '../gateways/gateway-servable';
 import { MetricsRecorderService } from '../../common/metrics/metrics-recorder.service';
 import { MetricType } from '../../entities/usage-metric.entity';
 import { withChannelPolicy, type ChannelPolicy } from '../gateways/channel-policy.service';
-import { agentRunToTask } from './a2a-task.mapper';
+import { agentRunToTask, type TaskViewOptions } from './a2a-task.mapper';
 import { a2aPartsToAgentInput } from './a2a-part.mapper';
 import type {
   Task,
+  TaskState,
   JsonRpcResponse,
   StreamResponse,
   TaskStatusUpdateEvent,
@@ -29,15 +30,44 @@ import { A2A_ERROR_CODES, TERMINAL_TASK_STATES } from './types/a2a-spec.types';
  */
 const KEEPALIVE_INTERVAL_MS = 15_000;
 
+/**
+ * How long one A2A stream follows a run. Long enough to sit through a
+ * provider-side approval of ordinary length; past it the stream ends with
+ * the task's current state and the caller re-attaches with SubscribeToTask.
+ */
+export const A2A_STREAM_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** The run events after which the task may look different to the caller. */
+const LIFECYCLE_EVENTS: ReadonlySet<string> = new Set([
+  'step.completed',
+  'approval.decided',
+  'run.completed',
+  'run.failed',
+  'run.cancelled',
+]);
+
+/** States in which the caller must act before the task goes on; a stream ends there. */
+const INTERRUPTED_TASK_STATES: readonly TaskState[] = ['TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED'];
+
+/**
+ * The context a caller names: `message.contextId` (v1.0, where the Message
+ * carries it) or a top-level `params.contextId` (older clients). SendMessage
+ * and the streaming methods read it the same way.
+ */
+export function callerContextIdOf(params: any): string | undefined {
+  const id = params?.message?.contextId ?? params?.contextId;
+  return typeof id === 'string' && id.trim() ? id : undefined;
+}
+
 export class A2AMessageHandler {
   constructor(
     private readonly agentRuntimeService: AgentRuntimeService,
     private readonly runRepository: Repository<AgentRun>,
     private readonly messageRepository: Repository<Message>,
     private readonly helpers: {
-      pollForCompletion: (runId: string, organizationId: string) => Promise<Task>;
+      pollForCompletion: (runId: string, organizationId: string, view?: TaskViewOptions) => Promise<Task>;
       getRunMessages: (run: AgentRun) => Promise<Message[]>;
-      /** A context of `gateway`'s own agent (findGatewayRun), or null. */
+      /** A context of `gateway`'s own agent (findGatewayRun, or the caller's own contextId), or null. */
       findActiveRunByConversationId: (conversationId: string, gateway: Gateway) => Promise<AgentRun | null>;
       writeStreamResponse: (res: Response, rpcId: string | number, payload: StreamResponse) => void;
       jsonRpcError: (id: string | number | null, code: number, message: string, data?: any) => JsonRpcResponse;
@@ -86,6 +116,47 @@ export class A2AMessageHandler {
   }
 
   /**
+   * Where a message lands: input for a run of this context that waits for
+   * it, or a new run. A new run in a context the caller named carries that
+   * context id (so GetTask, ListTasks and a later message find it) and goes
+   * on the conversation of the context's last run, so the agent has what was
+   * said before. Shared by SendMessage and the streaming methods.
+   */
+  private async deliver(
+    gateway: Gateway,
+    text: string,
+    contextId: string | undefined,
+    policy?: ChannelPolicy | null,
+  ): Promise<{ run: AgentRun; created: boolean; busy?: boolean }> {
+    // A context of this gateway's agent only: another agent's context id
+    // reads as one never seen, and starts a fresh run of this agent.
+    const existing = contextId ? await this.helpers.findActiveRunByConversationId(contextId, gateway) : null;
+    if (existing?.status === AgentRunStatus.WAITING_INPUT) {
+      await this.agentRuntimeService.sendInput(existing.id, gateway.organizationId, text);
+      return { run: existing, created: false };
+    }
+    // Still working on the last message: report it rather than start a second run.
+    if (existing && !existing.isDone()) return { run: existing, created: false, busy: true };
+
+    const run = await this.agentRuntimeService.startRun(
+      gateway.agentId,
+      gateway.organizationId,
+      null, // no user context in A2A calls
+      text,
+      // Runs in the gateway's scope: an A2A gateway serves its agent only
+      // when its own visibility covers it, re-checked on every message.
+      withChannelPolicy(policy, {
+        principal: gatewayPrincipal(gateway),
+        ...(existing?.conversationId ? { conversationId: existing.conversationId } : {}),
+        // Part of the row as created, not a write after the run began.
+        ...(contextId ? { metadata: { a2aContextId: contextId } } : {}),
+      }),
+    );
+    this.recordWorkflow(gateway);
+    return { run, created: true };
+  }
+
+  /**
    * Start or continue an agent run and wait for completion (with timeout).
    *
    * NOTE: Only autonomous agents are supported via A2A right now because
@@ -99,6 +170,7 @@ export class A2AMessageHandler {
     // The channel this A2A gateway is, already admitted by the caller:
     // every run below starts with its cost cap, channel stamp and memory rule.
     policy?: ChannelPolicy | null,
+    view: TaskViewOptions = {},
   ): Promise<Task> {
     if (!params?.message?.parts || !Array.isArray(params.message.parts)) {
       throw Object.assign(new Error('Invalid params: message.parts must be an array'), {
@@ -119,6 +191,10 @@ export class A2AMessageHandler {
           code: A2A_ERROR_CODES.TASK_NOT_FOUND,
         });
       }
+      if (existingRun.status === AgentRunStatus.WAITING_INPUT) {
+        await this.agentRuntimeService.sendInput(existingRun.id, gateway.organizationId, text);
+        return this.settle(existingRun, gateway, params, view, false);
+      }
       // Start a new run in the same conversation, returning the original task ID
       const newRun = await this.agentRuntimeService.startRun(
         gateway.agentId,
@@ -127,74 +203,44 @@ export class A2AMessageHandler {
         text,
         withChannelPolicy(policy, {
           ...(existingRun.conversationId ? { conversationId: existingRun.conversationId } : {}),
+          ...(existingRun.metadata?.a2aContextId ? { metadata: { a2aContextId: existingRun.metadata.a2aContextId } } : {}),
           principal: gatewayPrincipal(gateway),
         }),
       );
       this.recordWorkflow(gateway);
-      // Return task with the ORIGINAL task ID (the one the client sent)
-      const messages = await this.helpers.getRunMessages(newRun);
-      const task = agentRunToTask(newRun, messages);
+      const task = await this.settle(newRun, gateway, params, view, true);
       task.id = taskId; // preserve the task ID the client expects
       return task;
     }
 
-    // If contextId is provided, look for an existing conversation/run
-    if (params.contextId) {
-      // A context of this gateway's agent only: another agent's context id
-      // reads as one never seen, and starts a fresh run of this agent.
-      const existingRun = await this.helpers.findActiveRunByConversationId(params.contextId, gateway);
-
-      if (existingRun) {
-        if (existingRun.status === AgentRunStatus.WAITING_INPUT) {
-          await this.agentRuntimeService.sendInput(
-            existingRun.id,
-            gateway.organizationId,
-            text,
-          );
-          if (this.shouldBlock(params)) {
-            return this.helpers.pollForCompletion(existingRun.id, gateway.organizationId);
-          }
-          const refreshed = await this.agentRuntimeService.getRun(existingRun.id, gateway.organizationId);
-          const msgs = await this.helpers.getRunMessages(refreshed);
-          return agentRunToTask(refreshed, msgs);
-        }
-
-        // Run exists but is still processing -- return current state
-        if (!existingRun.isDone()) {
-          const msgs = await this.helpers.getRunMessages(existingRun);
-          return agentRunToTask(existingRun, msgs);
-        }
-      }
+    const { run, created, busy } = await this.deliver(gateway, text, callerContextIdOf(params), policy);
+    if (busy) {
+      // Run exists but is still processing -- return current state
+      const msgs = await this.helpers.getRunMessages(run);
+      return agentRunToTask(run, msgs, view);
     }
+    return this.settle(run, gateway, params, view, created);
+  }
 
-    // If the A2A message carries a contextId, the run starts with it, so we
-    // can round-trip it in ListTasks / GetTask responses and filter by it
-    // later. Part of the row as created, not a write after the run began.
-    const externalContextId = params.message?.contextId;
-
-    // Start a new run -- return immediately, client polls via GetTask
-    const run = await this.agentRuntimeService.startRun(
-      gateway.agentId,
-      gateway.organizationId,
-      null, // no user context in A2A calls
-      text,
-      // Runs in the gateway's scope: an A2A gateway serves its agent only
-      // when its own visibility covers it, re-checked on every message.
-      withChannelPolicy(policy, {
-        principal: gatewayPrincipal(gateway),
-        ...(externalContextId ? { metadata: { a2aContextId: externalContextId } } : {}),
-      }),
-    );
-    this.recordWorkflow(gateway);
-
-    // Hold the response only when the client asked for it (see shouldBlock).
+  /**
+   * The task a SendMessage answers with: settled when the caller waits (see
+   * shouldBlock), else as it stands, SUBMITTED for one this request created.
+   */
+  private async settle(
+    run: AgentRun,
+    gateway: Gateway,
+    params: any,
+    view: TaskViewOptions,
+    created: boolean,
+  ): Promise<Task> {
     if (this.shouldBlock(params)) {
-      return this.helpers.pollForCompletion(run.id, gateway.organizationId);
+      return this.helpers.pollForCompletion(run.id, gateway.organizationId, view);
     }
-
-    // Return task in initial state -- client uses GetTask to poll
-    const messages = await this.helpers.getRunMessages(run);
-    return agentRunToTask(run, messages);
+    // A run this request created is as startRun returned it; one that was
+    // handed input has moved on since it was read.
+    const current = created ? run : await this.agentRuntimeService.getRun(run.id, gateway.organizationId);
+    const messages = await this.helpers.getRunMessages(current);
+    return agentRunToTask(current, messages, { ...view, submitted: created });
   }
 
   async handleMessageStream(
@@ -204,6 +250,7 @@ export class A2AMessageHandler {
     req: Request,
     res: Response,
     policy?: ChannelPolicy | null,
+    view: TaskViewOptions = {},
   ): Promise<void> {
     if (!params?.message?.parts) {
       const error = this.helpers.jsonRpcError(rpcId, A2A_ERROR_CODES.INVALID_PARAMS, 'Missing message.parts in params');
@@ -215,40 +262,13 @@ export class A2AMessageHandler {
 
     this.openSseStream(res);
 
-    let run: AgentRun;
+    const { run, created } = await this.deliver(gateway, text, callerContextIdOf(params), policy);
 
-    // Resume or start a new run
-    if (params.contextId) {
-      const existingRun = await this.helpers.findActiveRunByConversationId(params.contextId, gateway);
-      if (existingRun && existingRun.status === AgentRunStatus.WAITING_INPUT) {
-        await this.agentRuntimeService.sendInput(
-          existingRun.id,
-          gateway.organizationId,
-          text,
-        );
-        run = existingRun;
-      } else {
-        run = await this.agentRuntimeService.startRun(
-          gateway.agentId,
-          gateway.organizationId,
-          null,
-          text,
-          withChannelPolicy(policy, { principal: gatewayPrincipal(gateway) }),
-        );
-        this.recordWorkflow(gateway);
-      }
-    } else {
-      run = await this.agentRuntimeService.startRun(
-        gateway.agentId,
-        gateway.organizationId,
-        null,
-        text,
-        withChannelPolicy(policy, { principal: gatewayPrincipal(gateway) }),
-      );
-      this.recordWorkflow(gateway);
-    }
+    // The task first: SUBMITTED for one this message created, else as it stands.
+    const messages = await this.helpers.getRunMessages(run);
+    this.helpers.writeStreamResponse(res, rpcId, { task: agentRunToTask(run, messages, { ...view, submitted: created }) });
 
-    await this.pipeRunToStream(run.id, rpcId, req, res);
+    await this.pipeRunToStream(run.id, rpcId, req, res, view);
   }
 
   /**
@@ -263,6 +283,7 @@ export class A2AMessageHandler {
     rpcId: string | number,
     req: Request,
     res: Response,
+    view: TaskViewOptions = {},
   ): Promise<void> {
     if (!params?.id) {
       throw Object.assign(new Error('Missing task id'), {
@@ -286,7 +307,7 @@ export class A2AMessageHandler {
     }
 
     const messages = await this.helpers.getRunMessages(run);
-    const task = agentRunToTask(run, messages);
+    const task = agentRunToTask(run, messages, view);
 
     // Spec: subscribing to a task in a terminal state is an unsupported
     // operation -- there will never be another event to deliver.
@@ -302,7 +323,7 @@ export class A2AMessageHandler {
     // left guessing about everything it missed while disconnected.
     this.helpers.writeStreamResponse(res, rpcId, { task });
 
-    await this.pipeRunToStream(run.id, rpcId, req, res);
+    await this.pipeRunToStream(run.id, rpcId, req, res, view);
   }
 
   // --- SSE plumbing ------------------------------------------------------
@@ -323,37 +344,48 @@ export class A2AMessageHandler {
     res.flushHeaders?.();
   }
 
+  /** Whether the client is still there to write to. */
+  private open(res: Response): boolean {
+    return !res.writableEnded && !res.destroyed;
+  }
+
   /**
-   * Attach to a run's event emitter and translate its events into A2A
-   * StreamResponse frames until the run finishes or the client hangs up.
+   * Follow a run to its end on an open SSE response, as A2A StreamResponse
+   * frames, then end the response.
+   *
+   * The run's events are read from its Redis stream (`run:<id>:events`,
+   * AgentRuntimeService.subscribeRunEvents), the stream hosted chat reads,
+   * not from a pod-local emitter: the run usually steps on another pod than
+   * the one holding this connection, and an emitter there never fires here.
+   * The stream is read from its start, so a task subscribed to late is
+   * caught up from the log rather than missing what came before.
+   *
+   * Each lifecycle event (a step ended, an approval was decided, the run
+   * ended) is answered with the task as it now stands: a statusUpdate when
+   * its state or status message changed (WORKING, WORKING "Waiting for
+   * approval by ...", INPUT_REQUIRED), and at the end the artifact, then the
+   * terminal statusUpdate. Frames go out one at a time in order, and the
+   * response ends only after the last one is written: the old handler wrote
+   * from an async listener that raced a synchronous end().
+   *
+   * The stream ends at a terminal state, at an interrupted one (the caller
+   * must act: send input), when the caller goes away, or at
+   * A2A_STREAM_TIMEOUT_MS; the caller re-attaches with SubscribeToTask.
    */
   private async pipeRunToStream(
     runId: string,
     rpcId: string | number,
     req: Request,
     res: Response,
+    view: TaskViewOptions,
   ): Promise<void> {
-    const emitFinalSnapshot = async (): Promise<void> => {
-      const finalRun = await this.runRepository.findOne({ where: { id: runId } });
-      if (!finalRun) return;
-      const messages = await this.helpers.getRunMessages(finalRun);
-      const task = agentRunToTask(finalRun, messages);
-      this.writeStatusUpdate(res, rpcId, task);
-      this.writeArtifactUpdates(res, rpcId, task);
-    };
-
-    const emitter = this.agentRuntimeService.getRunEmitter(runId);
-    if (!emitter) {
-      // No emitter means the run already completed synchronously
-      await emitFinalSnapshot();
-      res.end();
-      return;
-    }
+    const stop = new AbortController();
+    req.on?.('close', () => stop.abort());
 
     // Keep-alive comment frames. SSE comments are ignored by every conforming
     // client but keep the connection from going idle at the proxy.
     const keepAlive = setInterval(() => {
-      if (res.destroyed) return;
+      if (!this.open(res)) return;
       try {
         res.write(': keep-alive\n\n');
       } catch {
@@ -362,40 +394,72 @@ export class A2AMessageHandler {
     }, KEEPALIVE_INTERVAL_MS);
     keepAlive.unref?.();
 
-    const onEvent = async (event: { type: string; data: any; timestamp: string }) => {
-      const updatedRun = await this.runRepository.findOne({ where: { id: runId } });
-      if (!updatedRun) return;
+    let lastShown: string | null = null;
+    let finished = false;
 
-      const messages = await this.helpers.getRunMessages(updatedRun);
-      const task = agentRunToTask(updatedRun, messages);
-      const isFinal = ['run.completed', 'run.failed', 'run.cancelled'].includes(event.type);
-
-      this.writeStatusUpdate(res, rpcId, task);
-
-      // If the run completed with an artifact, send it as well
-      if (isFinal) {
-        this.writeArtifactUpdates(res, rpcId, task);
+    // Write the task as it now stands. True once nothing more will come.
+    const showRun = async (): Promise<void> => {
+      if (finished || !this.open(res)) return;
+      const run = await this.runRepository.findOne({ where: { id: runId } });
+      if (!run) {
+        finished = true;
+        return;
       }
+      const messages = await this.helpers.getRunMessages(run);
+      const task = agentRunToTask(run, messages, view);
+      const state = task.status.state;
+      if (TERMINAL_TASK_STATES.includes(state)) {
+        this.writeArtifactUpdates(res, rpcId, task);
+        this.writeStatusUpdate(res, rpcId, task);
+        finished = true;
+        return;
+      }
+      const shown = `${state}\n${statusTextOf(task)}`;
+      if (shown !== lastShown) {
+        this.writeStatusUpdate(res, rpcId, task);
+        lastShown = shown;
+      }
+      if (INTERRUPTED_TASK_STATES.includes(state)) finished = true;
     };
 
-    const onDone = () => {
-      clearInterval(keepAlive);
-      emitter.removeListener('event', onEvent);
-      res.end();
+    // Frames go out strictly one after another.
+    let queue: Promise<void> = Promise.resolve();
+    const enqueue = () => {
+      queue = queue
+        .then(showRun)
+        .then(() => {
+          if (finished) stop.abort();
+        })
+        .catch(() => {
+          /* a failed read leaves the next event to try again */
+        });
+      return queue;
     };
 
-    emitter.on('event', onEvent);
-    emitter.once('done', onDone);
-
-    // Clean up if client disconnects
-    req.on('close', () => {
+    try {
+      await enqueue();
+      if (!finished && !stop.signal.aborted) {
+        await this.agentRuntimeService.subscribeRunEvents(
+          runId,
+          (event) => {
+            if (LIFECYCLE_EVENTS.has(event.type)) void enqueue();
+          },
+          stop.signal,
+          A2A_STREAM_TIMEOUT_MS,
+        );
+      }
+      await queue;
+      // The stream's own end (terminal event, time limit) with the task not
+      // shown as settled: show where it stands now.
+      if (!finished && this.open(res)) await enqueue();
+    } finally {
       clearInterval(keepAlive);
-      emitter.removeListener('event', onEvent);
-      emitter.removeListener('done', onDone);
-    });
+      if (this.open(res)) res.end();
+    }
   }
 
   private writeStatusUpdate(res: Response, rpcId: string | number, task: Task): void {
+    if (!this.open(res)) return;
     const statusUpdate: TaskStatusUpdateEvent = {
       taskId: task.id,
       contextId: task.contextId ?? task.id,
@@ -405,7 +469,7 @@ export class A2AMessageHandler {
   }
 
   private writeArtifactUpdates(res: Response, rpcId: string | number, task: Task): void {
-    if (!task.artifacts?.length) return;
+    if (!task.artifacts?.length || !this.open(res)) return;
     for (const artifact of task.artifacts) {
       const artifactUpdate: TaskArtifactUpdateEvent = {
         taskId: task.id,
@@ -416,4 +480,9 @@ export class A2AMessageHandler {
       this.helpers.writeStreamResponse(res, rpcId, { artifactUpdate });
     }
   }
+}
+
+/** The text of a task's status message, empty when it has none. */
+function statusTextOf(task: Task): string {
+  return (task.status.message?.parts ?? []).map((p) => p.text ?? '').join('\n');
 }

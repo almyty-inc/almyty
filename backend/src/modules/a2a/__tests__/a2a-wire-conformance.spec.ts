@@ -1,5 +1,3 @@
-import { EventEmitter } from 'events';
-
 import { A2AServerService } from '../a2a-server.service';
 import { A2AAgentCardService } from '../a2a-agent-card.service';
 import { a2aPartsToAgentInput, partsToText } from '../a2a-part.mapper';
@@ -265,22 +263,44 @@ describe('A2A wire conformance (v1.0 JSON-RPC binding)', () => {
   // -----------------------------------------------------------------------
 
   describe('message/stream SSE frames', () => {
-    const setupStream = async (rpcId: string | number = 7) => {
-      const emitter = new EventEmitter();
-      const run = makeRun();
+    /**
+     * A runtime whose run event stream the test feeds (`push`). The stream
+     * ends on a terminal event or when the handler aborts it, as
+     * AgentRuntimeEventsHelper.subscribeRunEvents does.
+     */
+    const streamingRuntime = (run: any) => {
+      let handler: ((e: any) => void) | null = null;
+      let finish: (() => void) | null = null;
       const runtime = {
         startRun: jest.fn().mockResolvedValue(run),
         getRun: jest.fn(),
         cancelRun: jest.fn(),
         sendInput: jest.fn(),
-        getRunEmitter: jest.fn().mockReturnValue(emitter),
+        subscribeRunEvents: jest.fn((_id: string, h: (e: any) => void, signal?: AbortSignal) => {
+          handler = h;
+          return new Promise<void>((resolve) => {
+            finish = resolve;
+            signal?.addEventListener('abort', () => resolve());
+          });
+        }),
       };
+      const push = (type: string) => {
+        handler?.({ type, data: {}, timestamp: '' });
+        if (['run.completed', 'run.failed', 'run.cancelled'].includes(type)) finish?.();
+      };
+      return { runtime, push };
+    };
+
+    const flush = () => new Promise((r) => setImmediate(r));
+
+    const setupStream = async (rpcId: string | number = 7, run: any = makeRun()) => {
+      const { runtime, push } = streamingRuntime(run);
       const runRepo = { findOne: jest.fn().mockResolvedValue(run) };
       const svc = makeService(runtime, runRepo);
       const res = makeRes();
       const req: any = { ...mockReq, on: jest.fn() };
 
-      await svc.handleJsonRpc(
+      const done = svc.handleJsonRpc(
         mockGateway,
         req,
         {
@@ -291,8 +311,10 @@ describe('A2A wire conformance (v1.0 JSON-RPC binding)', () => {
         },
         res as any,
       );
+      await flush();
+      await flush();
 
-      return { emitter, res, runtime, svc };
+      return { push, res, runtime, svc, runRepo, done };
     };
 
     it('sets the proxy-survival headers the MCP transport uses', async () => {
@@ -303,9 +325,9 @@ describe('A2A wire conformance (v1.0 JSON-RPC binding)', () => {
     });
 
     it('wraps every frame in a JSON-RPC response envelope reusing the request id', async () => {
-      const { emitter, res } = await setupStream('req-42');
-      emitter.emit('event', { type: 'run.step', data: {}, timestamp: '' });
-      await new Promise((r) => setImmediate(r));
+      const { push, res } = await setupStream('req-42');
+      push('step.completed');
+      await flush();
 
       const frames = sseFrames(res);
       expect(frames.length).toBeGreaterThan(0);
@@ -316,69 +338,56 @@ describe('A2A wire conformance (v1.0 JSON-RPC binding)', () => {
       }
     });
 
-    it('carries a StreamResponse statusUpdate, not a bare kind/type event', async () => {
-      const { emitter, res } = await setupStream();
-      emitter.emit('event', { type: 'run.step', data: {}, timestamp: '' });
-      await new Promise((r) => setImmediate(r));
-
-      const [frame] = sseFrames(res);
-      expect(frame.result.statusUpdate).toBeDefined();
-      expect(frame.result.statusUpdate.taskId).toBe(RUN_ID);
-      expect(typeof frame.result.statusUpdate.contextId).toBe('string');
-      expect(frame.result.statusUpdate.status.state).toBe('TASK_STATE_WORKING');
+    it('opens with the new task as SUBMITTED, then a WORKING statusUpdate', async () => {
+      const { res } = await setupStream();
+      const frames = sseFrames(res);
+      expect(frames[0].result.task.status.state).toBe('TASK_STATE_SUBMITTED');
+      const status = frames.find((f) => f.result.statusUpdate)!;
+      expect(status.result.statusUpdate.taskId).toBe(RUN_ID);
+      expect(typeof status.result.statusUpdate.contextId).toBe('string');
+      expect(status.result.statusUpdate.status.state).toBe('TASK_STATE_WORKING');
       // v1.0 removed the `kind` discriminator and the `final` flag; the old
       // hand-rolled payload had `type: 'status'` at the top level.
-      expect(frame.result.type).toBeUndefined();
-      expect(frame.result.kind).toBeUndefined();
-      expect(frame.result.statusUpdate.kind).toBeUndefined();
+      expect(status.result.type).toBeUndefined();
+      expect(status.result.kind).toBeUndefined();
+      expect(status.result.statusUpdate.kind).toBeUndefined();
     });
 
-    it('emits artifact updates under the artifactUpdate member', async () => {
-      const emitter = new EventEmitter();
-      const doneRun = makeRun({
-        status: 'completed',
-        output: 'the answer',
-        isDone: () => true,
-      });
-      const runtime = {
-        startRun: jest.fn().mockResolvedValue(doneRun),
-        getRun: jest.fn(),
-        cancelRun: jest.fn(),
-        sendInput: jest.fn(),
-        getRunEmitter: jest.fn().mockReturnValue(emitter),
-      };
-      const svc = makeService(runtime, {
-        findOne: jest.fn().mockResolvedValue(doneRun),
-      });
-      const res = makeRes();
+    it('emits the artifact, then the terminal status, then ends the response', async () => {
+      const run = makeRun();
+      const { push, res, runRepo, done } = await setupStream(1, run);
+      runRepo.findOne.mockResolvedValue(makeRun({ status: 'completed', output: 'the answer', isDone: () => true }));
+      push('run.completed');
+      await done;
 
-      await svc.handleJsonRpc(
-        mockGateway,
-        { ...mockReq, on: jest.fn() } as any,
-        {
-          jsonrpc: '2.0',
-          method: 'message/stream',
-          id: 1,
-          params: { message: { parts: [{ text: 'go' }] } },
-        },
-        res as any,
-      );
-
-      emitter.emit('event', { type: 'run.completed', data: {}, timestamp: '' });
-      await new Promise((r) => setImmediate(r));
-
-      const artifactFrames = sseFrames(res).filter(
-        (f) => f.result.artifactUpdate,
-      );
-      expect(artifactFrames).toHaveLength(1);
-      expect(artifactFrames[0].result.artifactUpdate.artifact.artifactId).toBeDefined();
-      expect(artifactFrames[0].result.artifactUpdate.taskId).toBe(RUN_ID);
+      const frames = sseFrames(res).map((f) => f.result);
+      const artifactAt = frames.findIndex((f) => f.artifactUpdate);
+      const completedAt = frames.findIndex((f) => f.statusUpdate?.status.state === 'TASK_STATE_COMPLETED');
+      expect(artifactAt).toBeGreaterThan(-1);
+      expect(frames[artifactAt].artifactUpdate.artifact.artifactId).toBeDefined();
+      expect(frames[artifactAt].artifactUpdate.taskId).toBe(RUN_ID);
+      expect(frames[artifactAt].artifactUpdate.lastChunk).toBe(true);
+      expect(completedAt).toBe(frames.length - 1);
+      expect(artifactAt).toBeLessThan(completedAt);
+      expect(res.end).toHaveBeenCalledTimes(1);
+      // Nothing written after the end.
+      const endOrder = (res.end as jest.Mock).mock.invocationCallOrder[0];
+      for (const order of (res.write as jest.Mock).mock.invocationCallOrder) expect(order).toBeLessThan(endOrder);
     });
 
     it('sends SSE keep-alive comments so a long run is not reaped at the proxy', async () => {
       jest.useFakeTimers();
       try {
-        const { res } = await setupStream();
+        const { runtime } = streamingRuntime(makeRun());
+        const svc = makeService(runtime, { findOne: jest.fn().mockResolvedValue(makeRun()) });
+        const res = makeRes();
+        void svc.handleJsonRpc(
+          mockGateway,
+          { ...mockReq, on: jest.fn() } as any,
+          { jsonrpc: '2.0', method: 'message/stream', id: 1, params: { message: { parts: [{ text: 'x' }] } } },
+          res as any,
+        );
+        for (let i = 0; i < 20; i++) await Promise.resolve();
         expect(res.writes.some((w) => w.startsWith(': keep-alive'))).toBe(false);
         jest.advanceTimersByTime(15_000);
         expect(res.writes.some((w) => w.startsWith(': keep-alive'))).toBe(true);
@@ -394,15 +403,15 @@ describe('A2A wire conformance (v1.0 JSON-RPC binding)', () => {
 
   describe('SubscribeToTask / tasks/resubscribe', () => {
     const makeSubscribeService = (run: any) => {
-      const emitter = new EventEmitter();
       const runtime = {
         startRun: jest.fn(),
         getRun: jest.fn(),
         cancelRun: jest.fn(),
-        getRunEmitter: jest.fn().mockReturnValue(emitter),
+        // The run's stream has nothing more for this test: it ends at once.
+        subscribeRunEvents: jest.fn().mockResolvedValue(undefined),
       };
       return {
-        emitter,
+        runtime,
         svc: makeService(runtime, { findOne: jest.fn().mockResolvedValue(run) }),
       };
     };
@@ -460,7 +469,7 @@ describe('A2A wire conformance (v1.0 JSON-RPC binding)', () => {
         startRun: jest.fn(),
         getRun: jest.fn(),
         cancelRun: jest.fn(),
-        getRunEmitter: jest.fn(),
+        subscribeRunEvents: jest.fn(),
       };
       const svc = makeService(runtime, {
         findOne: jest.fn().mockResolvedValue(null),

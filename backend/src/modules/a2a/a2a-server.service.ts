@@ -10,7 +10,7 @@ import { Message } from '../../entities/message.entity';
 
 import { AgentRuntimeService } from '../agents/agent-runtime.service';
 import { A2AAgentCardService } from './a2a-agent-card.service';
-import { agentRunToTask } from './a2a-task.mapper';
+import { agentRunToTask, type TaskViewOptions } from './a2a-task.mapper';
 import { A2AMessageHandler } from './a2a-message.handler';
 import { A2ATaskHandler } from './a2a-task.handler';
 import { findGatewayRun } from '../gateways/gateway-servable';
@@ -28,6 +28,7 @@ import { A2A_ERROR_CODES } from './types/a2a-spec.types';
 /** Default poll timeout for message/send (ms). */
 const SEND_POLL_TIMEOUT_MS = 30_000;
 const SEND_POLL_INTERVAL_MS = 500;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The JSON-RPC methods that start or continue a task, and so spend: the
@@ -137,6 +138,9 @@ export class A2AServerService {
     }
 
     const rpcReq = body as JsonRpcRequest;
+    // Who approves on the provider's side, named to the caller while a task
+    // waits for that approval.
+    const view: TaskViewOptions = { providerName: context?.org?.name ?? null };
 
     try {
       // Normalize method names: support both v0.2.x (message/send) and v1.0 (SendMessage)
@@ -149,7 +153,7 @@ export class A2AServerService {
             organizationId: gateway.organizationId,
             dimensions: { agentId: gateway.agentId },
           });
-          const task = await this.messageHandler.handleMessageSend(gateway, rpcReq.params, rpcReq.id, context?.policy);
+          const task = await this.messageHandler.handleMessageSend(gateway, rpcReq.params, rpcReq.id, context?.policy, view);
           // v1.0 (PascalCase) wraps in { task }, v0.2.x returns task directly
           const result = method === 'SendMessage' ? { task } : task;
           res.json(this.jsonRpcSuccess(rpcReq.id, result));
@@ -163,7 +167,7 @@ export class A2AServerService {
             organizationId: gateway.organizationId,
             dimensions: { agentId: gateway.agentId },
           });
-          await this.messageHandler.handleMessageStream(gateway, rpcReq.params, rpcReq.id, req, res, context?.policy);
+          await this.messageHandler.handleMessageStream(gateway, rpcReq.params, rpcReq.id, req, res, context?.policy, view);
           return;
         }
 
@@ -172,27 +176,27 @@ export class A2AServerService {
         // `tasks/resubscribe` is what v0.2.x / v0.3.x clients send.
         case 'SubscribeToTask':
         case 'tasks/resubscribe': {
-          await this.messageHandler.handleTaskSubscribe(gateway, rpcReq.params, rpcReq.id, req, res);
+          await this.messageHandler.handleTaskSubscribe(gateway, rpcReq.params, rpcReq.id, req, res, view);
           return;
         }
 
         case 'tasks/get':
         case 'GetTask': {
-          const task = await this.taskHandler.handleTasksGet(gateway, rpcReq.params, rpcReq.id);
+          const task = await this.taskHandler.handleTasksGet(gateway, rpcReq.params, rpcReq.id, view);
           res.json(this.jsonRpcSuccess(rpcReq.id, task));
           return;
         }
 
         case 'tasks/cancel':
         case 'CancelTask': {
-          const task = await this.taskHandler.handleTasksCancel(gateway, rpcReq.params, rpcReq.id);
+          const task = await this.taskHandler.handleTasksCancel(gateway, rpcReq.params, rpcReq.id, view);
           res.json(this.jsonRpcSuccess(rpcReq.id, task));
           return;
         }
 
         case 'tasks/list':
         case 'ListTasks': {
-          const result = await this.taskHandler.handleTasksList(gateway, rpcReq.params, rpcReq.id);
+          const result = await this.taskHandler.handleTasksList(gateway, rpcReq.params, rpcReq.id, view);
           res.json(this.jsonRpcSuccess(rpcReq.id, result));
           return;
         }
@@ -261,6 +265,7 @@ export class A2AServerService {
   private async pollForCompletion(
     runId: string,
     organizationId: string,
+    view: TaskViewOptions = {},
   ): Promise<Task> {
     const maxAttempts = Math.ceil(SEND_POLL_TIMEOUT_MS / SEND_POLL_INTERVAL_MS);
 
@@ -276,7 +281,7 @@ export class A2AServerService {
 
       if (run.isDone() || run.status === AgentRunStatus.WAITING_INPUT) {
         const messages = await this.getRunMessages(run);
-        return agentRunToTask(run, messages);
+        return agentRunToTask(run, messages, view);
       }
 
       await this.sleep(SEND_POLL_INTERVAL_MS);
@@ -287,15 +292,33 @@ export class A2AServerService {
       where: { id: runId, organizationId },
     });
     const messages = run ? await this.getRunMessages(run) : [];
-    return agentRunToTask(run, messages);
+    return agentRunToTask(run, messages, view);
   }
 
-  /** The latest run of `gateway`'s own agent in this conversation, or null. */
+  /**
+   * The latest run of `gateway`'s own agent in this context, or null: by
+   * our conversation id, else by the context id the caller chose itself
+   * (`metadata.a2aContextId`, stamped on every run started in it). An
+   * official A2A client makes up its own context id, so without the second
+   * lookup its follow-up messages never found the run waiting for them.
+   */
   private async findActiveRunByConversationId(
     conversationId: string,
     gateway: Gateway,
   ): Promise<AgentRun | null> {
-    return findGatewayRun(this.runRepository, gateway, { conversationId });
+    // conversationId is a uuid column: any other id can only be the caller's own.
+    const byConversation = UUID_RE.test(conversationId)
+      ? await findGatewayRun(this.runRepository, gateway, { conversationId })
+      : null;
+    if (byConversation || !gateway?.agentId || !gateway.organizationId) return byConversation;
+    if (typeof (this.runRepository as any).createQueryBuilder !== 'function') return null;
+    return this.runRepository
+      .createQueryBuilder('run')
+      .where('run.organizationId = :orgId', { orgId: gateway.organizationId })
+      .andWhere('run.agentId = :agentId', { agentId: gateway.agentId })
+      .andWhere("run.metadata->>'a2aContextId' = :extCtx", { extCtx: conversationId })
+      .orderBy('run.createdAt', 'DESC')
+      .getOne();
   }
 
   private async getRunMessages(run: AgentRun): Promise<Message[]> {

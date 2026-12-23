@@ -5,7 +5,7 @@ import { AgentRun } from '../../entities/agent-run.entity';
 import { Message } from '../../entities/message.entity';
 
 import { AgentRuntimeService } from '../agents/agent-runtime.service';
-import { agentRunToTask } from './a2a-task.mapper';
+import { agentRunToTask, type TaskViewOptions } from './a2a-task.mapper';
 import { findGatewayRun } from '../gateways/gateway-servable';
 import type { Task } from './types/a2a-spec.types';
 import { A2A_ERROR_CODES } from './types/a2a-spec.types';
@@ -24,6 +24,7 @@ export class A2ATaskHandler {
     gateway: Gateway,
     params: any,
     _rpcId: string | number,
+    view: TaskViewOptions = {},
   ): Promise<Task> {
     if (!params?.id) {
       throw Object.assign(new Error('Missing task id'), {
@@ -49,7 +50,7 @@ export class A2ATaskHandler {
     }
 
     const messages = await this.helpers.getRunMessages(run);
-    const task = agentRunToTask(run, messages);
+    const task = agentRunToTask(run, messages, view);
 
     // Ensure clients can observe the WORKING state before terminal states.
     // If the run completed within 1s of creation, report WORKING so polling
@@ -81,6 +82,7 @@ export class A2ATaskHandler {
     gateway: Gateway,
     params: any,
     _rpcId: string | number,
+    view: TaskViewOptions = {},
   ): Promise<Task> {
     if (!params?.id) {
       throw Object.assign(new Error('Missing task id'), {
@@ -109,7 +111,7 @@ export class A2ATaskHandler {
         gateway.organizationId,
       );
       const messages = await this.helpers.getRunMessages(run);
-      return agentRunToTask(run, messages);
+      return agentRunToTask(run, messages, view);
     } catch (error: any) {
       if (error.message?.includes('already completed') || error.message?.includes('not cancelable')) {
         // If the task completed within the 1-second WORKING buffer, accept
@@ -118,7 +120,7 @@ export class A2ATaskHandler {
           const ageMs = Date.now() - new Date(existing.createdAt).getTime();
           if (ageMs < 2000) {
             const messages = await this.helpers.getRunMessages(existing);
-            const task = agentRunToTask(existing, messages);
+            const task = agentRunToTask(existing, messages, view);
             task.status = { state: 'TASK_STATE_CANCELED', timestamp: new Date().toISOString() };
             task.artifacts = undefined;
             return task;
@@ -148,6 +150,7 @@ export class A2ATaskHandler {
     gateway: Gateway,
     params: any,
     _rpcId: string | number,
+    view: TaskViewOptions = {},
   ): Promise<{ tasks: Task[]; nextPageToken?: string; totalSize?: number; pageSize?: number }> {
     const agentId = gateway.agentId;
     const orgId = gateway.organizationId;
@@ -298,7 +301,7 @@ export class A2ATaskHandler {
     const tasks: Task[] = [];
     for (const run of pageRuns) {
       const messages = await this.helpers.getRunMessages(run);
-      const task = agentRunToTask(run, messages);
+      const task = agentRunToTask(run, messages, view);
       // Apply same WORKING state buffer as GetTask
       const isTerminal = ['TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED'].includes(task.status.state);
       if (isTerminal && run.createdAt) {

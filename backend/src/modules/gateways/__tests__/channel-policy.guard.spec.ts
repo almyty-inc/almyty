@@ -63,8 +63,8 @@ describe('channels start runs under their agent policy', () => {
   it('A2A hands the admitted policy to the message handler', () => {
     expect(read('gateways/unified-gateway-delegation.helper.ts')).toMatch(/handleJsonRpc\([^)]*\{[^}]*policy,/s);
     const server = read('a2a/a2a-server.service.ts');
-    expect(server).toMatch(/handleMessageSend\(gateway, rpcReq\.params, rpcReq\.id, context\?\.policy\)/);
-    expect(server).toMatch(/handleMessageStream\(gateway, rpcReq\.params, rpcReq\.id, req, res, context\?\.policy\)/);
+    expect(server).toMatch(/handleMessageSend\(gateway, rpcReq\.params, rpcReq\.id, context\?\.policy(, view)?\)/);
+    expect(server).toMatch(/handleMessageStream\(gateway, rpcReq\.params, rpcReq\.id, req, res, context\?\.policy(, view)?\)/);
   });
 
   it('the gateways module provides and exports the policy', () => {
