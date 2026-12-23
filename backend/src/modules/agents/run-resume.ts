@@ -58,6 +58,8 @@ export interface ModelAnswered {
     tokens: number;
     folded: number;
     foldedTotal: number;
+    /** The model that wrote the summary, for its line in "Cost by role". */
+    model?: string;
   };
 }
 
