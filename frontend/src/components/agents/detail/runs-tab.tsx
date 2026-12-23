@@ -508,6 +508,16 @@ function OpenedRun({
       if (agentId) queryClient.invalidateQueries({ queryKey: ['agent-runs', agentId] })
     },
   })
+  // The banner at the top of the page reads the latest run under its own
+  // key: a run that leaves "waiting for approval" (approved, rejected) or
+  // finishes moves it on, instead of the amber banner staying until a reload.
+  const status = run.status
+  const seenStatus = React.useRef(status)
+  useEffect(() => {
+    if (seenStatus.current === status) return
+    seenStatus.current = status
+    if (agentId) queryClient.invalidateQueries({ queryKey: ['agent-latest-run', agentId] })
+  }, [status, agentId, queryClient])
   // A teammate's tool id read by the name set on the page, for steps recorded before calls carried it.
   const toolLabels = teammateToolLabels(run)
   const stopped = stoppedOn(run)

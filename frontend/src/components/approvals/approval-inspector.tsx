@@ -159,7 +159,11 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
 
   const decided = () => {
     queryClient.invalidateQueries({ queryKey: ['approvals'] })
-    if (row.agentId) queryClient.invalidateQueries({ queryKey: ['agent-runs', row.agentId] })
+    if (row.agentId) {
+      // The run moves on: its row, and the "Waiting for your approval"
+      // banner on the agent's page, which reads the latest run on its own key.
+      for (const key of ['agent-runs', 'agent-executions', 'agent-latest-run', 'agent']) queryClient.invalidateQueries({ queryKey: [key, row.agentId] })
+    }
     setIntent(null)
     setDecisionReason('')
   }

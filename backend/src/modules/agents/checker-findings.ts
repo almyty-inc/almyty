@@ -717,3 +717,78 @@ function openedIn(evidence: string, id: string): boolean {
     .map((part) => part.split('\n')[0])
     .some((head) => /^[\w.-]+ \{/.test(head) && head.includes(`"${id}"`));
 }
+
+/** The keys a checker puts a quoted passage under, and the ones it names its source with. */
+const QUOTE_KEYS = ['excerpt', 'quote', 'text', 'evidence', 'content', 'snippet', 'passage', 'body'];
+const SOURCE_KEYS = ['source', 'id', 'sourceId', 'doc', 'document', 'kb', 'article'];
+/** A JSON key a checker's evidence string starts with, the way models leak it: `excerpt":"`, `"excerpt": "`. */
+const LEAKED_KEY = new RegExp(`^"?(${[...QUOTE_KEYS, ...SOURCE_KEYS].join('|')})"?\\s*:\\s*`, 'i');
+/** A source id in front of a quote: "KB-150", "FAQ-12", "DOC_7-3". */
+const LEADING_SOURCE_ID = /^([A-Z][A-Z0-9_]*-\d+[A-Za-z0-9]*)(?=\s*[:"“,—–-]|\s*$)[\s:,—–-]*/;
+
+function tidyQuote(text: string): string {
+  return text
+    .replace(/\\"/g, '"')
+    .replace(/^[\s{[,"“”'‘’]+/, '')
+    .replace(/[\s}\],"“”'‘’]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * A checker's evidence as the passage it quotes and the source it names,
+ * apart. Models hand it over as an object, as JSON, or as a string with
+ * JSON leaking into it (`KB-150 "excerpt": "Return any grinder..."`,
+ * `excerpt":"Return any grinder...`); the run view shows the quote once,
+ * with its source beside it, whichever way it came.
+ */
+export function splitEvidence(raw: unknown): { quote: string; source?: string } {
+  const fromObject = (o: Record<string, unknown>): { quote: string; source?: string } | null => {
+    const quoteKey = QUOTE_KEYS.find((k) => typeof o[k] === 'string' && (o[k] as string).trim());
+    if (!quoteKey) return null;
+    const sourceKey = SOURCE_KEYS.find((k) => (typeof o[k] === 'string' || typeof o[k] === 'number') && String(o[k]).trim());
+    const inner = splitEvidence(o[quoteKey]);
+    const source = sourceKey ? String(o[sourceKey]).trim() : inner.source;
+    return { quote: inner.quote, ...(source ? { source } : {}) };
+  };
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return fromObject(raw as Record<string, unknown>) ?? { quote: '' };
+  let s = String(raw ?? '').trim();
+  if (/^\{[\s\S]*\}$/.test(s)) {
+    try {
+      const parsed = JSON.parse(s);
+      if (parsed && typeof parsed === 'object') {
+        const got = fromObject(parsed);
+        if (got) return got;
+      }
+    } catch {
+      // Not JSON after all: read it as text.
+    }
+  }
+  let source: string | undefined;
+  for (let i = 0; i < 6; i++) {
+    s = s.replace(/^[\s{[,]+/, '');
+    const id = source ? null : LEADING_SOURCE_ID.exec(s);
+    if (id) {
+      source = id[1];
+      s = s.slice(id[0].length);
+      continue;
+    }
+    const key = LEAKED_KEY.exec(s);
+    if (!key) break;
+    s = s.slice(key[0].length);
+    if (SOURCE_KEYS.some((k) => k.toLowerCase() === key[1].toLowerCase())) {
+      const value = /^"([^"]*)"\s*,?\s*/.exec(s);
+      if (value) {
+        source = source ?? (value[1].trim() || undefined);
+        s = s.slice(value[0].length);
+      }
+    }
+  }
+  // The way a checker quotes: "the passage" (KB-150).
+  const tail = /^([\s\S]*?)\s*\(([A-Z][A-Z0-9_]*-\d+[A-Za-z0-9]*)\)\s*$/.exec(s);
+  if (tail && tail[1].trim()) {
+    s = tail[1];
+    source = source ?? tail[2];
+  }
+  return { quote: tidyQuote(s), ...(source ? { source } : {}) };
+}
