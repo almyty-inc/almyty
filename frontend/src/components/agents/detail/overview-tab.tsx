@@ -62,7 +62,7 @@ import { WaitingApprovalNote } from './waiting-approval'
 import { RunStatusBadge } from './run-status-badge'
 import { AlwaysOnCard } from './always-on-card'
 import { AccessCard } from './access-card'
-import { AssistantMarkdown } from '@/components/hosted-chat/assistant-markdown'
+import { AssistantMarkdown, preloadMarkdown } from '@/components/hosted-chat/assistant-markdown'
 import { modelsApi } from '@/lib/models-api'
 import { answerAndSettle, invokeAndSettle, runOutcome } from '@/lib/agent-run'
 import { useNavigate } from 'react-router-dom'
@@ -241,6 +241,8 @@ export function OverviewTab({
   const handleTest = () => {
     const message = testInput
     setTestLoading(true)
+    // The answer renders as markdown the moment it arrives, not as raw text while the renderer loads.
+    preloadMarkdown()
     setTestOutput(null)
     setTestRun(null)
     setTestError(null)
@@ -293,10 +295,11 @@ export function OverviewTab({
     <>
       {/* Models & Verification — the autonomous multi-LLM story */}
       {agent.mode === 'autonomous' && <AgentConfigPanel agent={agent} />}
-      {/* Try It + Integration */}
-      <div className="grid gap-6 md:grid-cols-2">
+      {/* Try it gets the full width, so its chat reads like a chat; the
+          Integration snippets sit below it. */}
+      <div className="grid gap-6">
         {/* Try It */}
-        <Card>
+        <Card data-testid="try-it-card">
           <CardHeader>
             <CardTitle className="text-base">Try it</CardTitle>
           </CardHeader>

@@ -67,7 +67,7 @@ const VISIBILITY_LABEL = {
 } as const
 
 /** One segment of the Workflow/Autonomous control, as the shared segmented tabs draw it. */
-const MODE_SEGMENT = 'flex-1 sm:flex-none h-8 rounded-md px-3 text-sm font-semibold transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+const MODE_SEGMENT = 'flex-1 sm:flex-none h-7 sm:h-8 rounded-md px-3 text-xs sm:text-sm font-semibold transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const MODE_SEGMENT_ON = 'bg-card text-foreground shadow-sm'
 const MODE_SEGMENT_OFF = 'text-muted-foreground hover:text-foreground'
 
@@ -98,7 +98,9 @@ export function BuilderToolbar({
 }: BuilderToolbarProps) {
   const scope = visibility ? VISIBILITY_LABEL[visibility] : null
   return (
-    <div className="flex flex-wrap items-center gap-y-2 px-2 sm:px-4 py-2 border-b bg-background shrink-0 sticky top-0 z-30">
+    // Below md the toolbar is not sticky and sits tighter: on a 360x640 phone it
+    // scrolls away with the page instead of keeping a third of the screen.
+    <div className="flex flex-wrap items-center gap-y-1 sm:gap-y-2 px-2 sm:px-4 py-1 sm:py-2 border-b bg-background shrink-0 md:sticky md:top-0 z-30" data-testid="builder-toolbar">
       <div className="flex items-center gap-1 sm:gap-2 min-w-0 mr-auto">
         <Button variant="ghost" size="icon" className="shrink-0" aria-label="Back to agents" onClick={onBack}>
           <ArrowLeft className="h-4 w-4" />

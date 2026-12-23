@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { screen } from '@testing-library/react'
 
 import { renderWithProviders } from '@/test/setup'
-import { StepBody, recalledByTool, toolCallOf } from '../step-body'
+import { StepBody, memoryLookupResult, memoryStoreSummary, recalledByTool, toolCallOf } from '../step-body'
 
 const recall = (output: unknown) => ({
   type: 'tool_call',
@@ -33,11 +33,39 @@ describe('a recall_memory step', () => {
     ])
   })
 
-  it('shows an answer that is not a list as its sentence', () => {
-    const step = recall('No other memories: the relevant ones are already in your context (Relevant Memories).')
+  it('says what the lookup found, not the sentence written for the model', () => {
+    const step = recall('No other memories: the relevant ones are already in your context (Relevant Memories). There is no need to search memory again for them.')
     expect(recalledByTool(step as any)).toBeNull()
     renderWithProviders(<StepBody step={step as any} index={1} />)
-    expect(screen.getByTestId('run-step-1-output')).toHaveTextContent('No other memories')
+    expect(screen.getByTestId('run-step-1-result')).toHaveTextContent('Found nothing new: the memories it found were already recalled for this run')
+    expect(screen.queryByTestId('run-step-1-output')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/Relevant Memories|in your context/)
+  })
+
+  it('counts the memories a lookup found, and says when it found none', () => {
+    expect(memoryLookupResult(recall('- The shop opens on Saturdays.\n- Next step: order clay.') as any)).toBe('Found 2 memories')
+    expect(memoryLookupResult(recall('No relevant memories found.') as any)).toBe('No memories found')
+    expect(memoryLookupResult(recall('Something else entirely') as any)).toBeNull()
+  })
+
+  it('shows a store_memory save as what was saved, not the tool’s answer to the model', () => {
+    const step = {
+      type: 'tool_call',
+      input: { tool: 'store_memory', parameters: { content: 'The class is on Saturday.', tags: ['pottery'] } },
+      output: 'Saved. It is kept once this run finishes with its answer; there is no need to save it again.',
+    }
+    renderWithProviders(<StepBody step={step as any} index={2} />)
+    expect(screen.getByTestId('run-step-2-summary')).toHaveTextContent('Saved 1 new memory, kept when the run finishes')
+    expect(screen.getByTestId('run-step-2-saved')).toHaveTextContent('The class is on Saturday.')
+    expect(document.body.textContent).not.toMatch(/no need to save it again/)
+  })
+
+  it('names a repeat or refused save in words', () => {
+    const store = (output: unknown) => ({ type: 'tool_call', input: { tool: 'store_memory', parameters: { content: 'x' } }, output })
+    expect(memoryStoreSummary(store('Already in memory: it is not saved again.') as any)).toBe('Already in memory: not saved again')
+    expect(memoryStoreSummary(store('Not saved: the agent is told never to save that.') as any)).toBe('Not saved: the never-save rules cover it')
+    expect(memoryStoreSummary(store({ result: 'Saved. It is kept once this run finishes.' }) as any)).toBe('Saved 1 new memory, kept when the run finishes')
+    expect(memoryStoreSummary(store(null) as any)).toBeNull()
   })
 
   it('names a save’s tags as words, not a JSON array', () => {
