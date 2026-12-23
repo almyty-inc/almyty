@@ -181,6 +181,37 @@ export function memoryLookupSummary(step: Step): string {
   return query ? `Looked up in memory: ${query}` : 'Looked up in memory'
 }
 
+/**
+ * What a recall_memory call found, for a person. The tool answers the model
+ * ("No other memories: the relevant ones are already in your context
+ * (Relevant Memories)..."): that sentence is written for the model, so the
+ * step says what happened instead and keeps the answer under "Raw data".
+ * Null for an answer it does not know, which is shown as it is.
+ */
+export function memoryLookupResult(step: Step): string | null {
+  const texts = recalledByTool(step)
+  if (texts) return `Found ${pluralized(texts.length, 'memory', 'memories')}`
+  const answer = outputText(step.output)
+  if (!answer) return null
+  if (/already in your context/i.test(answer)) return 'Found nothing new: the memories it found were already recalled for this run'
+  if (/^no relevant memories found/i.test(answer.trim())) return 'No memories found'
+  return null
+}
+
+/**
+ * What a store_memory call did, for a person, from the tool's answer to the
+ * model ("Saved. It is kept once this run finishes with its answer; there is
+ * no need to save it again."). Null for an answer it does not know.
+ */
+export function memoryStoreSummary(step: Step): string | null {
+  const answer = outputText(step.output)?.trim()
+  if (!answer) return null
+  if (/^saved\b/i.test(answer)) return 'Saved 1 new memory, kept when the run finishes'
+  if (/^already in memory/i.test(answer)) return 'Already in memory: not saved again'
+  if (/^not saved\b/i.test(answer)) return /never to save/i.test(answer) ? 'Not saved: the never-save rules cover it' : 'Not saved'
+  return null
+}
+
 /** A tool step's tool and its inputs as label and value, ids left out. */
 export function toolCallOf(step: Step): { tool: string; params: Array<[label: string, value: string]> } | null {
   const input = obj(step.input)
@@ -365,9 +396,11 @@ export function StepBody({
       // what it searched for and the memories, as plain sentences.
       if (obj(step.input).tool === 'recall_memory') {
         const texts = hideOutput ? null : recalledByTool(step)
+        const result = hideOutput ? null : memoryLookupResult(step)
         return (
           <>
             <div className="text-sm" data-testid={`${id}-summary`}>{memoryLookupSummary(step)}</div>
+            {result && <div className="text-xs text-muted-foreground" data-testid={`${id}-result`}>{result}</div>}
             {texts ? (
               <ul className="mt-1 space-y-0.5 text-sm" data-testid={`${id}-memories`}>
                 {texts.map((t, i) => (
@@ -375,10 +408,25 @@ export function StepBody({
                 ))}
               </ul>
             ) : (
-              !hideOutput && <StepOutputValue output={step.output} testId={`${id}-output`} />
+              !hideOutput && !result && <StepOutputValue output={step.output} testId={`${id}-output`} />
             )}
           </>
         )
+      }
+      // A save the model made: what it saved and what became of it, not the
+      // tool's answer to the model (that stays under "Raw data").
+      if (obj(step.input).tool === 'store_memory') {
+        const summary = hideOutput ? null : memoryStoreSummary(step)
+        if (summary) {
+          const params = obj(obj(step.input).parameters ?? obj(step.input).arguments)
+          const content = typeof params.content === 'string' ? params.content.trim() : ''
+          return (
+            <>
+              <div className="text-sm" data-testid={`${id}-summary`}>{summary}</div>
+              {content && <ExpandableText text={content} testId={`${id}-saved`} />}
+            </>
+          )
+        }
       }
       const call = toolCallOf(step)
       return (
