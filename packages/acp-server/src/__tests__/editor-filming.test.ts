@@ -202,6 +202,38 @@ describe('local secrets stay on the machine', () => {
     expect(redactSecrets('const x = 1;\nexport function f() {}')).toBe('const x = 1;\nexport function f() {}');
   });
 
+  it('passes source code through unchanged and still redacts real token shapes in it', () => {
+    const source = [
+      "export async function login(input: Record<string, unknown>) {",
+      "  const body = { email: String(input.email ?? ''), password: String(input.password ?? '') };",
+      "  const token = process.env.API_TOKEN;",
+      "  const secret = config.get('secret');",
+      "  const headers = { authorization: `Bearer ${token}` };",
+      "  if (password === confirm) return { token: await sign(body), apiKey: input.apiKey };",
+      "  return fetch(url, { headers, password: pwd, token });",
+      "}",
+      "interface Login { password: string; token?: string }",
+      "def connect(password=None, token=os.environ['TOKEN']):",
+      "    return client(password=getpass(), secret=settings.SECRET)",
+    ].join('\n');
+    expect(redactSecrets(source)).toBe(source);
+
+    const fixture = [
+      "const user = { email: 'ada@example.com', password: 'test-password' };",
+      "await login({ password: 'changeme' });",
+      "expect(form.password).toBe('<your-password>');",
+      "const creds = { password: 'Password123!', token: 'fake-token' };",
+    ].join('\n');
+    expect(redactSecrets(fixture)).toBe(fixture);
+
+    // Real values still go: a quoted literal that is no placeholder, a compact key=value, a provider token in code.
+    expect(redactSecrets("const db = { password: 'hunter2x' };")).toBe("const db = { password: '[redacted]' };");
+    expect(redactSecrets('{"token": "q8Zr2Lx0Pw"}')).toBe('{"token": "[redacted]"}');
+    expect(redactSecrets('GET /login?password=hunter&user=a')).toBe('GET /login?password=[redacted]&user=a');
+    expect(redactSecrets(`const client = new Octokit({ auth: '${GH}' });`)).not.toContain('ghp_');
+    expect(redactSecrets(`headers: { Authorization: 'Bearer ${JWT}' }`)).not.toContain('eyJ');
+  });
+
   it('refuses commands that print the environment or a secret file', () => {
     for (const cmd of ['env', 'printenv', 'printenv GITHUB_TOKEN', 'set', 'export -p', 'export', 'sudo env', 'env | sort', 'ls && env', 'cat .env', 'cat ./.env.local', 'head -5 config/.env.production', 'cat ~/.ssh/id_ed25519', 'cat ~/.aws/credentials', 'less ~/.netrc', 'cat ~/.almyty/credentials.json']) {
       expect(refusedCommand(cmd), cmd).toMatch(/^Refused:/);
@@ -291,6 +323,31 @@ describe('autonomous strategies show their phases as a plan', () => {
     expect(plans.length).toBeGreaterThanOrEqual(4);
     expect(plans[0].entries.every((e: any) => e.status === 'pending')).toBe(true);
     expect(plans.at(-1).entries.every((e: any) => e.status === 'completed')).toBe(true);
+    expect(client.violations).toEqual([]);
+  });
+
+  it('every plan update is the whole plan, the same entries, and never a repeat of the last one', async () => {
+    const agent = { id: 'a1', name: 'Coder', mode: 'autonomous', status: 'active', models: { strategy: 'explore_extract_patch' } };
+    const { proxy } = backend(
+      [ev('explore.started', { step: 0 }), ev('explore.started', { step: 0 }), ev('explore.completed', { step: 0, brief: 'b' }), ev('llm.response', { step: 1, content: 'Done.' }), ev('run.completed', { output: 'Done.' })],
+      { listAgents: async () => [agent], getAgent: async () => agent },
+    );
+    const client = new FakeAcpClient({ proxy });
+    const { sessionId } = await prompt(client);
+    const plans = client.updates(sessionId).filter((u) => u.sessionUpdate === 'plan');
+    const contents = plans.map((p: any) => p.entries.map((e: any) => e.content).join('|'));
+    expect(new Set(contents).size).toBe(1);
+    for (let i = 1; i < plans.length; i++) expect(JSON.stringify(plans[i].entries)).not.toBe(JSON.stringify(plans[i - 1].entries));
+  });
+
+  it('a second turn whose plan has not moved does not send the same plan again', async () => {
+    const agent = { id: 'a1', name: 'Coder', mode: 'autonomous', status: 'active', models: { strategy: 'cascade' } };
+    const { proxy } = backend([ev('run.failed', { error: 'boom' })], { listAgents: async () => [agent], getAgent: async () => agent });
+    const client = new FakeAcpClient({ proxy });
+    const { sessionId } = await prompt(client);
+    await client.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Try again' }] });
+    const plans = client.updates(sessionId).filter((u) => u.sessionUpdate === 'plan');
+    expect(plans).toHaveLength(1);
     expect(client.violations).toEqual([]);
   });
 

@@ -145,6 +145,9 @@ describe('editor tools: the run reads and changes local files through the editor
       { type: 'diff', path: `${WS}/src/app.ts`, oldText: 'export const x = 1;\n', newText: 'export const x = 2;\n' },
     ]);
     expect(ask.params.options.map((o: any) => o.kind)).toEqual(['allow_once', 'allow_always', 'reject_once']);
+    // The label is the text a person reads; the kind is a separate field (never folded into the name).
+    expect(ask.params.options.map((o: any) => o.name)).toEqual(['Allow', 'Always allow', 'Reject']);
+    for (const o of ask.params.options) expect(o.name).not.toMatch(/allow_|reject_/);
     expect(client.files[`${WS}/src/app.ts`]).toBe('export const x = 2;\n');
     expect(calls.postClientToolResult).toEqual([{ toolCallId: 'c1', result: 'Updated src/app.ts.' }]);
     expect(client.updates(sessionId)).toContainEqual(expect.objectContaining({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' }));
