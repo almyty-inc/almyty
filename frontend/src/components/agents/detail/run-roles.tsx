@@ -26,6 +26,7 @@ function purposeLabel(purpose: string): string {
   if (purpose === 'specialist') return 'Specialist'
   // A coding CLI's model calls on a hosted machine (backend agents/machine-spend.ts).
   if (purpose === 'machine') return 'Hosted machine'
+  if (purpose === 'other') return ''
   return PURPOSE_LABELS[purpose as RolePurpose] ?? purpose
 }
 
@@ -177,6 +178,22 @@ export function SpecialistLine({ step }: { step: AgentRunStep }) {
       )}
     </div>
   )
+}
+
+/**
+ * The run's spend that no row accounts for, as a line of its own, or null.
+ * Run bb646519's rows summed to $0.89 of its $1.82: its context summaries
+ * (compaction) were added to the total and to no role. The backend now
+ * charges them to a 'context_summary' line; runs recorded before, and any
+ * other spend without a role, show here so the rows add up to the header.
+ */
+export function unaccountedCost(run: Pick<AgentRun, 'totalCost' | 'costs'>, lines: Record<string, Pick<CostLine, 'cost' | 'costs'>>): CostLine | null {
+  const accounted = Object.values(lines).reduce<Record<string, number>>((sum, l) => addCosts(sum, costsOf(l)), {})
+  const left = remainder(costsOf({ cost: run.totalCost, costs: run.costs }), accounted)
+  // Rounding dust is no line.
+  for (const [currency, amount] of Object.entries(left)) if (amount < 0.00005) delete left[currency]
+  if (Object.keys(left).length === 0) return null
+  return { name: 'Other (context summaries, retries)', purpose: 'other', calls: 0, cost: left.USD ?? 0, costs: left }
 }
 
 /** A currency map minus another, never below zero, zero entries left out. */
@@ -419,6 +436,26 @@ function splitAnswerCheck(run: AgentRun, own: Record<string, RoleCost>, provider
   return out
 }
 
+/**
+ * The models each role's steps ran on, by role key: the Main row of "Cost
+ * by role" named no model while every checker row did (run f818950d), as
+ * the run's cost line for a role does not carry one.
+ */
+export function roleModels(run: Pick<AgentRun, 'steps'>): Record<string, string> {
+  const seen: Record<string, string[]> = {}
+  for (const step of Array.isArray(run.steps) ? run.steps : []) {
+    const key = step?.role?.key
+    const model = key ? stepModel(step) : undefined
+    if (!key || !model) continue
+    const list = (seen[key] ??= [])
+    if (!list.includes(model)) list.push(model)
+  }
+  return Object.fromEntries(Object.entries(seen).map(([key, models]) => [key, models.join(', ')]))
+}
+
+/** Columns a phone leaves out so Role, Calls and Cost fit without scrolling (run f818950d hid Cost off screen). */
+const WIDE_ONLY = 'hidden sm:table-cell'
+
 /** The role column, pinned while the rest of the row scrolls on a narrow screen; long names wrap. */
 const ROLE_CELL = 'sticky left-0 z-10 max-w-[45vw] sm:max-w-none'
 
@@ -433,11 +470,16 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
   const checks = unchargedChecks(run, roleCosts)
   const own: Record<string, RoleCost> = checks ? { ...roleCosts, answer_check: checks } : roleCosts
   const lines = splitAnswerCheck(run, own, providerLabel)
-  const rows = Object.entries<CostLine>({ ...lines, ...specialistCosts(run, own) }).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
+  const all: Record<string, CostLine> = { ...lines, ...specialistCosts(run, own) }
+  // What the run cost beyond its rows, so the rows add up to the run's total.
+  const other = unaccountedCost(run, all)
+  if (other) all.other = other
+  const rows = Object.entries<CostLine>(all).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
   if (rows.length === 0) return null
   // A purpose that only repeats the name is not shown; with none left, neither is the column.
   const purposes = rows.map(([key, line]) => purposeBesideName(line?.purpose ?? '', line?.name || key))
   const showPurpose = purposes.some(Boolean)
+  const models = roleModels(run)
   return (
     <div data-testid="role-costs" className="min-w-0 max-w-full">
       <h4 className="mb-2 text-sm font-medium">
@@ -454,25 +496,29 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
           <thead className="text-muted-foreground">
             <tr className="border-b">
               <th className={cn('px-2 py-1.5 text-left font-medium', ROLE_CELL, 'bg-card')}>Role</th>
-              {showPurpose && <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">Purpose</th>}
+              {showPurpose && <th className={cn('whitespace-nowrap px-2 py-1.5 text-left font-medium', WIDE_ONLY)}>Purpose</th>}
               <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Calls</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Tokens</th>
+              <th className={cn('whitespace-nowrap px-2 py-1.5 text-right font-medium', WIDE_ONLY)}>Tokens</th>
               <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Cost</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(([key, line], i) => (
+            {rows.map(([key, line], i) => {
+              // A checker line names its model; any other role, the model its steps ran on.
+              const model = line?.model || models[key]
+              return (
               <tr key={key} className="border-b last:border-0" data-testid={`role-cost-${key}`}>
                 <td className={cn('px-2 py-1.5 font-medium', ROLE_CELL, 'bg-card')}>
                   {line?.name || key}
-                  {line?.model && <span className="block font-mono font-normal text-muted-foreground sm:ml-1.5 sm:inline" data-testid="role-cost-model">{line.model}</span>}
+                  {model && <span className="block font-mono font-normal text-muted-foreground sm:ml-1.5 sm:inline" data-testid="role-cost-model">{model}</span>}
                 </td>
-                {showPurpose && <td className="whitespace-nowrap px-2 py-1.5">{purposes[i]}</td>}
-                <td className="whitespace-nowrap px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
-                <td className="whitespace-nowrap px-2 py-1.5 text-right">{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
+                {showPurpose && <td className={cn('whitespace-nowrap px-2 py-1.5', WIDE_ONLY)}>{purposes[i]}</td>}
+                <td className="whitespace-nowrap px-2 py-1.5 text-right">{key === 'other' ? '--' : line?.calls ?? 0}</td>
+                <td className={cn('whitespace-nowrap px-2 py-1.5 text-right', WIDE_ONLY)}>{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
                 <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono" title={costsTitle(line?.costs, line?.cost)}>{formatCosts(line?.costs, line?.cost)}</td>
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
       </div>

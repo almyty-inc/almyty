@@ -422,10 +422,13 @@ export class AlwaysOnService implements OnModuleInit, OnModuleDestroy {
           this.logger.warn(`Could not report an approval request: ${err?.message ?? err}`),
         );
       });
-      // A rejected or expired proposal ends its run (the runtime cancels it):
-      // report that, and look at the wakes that queued behind it.
+      // A proposal rejected with "Reject and stop run", or one nobody
+      // decided in time, ends its run (the runtime cancels it): report that,
+      // and look at the wakes that queued behind it. A plain rejection goes
+      // back to the agent and its run carries on.
       this.runtime.approvals?.on?.('approval.decided', (row: any) => {
         if (!row?.runId || row.status === 'approved') return;
+        if (row.status === 'rejected' && row.payload?._stopRun !== true) return;
         this.afterRunEnds(row.runId).catch((err: any) =>
           this.logger.warn(`Could not finish run ${row.runId} after its approval: ${err?.message ?? err}`),
         );
@@ -1333,7 +1336,8 @@ export class AlwaysOnService implements OnModuleInit, OnModuleDestroy {
 
   /** Whether a run did something besides looking: a tool call that is not read-only and ran. */
   private async acted(run: AgentRun): Promise<boolean> {
-    const calls = (run.steps ?? []).filter((s: any) => s?.type === 'tool_call' && !s.error && s.output?.status !== 'waiting_approval');
+    // A call a person rejected was not made (its step says 'rejected').
+    const calls = (run.steps ?? []).filter((s: any) => s?.type === 'tool_call' && !s.error && s.output?.status !== 'waiting_approval' && s.output?.status !== 'rejected' && s.output?.status !== 'expired');
     const ids = [...new Set(calls.map((s: any) => s.input?.toolId).filter((id: unknown) => typeof id === 'string'))] as string[];
     if (!ids.length) return false;
     const tools = await this.tools.find({ where: { id: In(ids) } as any });

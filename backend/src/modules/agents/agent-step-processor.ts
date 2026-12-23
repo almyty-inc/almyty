@@ -10,8 +10,9 @@ import { serveRunFromLog } from './run-log-source';
 import { CallFinished, StepJournal } from './run-resume';
 import { hidePersonalDataAlways } from './run-log-privacy';
 import { HideValues, resultDetails, startedDetails } from './tool-event-details';
-import { isReadOnlyRun, readOnlyAgent, readOnlyTools } from './read-only-run';
-import { UnknownOutcomeCall, approvalReason, decisionForModel, needsCareOnResume, reattempt, tellModel, unknownWriteSettings } from './unknown-writes';
+import { explorerCapReached, explorerToolCap, isReadOnlyRun, readOnlyAgent, readOnlyTools } from './read-only-run';
+import { settleMachineWait, startMachineWait } from './machine-wait';
+import { UnknownOutcomeCall, approvalReason, decisionForModel, needsCareOnResume, reattempt, rejectionForModel, tellModel, unknownWriteSettings } from './unknown-writes';
 import { Message, MessageRole, MessageType } from '../../entities/message.entity';
 import { AgentRuntimeService } from './agent-runtime.service';
 import { ChatRequest, ChatResponse } from '../llm-providers/llm-providers.service';
@@ -33,10 +34,13 @@ import { emitStreamChunk } from './llm-stream-events';
 import { answerCallMessages, composesFinalAnswer } from './final-answer';
 import { markUnverifiedAnswer, topFailureKind, unverifiedLine, unverifiedReason } from './unverified-answer';
 import { AgentRoleCall, ModelRoleCall, Team, TeamRole, stampOf, teamOf, teammateToolName } from './autonomous-team';
-import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget, teammateLabel } from './autonomous-strategy.runner';
+import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, CONTEXT_SUMMARY_ROLE, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget, teammateLabel } from './autonomous-strategy.runner';
 import type { ResolvedRunLimits } from './run-limits';
 import { hitDetail, type ApprovalGateHit } from '../tools/tool-approval-gate.service';
 import { NamedTool, readableToolName } from '../tools/tool-readable-name';
+import { RunAction, actionSteps, toolIdsOf } from './run-actions';
+import { watchRunCancel } from './run-cancel-signal';
+import { AbortedModelCallError } from '../llm-providers/aborted-call';
 
 
 /**
@@ -427,7 +431,9 @@ export class AgentStepProcessor {
     if (limitCheck) {
       run.status = AgentRunStatus.FAILED;
       run.error = `${limitCheck.code}: ${limitCheck.message}`;
-      run.metadata = { ...(run.metadata || {}), limitTrip: limitCheck };
+      // With what it had already done: a run that posted its review and then
+      // ran out of tokens is not a bare "Failed" (run bb646519).
+      run.metadata = { ...(run.metadata || {}), limitTrip: limitCheck, actionsTaken: await this.actionsTakenBy(run) };
       // Guarded like every other terminal write (see commitStep): the
       // trip must not overwrite a status that is already final.
       if (!(await this.commitStep(run, expectedStep))) return 'done';
@@ -541,7 +547,7 @@ export class AgentStepProcessor {
 
       // Explore, extract, patch opens with its explorers and the brief, as
       // a step of its own, before the main role's first call.
-      if (team.strategy === 'explore_extract_patch' && !run.workingMemory?.brief) {
+      if (team.strategy === 'explore_extract_patch' && !run.workingMemory?.brief && !run.workingMemory?.explored) {
         return await this.explorePhase(run, agent, team, runner, resolvedLimits, expectedStep, stepStart);
       }
 
@@ -587,6 +593,11 @@ export class AgentStepProcessor {
           'Other models explored this task with the tools, and a summariser condensed what they found. ' +
           'Work from it; check anything you rely on.\n' +
           JSON.stringify(run.workingMemory.brief, null, 2);
+      } else if (run.workingMemory?.explored && team.strategy === 'explore_extract_patch') {
+        memoryContext +=
+          '\n\n## No brief from exploration\n' +
+          'Other models were sent to explore this task first, but none came back with findings. ' +
+          'Do the task yourself with the tools, from the start.';
       }
       // An explorer's own run: gather, do not solve.
       if (team.main.purpose === 'explorer') {
@@ -596,6 +607,12 @@ export class AgentStepProcessor {
           'records, files, results, dead ends. Report what you found, with specifics, rather than a finished answer. ' +
           'Change nothing: you hold only tools that read. Do not edit files, commit, push, open pull requests or send anything; ' +
           'the model that patches comes after you and works from your report.';
+      }
+      // At its tool-call cap: no tools left, and told so.
+      if (explorerCapReached(run)) {
+        memoryContext +=
+          `\n\nYou have used all ${explorerToolCap(run)} of your tool calls, and you have no tools left. ` +
+          'Write your report now, from what you found.';
       }
 
       // Always on: wakes that came in while this run of the standing thread
@@ -632,6 +649,7 @@ export class AgentStepProcessor {
         run.workingMemory = { ...(run.workingMemory || {}), contextSummary: folded.contextSummary };
         addSpend(run, folded);
         run.totalTokens += folded.tokens;
+        chargeRole(run, CONTEXT_SUMMARY_ROLE, folded, folded.tokens);
         this.noteEvent(run, {
           type: 'compaction',
           step: null,
@@ -652,16 +670,29 @@ export class AgentStepProcessor {
         } catch (err: any) {
           this.s.logger.warn(`Could not read the thread summary for run ${runId}: ${err?.message ?? err}`);
         }
-        const compacted = await this.compactor.compact(
-          messages,
-          run,
-          { ...compaction, providerId: compaction.providerId ?? agent.modelConfig?.providerId, isAction: actionPredicate(tools) },
-          run.organizationId,
-          principalOfRun(run),
+        const compacting = await this.untilCancelled(run, (signal) =>
+          this.compactor.compact(
+            messages,
+            run,
+            { ...compaction, providerId: compaction.providerId ?? agent.modelConfig?.providerId, isAction: actionPredicate(tools) },
+            run.organizationId,
+            principalOfRun(run),
+            signal,
+          ),
         );
+        // Cancelled while it summarized: the step goes no further.
+        if ('spent' in compacting || compacting.aborted) {
+          await this.abandonIfTerminal(run, expectedStep);
+          return 'done';
+        }
+        const compacted = compacting.value;
         messages = compacted.messages;
         addSpend(run, compacted);
         run.totalTokens += compacted.tokens;
+        // On a line of its own in "Cost by role", so the lines add up to the run's cost.
+        if (compacted.cost || compacted.tokens || Object.keys(compacted.costs ?? {}).length) {
+          chargeRole(run, CONTEXT_SUMMARY_ROLE, compacted, compacted.tokens);
+        }
         // More of the conversation was folded this step (reusing the cached
         // summary is not a compaction): the run's log says so, with the
         // run-wide count and what the summarizer cost. It is written by the
@@ -777,7 +808,8 @@ export class AgentStepProcessor {
       }
 
       // The editor tools the run's caller declared (client-tools.ts), beside the agent's own.
-      const allToolDefs = [...llmTools, ...subAgentDefs, ...teammateDefs, ...clientToolDefinitions(run)];
+      // An explorer at its tool-call cap is offered none: it writes its report.
+      const allToolDefs = explorerCapReached(run) ? [] : [...llmTools, ...subAgentDefs, ...teammateDefs, ...clientToolDefinitions(run)];
       // What the step records as the tools it was given: the agent's own
       // (its tools, the agents it may call, its teammates). The built-ins
       // every agent gets (wait, ask_user, request_approval, the memory
@@ -838,19 +870,34 @@ export class AgentStepProcessor {
         });
       }
 
-      const llmResponse: ChatResponse = answered
-        ? (answered.response as ChatResponse)
-        : await this.s.llmProvidersService.chatStream(
+      // The call stops when the run is cancelled (run-cancel-signal.ts); the
+      // run then records what it cost as far as it got, and nothing more.
+      let llmResponse: ChatResponse;
+      if (answered) {
+        llmResponse = answered.response as ChatResponse;
+      } else {
+        const called = await this.untilCancelled(run, (signal) =>
+          this.s.llmProvidersService.chatStream(
             providerId,
             // Today's date and the organization's time zone (current-time.ts),
             // as of this step.
-            { ...chatRequest, currentTime: chatRequest.currentTime ?? true },
+            { ...chatRequest, currentTime: chatRequest.currentTime ?? true, signal },
             run.organizationId,
             // As the run's principal, inherited: a gateway run reaches its
             // gateway team's providers and keys, never the run row's user's.
             principalOfRun(run),
             (chunk) => emitStreamChunk((type, data) => this.s.emitEvent(runId, type, data), run.currentStep, chunk),
-          );
+          ),
+        );
+        if ('spent' in called) {
+          addSpend(run, called.spent);
+          run.totalTokens += called.spent.tokens;
+          if (called.spent.tokens || called.spent.cost) chargeRole(run, acting, called.spent, called.spent.tokens);
+          await this.abandonIfTerminal(run, expectedStep);
+          return 'done';
+        }
+        llmResponse = (called as { value: ChatResponse }).value;
+      }
 
       // Track cost and tokens. The answer's spend per currency (its
       // `costs`, stored with it on the log, so a resumed step adds the
@@ -989,6 +1036,38 @@ export class AgentStepProcessor {
             clientCalls.push(...(local.clientCalls ?? []));
             continue;
           }
+          // An explorer at its own tool-call cap (read-only-run.ts
+          // explorerToolCap): the call is not made, and the model is told
+          // to report. Its next step offers no tools, so it answers with
+          // what it found instead of the run failing at a limit.
+          if (explorerCapReached(run)) {
+            const refused = `Not run: you have used all ${explorerToolCap(run)} of your tool calls. Write your report now from what you found.`;
+            toolCall.error = refused;
+            toolCall.executionTime = 0;
+            this.s.emitEvent(runId, 'tool.result', {
+              step: run.currentStep,
+              toolCallId: toolCall.id,
+              tool: toolCall.name,
+              success: false,
+              executionTime: 0,
+              capped: true,
+              ...(await resultDetails({ error: refused }, this.toolEventHide(run))),
+            });
+            if (run.conversationId) {
+              const toolMsg = Message.createToolResultMessage(run.conversationId, toolCall.id, refused, refused);
+              toolMsg.runId = run.id;
+              await this.s.messageRepository.save(toolMsg);
+            }
+            run.steps.push({
+              type: 'tool_call',
+              input: { tool: toolCall.name, parameters: toolCall.parameters },
+              output: { status: 'tool_call_cap', cap: explorerToolCap(run) },
+              duration: 0,
+              timestamp: new Date().toISOString(),
+              error: refused,
+            });
+            continue;
+          }
           // The tool-call budget, spent per call rather than per step.
           // `maxToolCalls` was resolved on every step and compared against
           // `run.toolCallCount` -- a column no code ever incremented, so the
@@ -1000,7 +1079,7 @@ export class AgentStepProcessor {
             const trip = describeLimitTrip('TOOL_CALL_LIMIT_EXCEEDED');
             run.status = AgentRunStatus.FAILED;
             run.error = `${trip.code}: ${trip.message}`;
-            run.metadata = { ...(run.metadata || {}), limitTrip: trip };
+            run.metadata = { ...(run.metadata || {}), limitTrip: trip, actionsTaken: await this.actionsTakenBy(run) };
             run.executionTime += Date.now() - stepStart;
             if (!(await this.commitStep(run, expectedStep))) return 'done';
             this.s.emitEvent(runId, 'run.failed', {
@@ -1667,8 +1746,10 @@ export class AgentStepProcessor {
           });
           run.currentStep++;
           run.executionTime += stepDuration;
+          // The sleep counts in the run's duration when it is picked up (machine-wait.ts).
+          startMachineWait(run);
           if (!(await this.commitStep(run, expectedStep))) return 'done';
-          this.s.emitEvent(runId, 'step.completed', { step: run.currentStep, status: 'sleeping' });
+          this.s.emitEvent(runId, 'step.completed', { step: run.currentStep, status: 'sleeping', reason: 'machine' });
           return 'waiting';
         }
 
@@ -2299,6 +2380,60 @@ export class AgentStepProcessor {
   }
 
   /**
+   * Make a model call that stops when the run is cancelled: its AbortSignal
+   * fires as soon as the run's status is final (run-cancel-signal.ts). A
+   * call it stopped comes back `ok: false` with what it cost as far as it
+   * got (AbortedModelCallError's `spent`, nothing for a call that throws no
+   * such error). A call that swallows the abort itself (the compactor falls
+   * back to a note) comes back `ok: true, aborted: true`.
+   */
+  private async untilCancelled<T>(
+    run: AgentRun,
+    call: (signal: AbortSignal) => Promise<T>,
+  ): Promise<{ ok: true; value: T; aborted: boolean } | { ok: false; spent: AbortedModelCallError['spent'] }> {
+    const watch = watchRunCancel(run.id, async () => {
+      const live = await this.s.runRepository.findOne({ where: { id: run.id }, select: { id: true, status: true } });
+      return !!live && TERMINAL_STATUSES.includes(live.status);
+    });
+    try {
+      const value = await call(watch.signal);
+      return { ok: true, value, aborted: watch.signal.aborted };
+    } catch (err) {
+      if (!watch.signal.aborted) throw err;
+      return {
+        ok: false,
+        spent: err instanceof AbortedModelCallError ? err.spent : { cost: 0, costs: {}, tokens: 0, inputTokens: 0, outputTokens: 0 },
+      };
+    } finally {
+      watch.stop();
+    }
+  }
+
+  /**
+   * What a run that stops on a limit had already done: its calls that
+   * changed something and ran, each with the tool's name for people. Kept on
+   * the run (`metadata.actionsTaken`) so the run view says "Stopped: token
+   * limit" and lists them. Best effort: nothing on a failure.
+   */
+  private async actionsTakenBy(run: AgentRun): Promise<Array<RunAction & { title?: string }>> {
+    try {
+      const ids = toolIdsOf(run);
+      if (!ids.length) return [];
+      const tools = await this.s.toolRepository.find({ where: { id: In(ids), organizationId: run.organizationId } as any });
+      const byId = new Map(tools.map((t) => [t.id, t]));
+      return actionSteps(run, (id) => {
+        const tool = id ? byId.get(id) : undefined;
+        return !!tool && (tool as any).sideEffect !== 'read';
+      }).map((a) => {
+        const tool = a.toolId ? byId.get(a.toolId) : undefined;
+        return tool ? { ...a, title: readableToolName(tool as NamedTool) } : a;
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /**
    * Cancellation is a row, not a signal.
    *
    * The model call runs for seconds to minutes and nothing looked at the
@@ -2521,9 +2656,10 @@ export class AgentStepProcessor {
    * summariser's brief. The brief goes into working memory, where every
    * later step of the main role reads it. It counts as one step against
    * maxSteps; its cost is the explorers' runs and the summariser's call,
-   * each charged to its role. A failure (no explorer found anything, a
-   * brief that does not validate) fails the run from processStep's catch,
-   * with the steps that did happen kept.
+   * each charged to its role. No explorer with findings (every one timed
+   * out, say) is no brief: the run notes it and the main role goes on
+   * alone. A brief that does not validate fails the run from
+   * processStep's catch, with the steps that did happen kept.
    */
   private async explorePhase(
     run: AgentRun,
@@ -2552,23 +2688,27 @@ export class AgentStepProcessor {
             : JSON.stringify(run.input ?? '');
 
     this.s.emitEvent(run.id, 'explore.started', { step: run.currentStep, explorers: team.explorers.map(stampOf) });
-    const brief = await runner.exploreAndExtract({
+    const { brief, note } = await runner.exploreAndExtract({
       run,
       agentId: agent.id,
       explorers: team.explorers,
       summariser: team.summariser!,
       task,
       limits,
+      ...(team.explorerToolCalls ? { toolCallCap: team.explorerToolCalls } : {}),
     });
     if (await this.abandonIfTerminal(run, expectedStep)) return 'done';
 
     const duration = Date.now() - stepStart;
-    run.workingMemory = { ...(run.workingMemory || {}), brief };
+    // `explored` marks the phase done whatever came of it: with no brief
+    // (no explorer found anything) the main role goes on without one, and
+    // the phase is not run again.
+    run.workingMemory = { ...(run.workingMemory || {}), explored: true, ...(brief ? { brief } : { exploreNote: note }) };
     run.metadata = { ...(run.metadata || {}), strategy: team.strategy };
     run.currentStep++;
     run.executionTime += duration;
     if (!(await this.commitStep(run, expectedStep))) return 'done';
-    this.s.emitEvent(run.id, 'explore.completed', { step: run.currentStep, brief });
+    this.s.emitEvent(run.id, 'explore.completed', { step: run.currentStep, ...(brief ? { brief } : { skipped: true, note }) });
     this.s.emitEvent(run.id, 'step.completed', { step: run.currentStep, status: 'explored' });
     return 'continue';
   }
@@ -2805,6 +2945,8 @@ export class AgentStepProcessor {
   ): Promise<'continue' | 'done' | 'waiting'> {
     const runId = run.id;
     const pending: WakingToolCall[] = run.workingMemory?.wakingToolCalls ?? [];
+    // The time the run slept for its machine counts in its duration (machine-wait.ts).
+    settleMachineWait(run);
     const still: WakingToolCall[] = [];
     const gated: GatedToolCall[] = [];
     // Calls cut off on an earlier attempt of this step, their outcome lost (unknown-writes.ts).
@@ -2887,18 +3029,28 @@ export class AgentStepProcessor {
     if (failure) return this.failForMachine(run, failure, expectedStep, stepStart);
     if (still.length) {
       await this.s.builtInTools.executeBuiltInTool('wait', { seconds: Math.max(1, Math.ceil(retryMs / 1000)) }, run, agent);
-      run.steps.push({
-        type: 'tool_call',
-        input: { tools: still.map((c) => c.toolName) },
-        output: { status: 'sleeping', reason: 'the hosted workspace is starting' },
-        duration: Date.now() - stepStart,
-        timestamp: new Date().toISOString(),
-      });
+      // One entry on the step list for the whole wake, however many times
+      // the calls are tried: a retry every few seconds listed a "sleeping"
+      // step each time, and a 30 s wake read as ten steps on the run page.
+      const last = run.steps[run.steps.length - 1] as any;
+      if (last?.type === 'tool_call' && last.output?.status === 'sleeping' && last.output?.machine === true) {
+        last.output = { ...last.output, tries: (Number(last.output.tries) || 1) + 1 };
+        last.duration = (Number(last.duration) || 0) + (Date.now() - stepStart);
+      } else {
+        run.steps.push({
+          type: 'tool_call',
+          input: { tools: still.map((c) => c.toolName) },
+          output: { status: 'sleeping', reason: 'the hosted workspace is starting', machine: true, tries: 1 },
+          duration: Date.now() - stepStart,
+          timestamp: new Date().toISOString(),
+        });
+      }
       // A step that only slept for the machine is not spent against
       // maxSteps (run-limits.ts stepsSpent); the wake budget bounds it.
       if (still.length === pending.length && !gated.length && !unknown.length) {
         run.workingMemory.machineWaitSteps = (Number(run.workingMemory.machineWaitSteps) || 0) + 1;
       }
+      startMachineWait(run);
     }
     const askingPerson = gated.length > 0 || unknown.length > 0;
     if (askingPerson) run.status = AgentRunStatus.WAITING_APPROVAL;
@@ -2906,7 +3058,11 @@ export class AgentStepProcessor {
     run.executionTime += Date.now() - stepStart;
     if (!(await this.commitStep(run, expectedStep))) return 'done';
     const status = askingPerson ? 'waiting_approval' : still.length ? 'sleeping' : undefined;
-    this.s.emitEvent(runId, 'step.completed', { step: run.currentStep, ...(status ? { status } : { total: run.maxSteps }) });
+    this.s.emitEvent(runId, 'step.completed', {
+      step: run.currentStep,
+      ...(status ? { status } : { total: run.maxSteps }),
+      ...(status === 'sleeping' ? { reason: 'machine' } : {}),
+    });
     return status ? 'waiting' : 'continue';
   }
 
@@ -3131,14 +3287,49 @@ export class AgentStepProcessor {
   }
 
   /**
+   * A held call a person rejected (or nobody decided in time): not made. The
+   * model reads who rejected it and their note as the call's result, the
+   * run's steps show it as rejected, and the run carries on.
+   */
+  private async tellHeldCallRefused(
+    run: AgentRun,
+    call: GatedToolCall,
+    approval: { status: string; decidedBy?: string | null; decisionReason?: string | null },
+  ): Promise<void> {
+    const rejected = approval.status === 'rejected';
+    const decidedBy = rejected ? await this.s.deciderName(approval.decidedBy ?? null) : null;
+    const note = approval.decisionReason ?? null;
+    const words = rejected ? rejectionForModel(decidedBy, note) : decisionForModel('expired', null, null);
+    if (run.conversationId) {
+      const msg = Message.createToolResultMessage(run.conversationId, call.toolCallId, words);
+      msg.runId = run.id;
+      await this.s.messageRepository.save(msg);
+    }
+    this.s.emitEvent(run.id, 'tool.result', {
+      step: run.currentStep,
+      toolCallId: call.toolCallId,
+      tool: call.toolName,
+      success: false,
+      decision: rejected ? 'rejected' : 'expired',
+    });
+    run.steps.push({
+      type: 'tool_call',
+      input: { tool: call.toolName, toolId: call.toolId, approvalId: call.approvalId },
+      output: { status: rejected ? 'rejected' : 'expired', decidedBy, note, message: words },
+      duration: 0,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
    * The step after a held call or a script's change set is decided: run
    * each approved call with its approval, exactly as it was asked for, run
    * or drop each decided change set, and hand the model the results.
-   * Anything still waiting keeps the run waiting. A rejected held call never
-   * gets here: it cancels the run. A rejected change set does: the model is
-   * told nothing in it ran, and carries on. So does a write whose outcome
-   * was lost (unknown-writes.ts): approved or not, the model is told the
-   * decision and carries on.
+   * Anything still waiting keeps the run waiting. A rejected held call is
+   * not made: the model is told who rejected it and their note, and carries
+   * on. A rejected change set: the model is told nothing in it ran, and
+   * carries on. So does a write whose outcome was lost (unknown-writes.ts):
+   * approved or not, the model is told the decision and carries on.
    */
   private async runApprovedCalls(
     run: AgentRun,
@@ -3233,6 +3424,16 @@ export class AgentStepProcessor {
       const callIndex = sets.length + heldIndex;
       const went = await this.journaledCall(journal, run, callIndex, call.toolName, locals, async (cutOff) => {
         const started = Date.now();
+        // Rejected (or expired): the call is not made, and the model is told
+        // who rejected it and their note, as the call's result. The run
+        // carries on; only "Reject and stop run" ends it, and that never
+        // resumes the run to get here.
+        // (Read best effort: unread, the executor's own check still refuses an unapproved call.)
+        const decided = await Promise.resolve(this.s.approvals?.findInOrganization?.(call.approvalId, run.organizationId)).catch(() => null);
+        if (decided && (decided.status === 'rejected' || decided.status === 'expired')) {
+          await this.tellHeldCallRefused(run, call, decided);
+          return;
+        }
         // Made before by an attempt that was cut off, its outcome lost: a
         // keyless write is not made again silently (unknown-writes.ts).
         const tool = cutOff ? tools.find((t) => t.id === call.toolId) : undefined;

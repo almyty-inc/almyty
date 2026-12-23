@@ -42,8 +42,11 @@ import { describeLimitTrip } from './run-limits';
 import { BudgetsService } from '../budgets/budgets.service';
 import { conversationTitle } from './conversation-title';
 import { runForViewers, runLogView } from './run-log-privacy';
+import { withStepCount } from './run-step-count';
 import { withAskedTimeZone } from './run-clock';
 import type { ClientToolSpec } from './client-tools';
+import { rejectionForModel } from './unknown-writes';
+import { abortRunCalls } from './run-cancel-signal';
 import {
   ExecutionAccessService,
   ExecutionPrincipal,
@@ -562,6 +565,17 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
 
     const savedRun = await this.runRepository.save(run);
 
+    // The opening message is the run's own: a standing thread leaves out
+    // the messages of a wake that was cancelled or failed (unfinished-wakes.ts),
+    // its opening request included. Best effort: the run goes on regardless.
+    if (userMessage.id && savedRun.id) {
+      try {
+        await this.messageRepository.update?.({ id: userMessage.id }, { runId: savedRun.id });
+      } catch (err: any) {
+        this.logger.warn(`Could not tie the opening message to run ${savedRun.id}: ${err?.message ?? err}`);
+      }
+    }
+
     savedRun.agent = agent;
 
     // Audit the ceilings that actually applied, resolved rather than
@@ -646,8 +660,11 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
       runs: this.runRepository,
       agents: this.agentRepository,
     });
-    return runForViewers(run, (values) =>
-      this.toolExecutorService.hidePersonalData(values, { organizationId: run.organizationId, userId: run.userId ?? undefined }),
+    // With its step count as the run page counts it (run-step-count.ts).
+    return withStepCount(
+      await runForViewers(run, (values) =>
+        this.toolExecutorService.hidePersonalData(values, { organizationId: run.organizationId, userId: run.userId ?? undefined }),
+      ),
     );
   }
 
@@ -681,8 +698,9 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
     const served = await serveRunsFromLog(this.runRepository, rows, 'run_list');
     // Specialists' steps of runs from before they named their run (sub-agent-steps.ts).
     const linked = await linkSubAgentSteps(served, { runs: this.runRepository, agents: this.agentRepository });
-    // Where each run came from (`metadata.source`: a2a, mcp, a channel's adapter ...), on the row itself.
-    const data = linked.map((run: any) => Object.assign(run, { source: run?.metadata?.source ?? null }));
+    // Where each run came from (`metadata.source`: a2a, mcp, a channel's adapter ...), on the row itself,
+    // and its step count as the run page counts it (run-step-count.ts).
+    const data = linked.map((run: any) => withStepCount(Object.assign(run, { source: run?.metadata?.source ?? null })));
     return { data, total, page: currentPage, limit: take, totalPages: Math.ceil(total / take) };
   }
 
@@ -737,6 +755,9 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Run is already completed');
     }
     run.status = AgentRunStatus.CANCELLED;
+    // Its model calls in flight here stop now; in another process they stop
+    // when their watch reads the status (run-cancel-signal.ts).
+    abortRunCalls(run.id);
     await releaseRunWorkspaces(this.workspaceRepository, run.id, this.runRepository);
     await this.closeApprovalsOfCancelledRun(run.id, organizationId, userId ?? null);
     this.emitEvent(runId, 'run.cancelled', {});
@@ -919,8 +940,12 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * React to an approval decision. On 'approved' the run is moved
-   * back to RUNNING and re-queued for the next step. On 'rejected'
-   * /'expired' the run is cancelled with the decision_reason, except for a
+   * back to RUNNING and re-queued for the next step. So it is on
+   * 'rejected': the rejection, with who and their note, goes back to the
+   * agent as the call's result and it carries on without the action (run
+   * 16cf7e67 was cancelled outright by a rejection whose note said what to
+   * do instead). Only a rejection that asks to stop the run
+   * (`payload._stopRun`) cancels it, and so does an expiry, except for a
    * change set or a write whose outcome was lost: those resume either way.
    *
    * Either way the request_approval call's result becomes the decision
@@ -968,16 +993,21 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
         decidedBy: approval.status === 'expired' ? null : approval.decidedBy ?? null,
         decisionReason: approval.decisionReason ?? null,
         toolCallId: approval.toolCallId ?? null,
+        ...(approval.status === 'rejected' && approval.payload?._stopRun === true ? { stopRun: true } : {}),
       },
     };
     const waiting = { id: run.id, status: AgentRunStatus.WAITING_APPROVAL };
 
+    // A rejection goes back to the agent, which carries on without the
+    // action; a rejection that asks to stop the run, and an expiry, end it.
     // A script's change set (code mode) resumes the run whatever the
-    // decision: rejected or expired, none of it runs, the model is told so
-    // and carries on (docs/design/code-mode.md, part D). So does a write
-    // whose outcome was lost (unknown-writes.ts): rejected or expired, the
-    // model is told to carry on without it.
-    if (approval.status === 'approved' || kind === 'change_set' || kind === 'unknown_outcome') {
+    // decision short of a stop: rejected or expired, none of it runs, the
+    // model is told so and carries on (docs/design/code-mode.md, part D). So
+    // does a write whose outcome was lost (unknown-writes.ts): rejected or
+    // expired, the model is told to carry on without it.
+    const stopRun = approval.status === 'rejected' && approval.payload?._stopRun === true;
+    const resume = !stopRun && (approval.status !== 'expired' || kind === 'change_set' || kind === 'unknown_outcome');
+    if (resume) {
       if (!(await writeRun(this.runRepository, waiting, { status: AgentRunStatus.RUNNING }, [decided]))) return;
       run.status = AgentRunStatus.RUNNING;
       // Same seq-from-timestamp rule as the resume path above, and for
@@ -1007,7 +1037,9 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
       run.status = AgentRunStatus.CANCELLED;
       run.error = error;
       await releaseRunWorkspaces(this.workspaceRepository, run.id, this.runRepository);
-      this.logger.log(`run ${run.id} cancelled after approval ${approval.status}`);
+      // Anything else the run was waiting on means nothing now.
+      if (stopRun) await this.closeApprovalsOfCancelledRun(run.id, run.organizationId, approval.decidedBy ?? null);
+      this.logger.log(`run ${run.id} cancelled after approval ${approval.status}${stopRun ? ' (stop run)' : ''}`);
       // The run's live stream ends here, with why: a visitor waiting on the
       // reply was otherwise left on a reply that never came.
       this.emitEvent(run.id, 'run.cancelled', {
@@ -1029,11 +1061,14 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     if (!run.conversationId || !approval.toolCallId) return;
     try {
+      const decidedBy = approval.status === 'expired' ? null : await this.deciderName(approval.decidedBy ?? null);
       const decision = {
         approved: approval.status === 'approved',
         status: approval.status,
-        decided_by: approval.status === 'expired' ? null : await this.deciderName(approval.decidedBy ?? null),
+        decided_by: decidedBy,
         decision_reason: approval.decisionReason ?? null,
+        // A rejection does not end the run: the agent is told, in words, to carry on without it.
+        ...(approval.status === 'rejected' ? { message: rejectionForModel(decidedBy, approval.decisionReason ?? null) } : {}),
       };
       const content = JSON.stringify(decision);
       const updated = await this.messageRepository.update(
@@ -1051,7 +1086,7 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** The reviewer by name (or email), for the model; null when unknown. */
-  private async deciderName(userId: string | null): Promise<string | null> {
+  async deciderName(userId: string | null): Promise<string | null> {
     if (!userId) return null;
     try {
       const user = await this.messageRepository.manager.getRepository(User).findOne({

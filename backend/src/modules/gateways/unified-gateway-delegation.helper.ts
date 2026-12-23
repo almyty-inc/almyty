@@ -401,16 +401,22 @@ export class UnifiedGatewayDelegation {
     let result: Awaited<ReturnType<McpService['handleJsonRpcMessage']>>;
     if (gateway.isSystem) {
       let userId = auth?.userId || (req as any).user?.sub || (req as any).user?.id;
+      // The OAuth client the token was issued to, so a run it starts can
+      // name it ("Started from: Claude Code (MCP)").
+      let oauthClientId: string | undefined = auth?.metadata?.clientId;
       if (!userId) {
         const token = req.headers?.authorization?.startsWith('Bearer ')
           ? (req.headers.authorization as string).slice(7).trim()
           : null;
         if (token) {
           const validation = await this.mcpOAuthService.validateAccessToken(token);
-          if (validation.valid) userId = validation.userId;
+          if (validation.valid) {
+            userId = validation.userId;
+            oauthClientId = oauthClientId ?? validation.clientId;
+          }
         }
       }
-      result = await this.almytyMcpService.handleJsonRpc(body, gateway.organizationId, userId, ctx);
+      result = await this.almytyMcpService.handleJsonRpc(body, gateway.organizationId, userId, ctx, { oauthClientId });
     } else {
       // The caller the gateway's own auth identified (an API key's or OAuth
       // token's user), as UTCP does. With no user, tools/call and tools/get

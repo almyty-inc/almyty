@@ -14,6 +14,7 @@ describe('sameMemory', () => {
   it('takes two phrasings of one fact for one memory', () => {
     expect(sameMemory("The user's name is Ava.", "User's name is Ava")).toBe(true);
     expect(sameMemory('User prefers tea over coffee', 'The user prefers tea over coffee.')).toBe(true);
+    expect(sameMemory('The shop owner is called Mira.', "The shop owner's name is Mira.")).toBe(true);
   });
 
   it('keeps different facts apart', () => {
@@ -26,6 +27,21 @@ describe('sameMemory', () => {
     const a = 'The quarterly renewal meeting with Acme about the analytics contract is on 2026-12-20 in Berlin';
     expect(sameMemory(a, a.replace('2026-12-20', '2026-12-21'))).toBe(false);
     expect(sameMemory('billing-service pins lodash 4.17.21', 'billing-service pins lodash 4.17.20')).toBe(false);
+  });
+
+  it('takes a shorter phrasing of a kept memory for that memory, in that direction only', () => {
+    const kept = 'The user prefers short answers with a list of next steps.';
+    expect(sameMemory(kept, 'The user prefers short answers.')).toBe(true);
+    expect(sameMemory(kept, 'User prefer short answers')).toBe(true);
+    // The longer one says more than the kept short one: it is new.
+    expect(sameMemory('The user prefers short answers.', kept)).toBe(false);
+  });
+
+  it('never takes a negated fact, or one with a number of its own, for a kept one', () => {
+    expect(sameMemory('Ava does not like tea.', 'Ava likes tea')).toBe(false);
+    expect(sameMemory("Ava doesn't like tea", 'Ava likes tea')).toBe(false);
+    expect(sameMemory('The class meets on Saturday at 10', 'The class meets on Saturday at 11')).toBe(false);
+    expect(sameMemory('The class meets on Saturday at 10', 'The class meets at 10')).toBe(true);
   });
 
   it('newMemories drops the known and the repeated', () => {

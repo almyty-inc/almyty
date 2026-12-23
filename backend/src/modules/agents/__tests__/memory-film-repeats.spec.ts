@@ -116,3 +116,46 @@ describe('one save step when the facts add nothing to what the model saved', () 
     expect(saves[0].output).toMatchObject({ saved: 0 });
   });
 });
+
+describe('a run that says nothing new about what it recalled', () => {
+  // Filmed on staging (2026-12-23): a run recalled 4 facts, the person said
+  // nothing new, and the step read "Saved 1 new fact (3 already known)": the
+  // fourth came back as a shorter phrasing of a recalled one and was written.
+  const recalled = [
+    'The pottery class meets on Saturday mornings at 10.',
+    'Clay is ordered from Brandt Supplies.',
+    'The shop owner is called Mira.',
+    'The user prefers short answers with a list of next steps.',
+  ];
+
+  it('counts all four as already known and writes nothing', async () => {
+    const { rows, memoryAccounts } = account(recalled);
+    const k = keeperWith(memoryAccounts, [
+      'The pottery class meets on Saturday mornings at 10.',
+      'Clay is ordered from Brandt Supplies',
+      "The shop owner's name is Mira.",
+      'The user prefers short answers.',
+    ]);
+    const r = run();
+    await k.recallAtStart(agent, r, async () => '');
+    await k.afterRun(agent, r, team, await k.prepareSave(agent, r, team));
+
+    expect(rows).toHaveLength(4);
+    const saves = r.steps.filter((s: any) => s.type === 'memory_save');
+    expect(saves).toHaveLength(1);
+    expect(saves[0].output).toMatchObject({ saved: 0, duplicates: 4 });
+    expect(saves[0].output.texts).toBeUndefined();
+  });
+
+  it('still saves a fact that adds something, and counts only the inserted one', async () => {
+    const { rows, memoryAccounts } = account(recalled);
+    const k = keeperWith(memoryAccounts, ['The pottery class meets on Saturday mornings at 10.', 'The kiln is fired on Sundays.']);
+    const r = run();
+    await k.recallAtStart(agent, r, async () => '');
+    await k.afterRun(agent, r, team, await k.prepareSave(agent, r, team));
+
+    expect(rows.map((x) => x.content)).toContain('The kiln is fired on Sundays.');
+    const saves = r.steps.filter((s: any) => s.type === 'memory_save');
+    expect(saves[0].output).toMatchObject({ saved: 1, duplicates: 1, texts: ['The kiln is fired on Sundays.'] });
+  });
+});

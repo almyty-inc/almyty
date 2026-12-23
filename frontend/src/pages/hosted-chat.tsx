@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Form } from '@/components/ui/form'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUp, Download, MessageSquarePlus, Menu, MoreHorizontal, Trash2, X } from 'lucide-react'
-import { AssistantMarkdown, assistantMarkdownComponents } from '@/components/hosted-chat/assistant-markdown'
+import { AssistantMarkdown, assistantMarkdownComponents, preloadMarkdown } from '@/components/hosted-chat/assistant-markdown'
 
 import {
   AlertDialog,
@@ -469,6 +469,8 @@ export function HostedChatPage({ slug }: HostedChatPageProps) {
   const followReply = useCallback(
     (runId: string, threadId: string) => {
       setSending(true)
+      // The reply renders as markdown from its first word, not as raw text while the renderer loads.
+      preloadMarkdown()
       // Placeholder the reply streams into, so the page shows progress
       // rather than a frozen input.
       setMessages((current) => [
@@ -1108,7 +1110,7 @@ function MessageBubble({ message }: { message: PendingMessage }) {
           isUser ? (
             message.content
           ) : (
-            <AssistantMarkdown>{message.content}</AssistantMarkdown>
+            <AssistantMarkdown streaming={!!message.streaming}>{message.content}</AssistantMarkdown>
           )
         ) : message.streaming && !message.waiting ? (
           <StreamingDots />

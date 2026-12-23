@@ -185,13 +185,13 @@ describe('autonomous turn', () => {
     expect(result.usage.model).toBe('claude-haiku-4-5');
   });
 
-  it('counts llm_call steps when the run does not say how many it took', async () => {
+  it("counts the run's steps as its page lists them when the run does not say how many it took", async () => {
     const { target } = fakeGateway({
       script: [{ type: 'run.completed', data: { output: 'ok' } }],
       final: { status: 'completed', steps: [{ type: 'llm_call', output: {} }, { type: 'tool_call' }, { type: 'llm_call', output: {} }] },
     });
     const result = await runTurn(target, 'q', { mode: 'autonomous' });
-    expect(result.usage.steps).toBe(2);
+    expect(result.usage.steps).toBe(3);
   });
 });
 

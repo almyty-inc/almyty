@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 
 import { Agent } from '../../entities/agent.entity';
 import { AgentRun } from '../../entities/agent-run.entity';
@@ -16,6 +16,8 @@ import { tagStoredMessage } from './agent-context-compactor.helper';
 import { REPORT_RULE } from './always-on/always-on-report';
 import { windowNote } from './date-arithmetic';
 import { editorContextNote } from './client-tools';
+import { UNFINISHED_RUN_STATUSES, actionsOf, leaveOutRuns, unfinishedWakesNote } from './always-on/unfinished-wakes';
+import { toolIdsOf } from './run-actions';
 
 /**
  * What the store_memory tool tells the model: when to save (every time it
@@ -255,7 +257,15 @@ export class AgentRuntimeBuilders {
         order: { createdAt: 'DESC' },
         take: historyLimit,
       });
-      const conversationMessages = recent.reverse();
+      let conversationMessages = recent.reverse();
+      // A standing thread: a wake that was cancelled or failed is left out,
+      // with a short note in its place, so this wake starts on its own
+      // trigger (always-on/unfinished-wakes.ts).
+      if (run.metadata?.triggerType === 'always_on') {
+        const unfinished = await this.unfinishedWakes(run, conversationMessages);
+        if (unfinished.ids.size) conversationMessages = leaveOutRuns(conversationMessages, unfinished.ids);
+        if (unfinished.note) messages[0] = { ...messages[0], content: `${messages[0].content}\n\n${unfinished.note}` };
+      }
       for (const msg of conversationMessages) {
         // A message that came with files carries them as references after
         // its text; the model call resolves them (attached-files.ts).
@@ -277,6 +287,42 @@ export class AgentRuntimeBuilders {
     }
 
     return messages;
+  }
+
+  /**
+   * The runs of this standing thread, other than this one, whose messages are
+   * in the window and that ended without finishing, with what each had done
+   * (its tools that change something and ran). Best effort: on any failure
+   * nothing is left out.
+   */
+  private async unfinishedWakes(
+    run: AgentRun,
+    history: Array<Pick<Message, 'runId'>>,
+  ): Promise<{ ids: Set<string>; note: string | null }> {
+    const none = { ids: new Set<string>(), note: null };
+    const ids = [...new Set(history.map((m) => m.runId).filter((id): id is string => !!id && id !== run.id))];
+    if (!ids.length) return none;
+    try {
+      const manager = this.messageRepository.manager;
+      const ended = await manager.getRepository(AgentRun).find({
+        where: { id: In(ids), status: In([...UNFINISHED_RUN_STATUSES]) },
+        select: { id: true, status: true, createdAt: true, metadata: true, steps: true },
+        order: { createdAt: 'ASC' },
+      });
+      if (!ended.length) return none;
+      const toolIds = [...new Set(ended.flatMap((r) => toolIdsOf(r)))];
+      const tools = toolIds.length
+        ? await manager.getRepository(Tool).find({ where: { id: In(toolIds) }, select: { id: true, sideEffect: true } as any })
+        : [];
+      const readOnly = new Set(tools.filter((t) => (t as any).sideEffect === 'read').map((t) => t.id));
+      // A tool of the agent's that is not read-only (a deleted one counts:
+      // better named than done twice). Built-ins (wait, memory) carry no id.
+      const isAction = (toolId: string | undefined) => !!toolId && !readOnly.has(toolId);
+      const note = unfinishedWakesNote(ended.map((r) => ({ ...r, actions: actionsOf(r, isAction) })));
+      return { ids: new Set(ended.map((r) => r.id)), note };
+    } catch {
+      return none;
+    }
   }
 
   /**

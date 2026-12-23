@@ -10,7 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsOptional, IsString } from 'class-validator';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -29,6 +29,16 @@ class DecisionDto {
   decisionReason?: string;
 }
 
+class RejectDto extends DecisionDto {
+  /**
+   * Reject and stop the run that asked. Left out, the rejection goes back
+   * to the agent as the call's result and the run carries on without it.
+   */
+  @IsOptional()
+  @IsBoolean()
+  stopRun?: boolean;
+}
+
 /**
  * RBAC:
  *   GET  /approvals               — any org member; returns the
@@ -38,7 +48,7 @@ class DecisionDto {
  *   POST /approvals/:id/approve   — must be team_admin (LEAD) for
  *                                    team-scoped requests, or org
  *                                    owner/admin. Enforced in service.
- *   POST /approvals/:id/reject    — same.
+ *   POST /approvals/:id/reject    — same. Body { decisionReason?, stopRun? }.
  */
 @Controller('approvals')
 @ApiTags('Approvals')
@@ -88,15 +98,15 @@ export class ApprovalsController {
 
   @Post(':id/reject')
   @Roles('member', 'admin', 'owner')
-  @ApiOperation({ summary: 'Reject a pending approval (terminates the run)' })
+  @ApiOperation({ summary: 'Reject a pending approval: the agent is told and carries on, or with stopRun the run is stopped' })
   async reject(
     @Request() req: any,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: DecisionDto,
+    @Body() body: RejectDto,
   ) {
     const data = await this.approvals.reject(
       id,
-      { decidedBy: req.user.id, decisionReason: body?.decisionReason },
+      { decidedBy: req.user.id, decisionReason: body?.decisionReason, ...(body?.stopRun === true ? { stopRun: true } : {}) },
       { id: req.user.id },
       req.user.currentOrganizationId,
     );

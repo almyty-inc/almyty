@@ -9,7 +9,7 @@ import {
   ToolType,
 } from '../../entities/tool.entity';
 import { assertToolQuota } from '../tools/tool-quota';
-import { CapabilityDef, RUNNER_CAPABILITIES } from './runner-capabilities';
+import { CapabilityDef, RUNNER_CAPABILITIES, hostedCapabilityDescription } from './runner-capabilities';
 
 /**
  * Publishes Tool rows for the methods a runner exposes. The rest of
@@ -195,7 +195,7 @@ export class RunnerCapabilityPublisher {
         ownerId: env.id,
         build: (cap) => ({
           name: `env.${env.name}.${cap.method}`,
-          description: `${cap.description} Runs on the hosted environment ${env.name}, in your own workspace there.`,
+          description: hostedCapabilityDescription(cap, env.name),
           visibility: env.visibility ?? 'private',
           teamId: env.visibility === 'team' ? env.teamId : null,
           createdBy: env.ownerUserId,

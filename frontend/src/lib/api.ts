@@ -1448,8 +1448,9 @@ export const approvalsApi = {
   list: () => apiGet('/approvals'),
   approve: (id: string, decisionReason?: string) =>
     apiPost(`/approvals/${id}/approve`, { decisionReason }),
-  reject: (id: string, decisionReason?: string) =>
-    apiPost(`/approvals/${id}/reject`, { decisionReason }),
+  /** `stopRun`: also cancel the run that waits on it; without it the agent is told and carries on. */
+  reject: (id: string, decisionReason?: string, stopRun?: boolean) =>
+    apiPost(`/approvals/${id}/reject`, { decisionReason, ...(stopRun ? { stopRun: true } : {}) }),
 }
 
 // Approval Policies API (EE — gated by the `approval_policy` entitlement).

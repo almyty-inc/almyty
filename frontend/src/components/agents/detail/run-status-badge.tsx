@@ -19,13 +19,14 @@ import {
   MessageCircle,
   Moon,
   TimerOff,
+  OctagonX,
   type LucideIcon,
 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { presentationForRun, type RunTone } from '@/lib/run-status'
+import type { StoppedRun } from '@/lib/run-stopped'
 import { cn } from '@/lib/utils'
-
 const ICONS: Record<string, LucideIcon> = {
   clock: Clock,
   activity: Activity,
@@ -47,14 +48,19 @@ const VARIANT: Record<RunTone, 'neutral' | 'info' | 'warning' | 'success' | 'des
   danger: 'destructive',
 }
 
-export function RunStatusBadge({ status, className }: { status: string; className?: string }) {
+/**
+ * `stopped`: a failed run that stopped on a limit (lib/run-stopped.ts) reads
+ * "Stopped: token limit", in amber when it had already done something.
+ */
+export function RunStatusBadge({ status, className, stopped }: { status: string; className?: string; stopped?: StoppedRun | null }) {
   const p = presentationForRun(status)
   // A running run spins; the rest hold still.
-  const Icon = status === 'running' ? Loader2 : ICONS[p.icon] ?? CircleHelp
+  const Icon = status === 'running' ? Loader2 : stopped ? OctagonX : ICONS[p.icon] ?? CircleHelp
+  const variant = stopped ? (stopped.actions.length > 0 ? 'warning' : 'destructive') : VARIANT[p.tone]
   return (
-    <Badge variant={VARIANT[p.tone]} className={className} data-status={status}>
+    <Badge variant={variant} className={className} data-status={status}>
       <Icon className={cn('h-3.5 w-3.5 shrink-0', status === 'running' && 'animate-spin')} aria-hidden />
-      {p.label}
+      {stopped ? stopped.label : p.label}
     </Badge>
   )
 }
