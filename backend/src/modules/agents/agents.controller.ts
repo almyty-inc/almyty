@@ -18,7 +18,7 @@ import {
 import { ApiTags, ApiOperation, ApiResponse, ApiParam, ApiBody, ApiBearerAuth } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { IsString, IsOptional, IsEnum, IsNumber, Min, Max } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsNumber, IsUUID, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
 
 import { AgentsService, AgentSearchFilters } from './agents.service';
@@ -63,6 +63,11 @@ class AgentSearchQueryDto {
   @IsOptional()
   @IsEnum(['ASC', 'DESC'])
   sortOrder?: 'ASC' | 'DESC';
+
+  /** Only agents that have every tool of this API ("All tools"), for the notice on the API page. */
+  @IsOptional()
+  @IsUUID()
+  allToolsOfApi?: string;
 }
 
 @Controller('agents')

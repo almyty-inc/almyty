@@ -443,7 +443,7 @@ export function CustomPushWakeForm({
         />
       </div>
 
-      <Field id="push-wake-summary" label="The line the wake shows" hint="{{count}}, {{last.field}} and {{name}} are filled in.">
+      <Field id="push-wake-summary" label="The line the wake shows" hint="{{count}}, {{last.field}}, {{name}}, and from the push itself {{body.field}} and {{headers.name}} (e.g. {{body.pull_request.number}}, {{headers.x-github-event}}) are filled in.">
         <Input id="push-wake-summary" className="font-mono text-xs" value={form.summary} onChange={(e) => set({ summary: e.target.value })} />
       </Field>
     </div>

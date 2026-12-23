@@ -24,11 +24,13 @@ import { useOrganizationStore } from '@/store/organization'
  * server's defaults (DEFAULT_RUN_LIMITS in backend run-limits.ts), lowered
  * by whatever the organization set. The line says what they are ("Stops
  * after 50 steps, $1 or 15 minutes"), so most people never open the
- * fields. Everything in them is a ceiling the agent may lower, never
- * raise: the resolver takes the smallest value across the operator's
- * environment floor, the organization, the agent and the run. An empty
- * field means "inherit", which is why nothing is pre-filled with a number
- * that would silently become this agent's own ceiling.
+ * fields. A value in them may be higher or lower than the default; the
+ * resolver takes the smallest value across the operator's environment
+ * ceiling, the organization, the agent and the run, so an agent can go
+ * above the default but never past its organization's or deployment's
+ * limit. An empty field means "inherit", which is why nothing is
+ * pre-filled with a number that would silently become this agent's own
+ * cap.
  */
 
 export interface RunLimitsConfig {
@@ -234,9 +236,9 @@ export function RunLimitsSection({ value, onChange, inherited }: RunLimitsSectio
         <p className="text-sm" data-testid="run-limits-summary">{runLimitsSummary(value, inherited, currency)}</p>
 
         <Disclosure title="Advanced" summary="Change steps, cost, time and error handling">
-          <p className="text-xs text-muted-foreground">
-            Limits for a single run. Leave a field empty to inherit it. An agent can only tighten
-            what your organization and your deployment already allow, never raise it.
+          <p className="text-xs text-muted-foreground" data-testid="run-limits-help">
+            Limits for a single run. Leave a field empty to use your organization&apos;s limit, or the default when it has none. A value
+            here may be higher or lower than the default; it never goes past your organization&apos;s limit or your deployment&apos;s.
           </p>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -267,7 +269,8 @@ export function RunLimitsSection({ value, onChange, inherited }: RunLimitsSectio
                   set('maxCostCents', dollarsToCents(e.target.value))
                 }}
               />
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground" data-testid="run-limit-cost-help">
+                What one run may spend; the run stops when it reaches it. You can set it above the default {formatDollars(DEFAULT_RUN_LIMITS.maxCostCents, currency)}, up to your organization&apos;s and your deployment&apos;s limit.
                 A run only uses models priced in a currency it has a spending cap for.
               </p>
             </div>

@@ -41,7 +41,7 @@ import { PromoteRunSection } from './promote-run-section'
 import { DeleteRunButton } from './delete-run-button'
 import { useCanManageAgent } from '@/hooks/use-organization-role'
 import { RouteTraceTimeline } from './route-trace-timeline'
-import { RoleCostTable, SpecialistLine, StepRoleLine, hasStepSummary, stepSummary } from './run-roles'
+import { RoleCostTable, SpecialistLine, StepRoleLine, hasStepSummary, stepSummary, teammateToolLabels } from './run-roles'
 import { DeliveryNote } from './schedule-card'
 import { executionModels } from './routing-attribution'
 import { STEP_NAMES, stepNameOf } from '../step-values'
@@ -49,7 +49,7 @@ import { MachineProblem } from '@/components/runners/machine-problem'
 import type { MachineProblemInfo } from '@/components/runners/hosted-shared'
 import { useLiveRun, type LiveRunConnection } from '@/hooks/use-live-run'
 import { AssistantMarkdown } from '@/components/hosted-chat/assistant-markdown'
-import { RawStepData, StepBody, StepOutputValue } from './step-body'
+import { RawStepData, StepBody, StepOutputValue, TeammateExchange } from './step-body'
 
 interface RunsTabProps {
   /** Autonomous runs. */
@@ -493,6 +493,8 @@ function OpenedRun({
       if (agentId) queryClient.invalidateQueries({ queryKey: ['agent-runs', agentId] })
     },
   })
+  // A teammate's tool id read by the name set on the page, for steps recorded before calls carried it.
+  const toolLabels = teammateToolLabels(run)
 
   return (
     <Card data-testid={`opened-run-${run.id}`}>
@@ -563,7 +565,8 @@ function OpenedRun({
                     <SpecialistLine step={step} />
                     {summary && <div className="text-sm">{summary}</div>}
                     {/* What the step did, in words: the raw data stays behind "Raw data". */}
-                    {!hasStepSummary(step) && <StepBody step={step} index={idx} agentId={agentId} hideOutput={!!machineError} />}
+                    {!hasStepSummary(step) && <StepBody step={step} index={idx} agentId={agentId} hideOutput={!!machineError} toolLabels={toolLabels} />}
+                    <TeammateExchange step={step} index={idx} />
                     {machineError ? (
                       <MachineProblem problem={machineError} testId={`run-step-${idx}-machine`} />
                     ) : step.error && (

@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 
-import { RUNS_LIST_POLL_MS, runsListPollInterval } from '@/lib/agent-run'
+import { AGENT_STATS_ACTIVE_POLL_MS, AGENT_STATS_ALWAYS_ON_POLL_MS, RUNS_LIST_POLL_MS, agentStatsPollInterval, runStatsBehind, runsListPollInterval } from '@/lib/agent-run'
 
 const source = readFileSync(join(__dirname, '..', 'agent-detail.tsx'), 'utf8')
 
@@ -30,5 +30,32 @@ describe('agent runs list: a running run is listed while it runs', () => {
     const query = source.slice(source.indexOf("queryKey: ['agent-runs', id]"))
     const options = query.slice(0, query.indexOf('\n  })'))
     expect(options).toMatch(/refetchInterval: \(query\) => runsListPollInterval\(query\.state\.data\?\.items \?\? \[\], activeTab === 'runs'\)/)
+  })
+})
+
+describe('agent header: a run nobody started from the page is counted while it goes', () => {
+  it('reads the agent again while a run is going, and now and then for an always-on agent', () => {
+    expect(agentStatsPollInterval({ runStats: { active: 1 } })).toBe(AGENT_STATS_ACTIVE_POLL_MS)
+    expect(agentStatsPollInterval({ runStats: { active: 0 }, alwaysOn: { enabled: true } })).toBe(AGENT_STATS_ALWAYS_ON_POLL_MS)
+    expect(agentStatsPollInterval({ runStats: { active: 0 }, alwaysOn: { enabled: false } })).toBe(false)
+    expect(agentStatsPollInterval(undefined)).toBe(false)
+  })
+
+  it('a push-wake run waiting for approval that the header does not count makes the page read the agent again', () => {
+    const header = { runStats: { runs: 0, active: 0 } }
+    expect(runStatsBehind(header, [{ status: 'waiting_approval' }])).toBe(true)
+    expect(runStatsBehind(header, [{ status: 'sleeping' }])).toBe(true)
+    expect(runStatsBehind({ runStats: { runs: 0, active: 1 } }, [{ status: 'waiting_approval' }])).toBe(false)
+    expect(runStatsBehind({ runStats: { runs: 3, active: 0 } }, [{ status: 'completed' }])).toBe(false)
+    // An explorer's child run is not one the header counts.
+    expect(runStatsBehind(header, [{ status: 'running', parentRunId: 'parent' }])).toBe(false)
+    expect(runStatsBehind(undefined, [{ status: 'running' }])).toBe(false)
+  })
+
+  it('the agent page wires both into its agent query', () => {
+    const query = source.slice(source.indexOf("queryKey: ['agent', id]"))
+    expect(query.slice(0, query.indexOf('\n  })'))).toMatch(/refetchInterval: \(query\) => agentStatsPollInterval\(/)
+    expect(source).toMatch(/const statsBehind = runStatsBehind\(agent, runs\)/)
+    expect(source).toMatch(/if \(statsBehind\) void refetchAgent\(\)/)
   })
 })

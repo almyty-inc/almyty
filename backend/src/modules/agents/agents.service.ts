@@ -70,6 +70,8 @@ export interface AgentSearchFilters {
   limit?: number;
   sortBy?: 'name' | 'createdAt' | 'updatedAt' | 'totalExecutions';
   sortOrder?: 'ASC' | 'DESC';
+  /** Only agents with every tool of this API ("All tools" under Capabilities). */
+  allToolsOfApi?: string;
 }
 
 export interface CreateAgentInput {
@@ -879,6 +881,12 @@ export class AgentsService {
 
     if (filters.status) {
       queryBuilder.andWhere('agent.status = :status', { status: filters.status });
+    }
+
+    // The agents that have every tool of an API, ones made later included
+    // (agentConfig.apiIds): the API page names them when it makes new tools.
+    if (filters.allToolsOfApi) {
+      queryBuilder.andWhere(`(agent."agentConfig"::jsonb -> 'apiIds') @> jsonb_build_array(CAST(:allToolsOfApi AS text))`, { allToolsOfApi: filters.allToolsOfApi });
     }
 
     const sortBy = filters.sortBy || 'createdAt';

@@ -33,7 +33,7 @@ import { emitStreamChunk } from './llm-stream-events';
 import { answerCallMessages, composesFinalAnswer } from './final-answer';
 import { markUnverifiedAnswer, unverifiedReason } from './unverified-answer';
 import { AgentRoleCall, ModelRoleCall, Team, TeamRole, stampOf, teamOf, teammateToolName } from './autonomous-team';
-import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget } from './autonomous-strategy.runner';
+import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget, teammateLabel } from './autonomous-strategy.runner';
 import type { ResolvedRunLimits } from './run-limits';
 import { hitDetail, type ApprovalGateHit } from '../tools/tool-approval-gate.service';
 import { NamedTool, readableToolName } from '../tools/tool-readable-name';
@@ -1026,7 +1026,8 @@ export class AgentStepProcessor {
           const toolExecStart = Date.now();
 
           // Check for built-in tools first
-          this.s.emitEvent(runId, 'tool.started', { step: run.currentStep, toolCallId: toolCall.id, tool: toolCall.name, ...(await startedDetails(toolCall.parameters, this.toolEventHide(run))) });
+          const askedTeammate = teammateMap.get(toolCall.name);
+          this.s.emitEvent(runId, 'tool.started', { step: run.currentStep, toolCallId: toolCall.id, tool: toolCall.name, ...(askedTeammate ? { displayName: `Ask ${askedTeammate.name}` } : {}), ...(await startedDetails(toolCall.parameters, this.toolEventHide(run))) });
 
           // An editor tool (client-tools.ts): the run's caller makes it, once
           // this step has committed and the run waits for it.
@@ -1153,6 +1154,7 @@ export class AgentStepProcessor {
               step: run.currentStep,
               toolCallId: toolCall.id,
               tool: toolCall.name,
+              displayName: `Ask ${teammate.name}`,
               success: !asked.error,
               executionTime: toolCall.executionTime,
               ...(await resultDetails({ result: asked.result, error: asked.error }, this.toolEventHide(run))),
@@ -1593,7 +1595,7 @@ export class AgentStepProcessor {
             type: 'llm_call',
             role: stampOf(acting),
             input: { messageCount, toolCount: ownToolCount },
-            output: { toolCalls: responseMessage.toolCalls.map((tc) => ({ name: tc.name, hasResult: !!tc.result })), ...answeredBy(llmResponse, acting) },
+            output: { toolCalls: responseMessage.toolCalls.map((tc) => ({ name: tc.name, ...teammateLabel(teammateMap, tc.name), hasResult: !!tc.result })), ...answeredBy(llmResponse, acting) },
             cost: stepCost,
             costs: stepCosts,
             tokens: { input: stepInputTokens, output: stepOutputTokens },
@@ -1676,7 +1678,7 @@ export class AgentStepProcessor {
           type: 'llm_call',
           role: stampOf(acting),
           input: { messageCount, toolCount: ownToolCount },
-          output: { toolCalls: responseMessage.toolCalls.map(tc => ({ name: tc.name, hasResult: !!tc.result })), ...answeredBy(llmResponse, acting) },
+          output: { toolCalls: responseMessage.toolCalls.map((tc) => ({ name: tc.name, ...teammateLabel(teammateMap, tc.name), hasResult: !!tc.result })), ...answeredBy(llmResponse, acting) },
           cost: stepCost,
           costs: stepCosts,
           tokens: { input: stepInputTokens, output: stepOutputTokens },

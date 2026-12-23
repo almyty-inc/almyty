@@ -111,12 +111,30 @@ export function stepSummary(step: AgentRunStep): string | null {
     case 'extract_context':
       return out.brief ? `Brief: ${truncate(out.brief)}` : 'Wrote the brief'
     case 'teammate_call': {
-      const who = typeof input.teammate === 'string' ? input.teammate : 'a teammate'
-      return `Handed work to ${who}${out.preview ? ` — ${truncate(out.preview)}` : ''}`
+      // The name set on the page ("Security reviewer (DeepSeek)"), not the role's key.
+      const named = [input.teammateName, step.role?.name].find((v) => typeof v === 'string' && v.trim())
+      const who = named ?? (typeof input.teammate === 'string' ? input.teammate : 'a teammate')
+      return `Handed work to ${who}${out.preview && !out.answer ? ` — ${truncate(out.preview)}` : ''}`
     }
     default:
       return null
   }
+}
+
+/**
+ * A teammate's tool id (`ask_teammate_1`) to the name set on the page, from
+ * the run's cost lines: the engine offers a teammate as `ask_<key>` and
+ * keeps its name on `roleCosts[key]`. For steps recorded before the call
+ * carried its own label.
+ */
+export function teammateToolLabels(run: Pick<AgentRun, 'metadata'>): Record<string, string> {
+  const roleCosts = run.metadata?.roleCosts
+  const out: Record<string, string> = {}
+  if (!roleCosts || typeof roleCosts !== 'object') return out
+  for (const [key, line] of Object.entries(roleCosts as Record<string, RoleCost>)) {
+    if (line?.purpose === 'teammate' && typeof line.name === 'string' && line.name.trim()) out[`ask_${key}`] = line.name
+  }
+  return out
 }
 
 /** The specialist a step handed work to: another agent of the organization, and the run it started for it. */
@@ -417,6 +435,9 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
   const lines = splitAnswerCheck(run, own, providerLabel)
   const rows = Object.entries<CostLine>({ ...lines, ...specialistCosts(run, own) }).sort(([, a], [, b]) => (b?.cost || 0) - (a?.cost || 0))
   if (rows.length === 0) return null
+  // A purpose that only repeats the name is not shown; with none left, neither is the column.
+  const purposes = rows.map(([key, line]) => purposeBesideName(line?.purpose ?? '', line?.name || key))
+  const showPurpose = purposes.some(Boolean)
   return (
     <div data-testid="role-costs" className="min-w-0 max-w-full">
       <h4 className="mb-2 text-sm font-medium">
@@ -433,20 +454,20 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
           <thead className="text-muted-foreground">
             <tr className="border-b">
               <th className={cn('px-2 py-1.5 text-left font-medium', ROLE_CELL, 'bg-card')}>Role</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">Purpose</th>
+              {showPurpose && <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">Purpose</th>}
               <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Calls</th>
               <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Tokens</th>
               <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">Cost</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(([key, line]) => (
+            {rows.map(([key, line], i) => (
               <tr key={key} className="border-b last:border-0" data-testid={`role-cost-${key}`}>
                 <td className={cn('px-2 py-1.5 font-medium', ROLE_CELL, 'bg-card')}>
                   {line?.name || key}
                   {line?.model && <span className="block font-mono font-normal text-muted-foreground sm:ml-1.5 sm:inline" data-testid="role-cost-model">{line.model}</span>}
                 </td>
-                <td className="whitespace-nowrap px-2 py-1.5">{purposeBesideName(line?.purpose ?? '', line?.name || key)}</td>
+                {showPurpose && <td className="whitespace-nowrap px-2 py-1.5">{purposes[i]}</td>}
                 <td className="whitespace-nowrap px-2 py-1.5 text-right">{line?.calls ?? 0}</td>
                 <td className="whitespace-nowrap px-2 py-1.5 text-right">{line?.tokens === undefined ? '--' : tokenCount(line.tokens).toLocaleString()}</td>
                 <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono" title={costsTitle(line?.costs, line?.cost)}>{formatCosts(line?.costs, line?.cost)}</td>

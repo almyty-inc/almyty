@@ -122,6 +122,43 @@ export function runsListPollInterval(runs: Array<{ status?: string }>, runsTabOp
   return going || runsTabOpen ? RUNS_LIST_POLL_MS : false
 }
 
+/** Run statuses that are over: every other status is a run still going (running, sleeping, waiting for a person, queued). */
+const FINISHED = new Set(['completed', 'failed', 'cancelled', 'timeout'])
+
+/** How often the agent header's numbers are read again while a run is going. */
+export const AGENT_STATS_ACTIVE_POLL_MS = 10_000
+/** How often they are read for an always-on agent with nothing going: a wake can start a run at any time. */
+export const AGENT_STATS_ALWAYS_ON_POLL_MS = 30_000
+
+/**
+ * The agent query's refetch interval. While a run is going the header is
+ * read again, so it counts the run and then its end. A run nobody started
+ * from the page (a push wake, the timer, a channel message) was never
+ * picked up: the header read "Total runs 0" through the whole of it, and
+ * through its wait for an approval. An always-on agent is therefore read
+ * again now and then even with nothing going.
+ */
+export function agentStatsPollInterval(agent: { runStats?: { active?: number } | null; alwaysOn?: { enabled?: boolean } | null } | undefined): number | false {
+  if ((agent?.runStats?.active ?? 0) > 0) return AGENT_STATS_ACTIVE_POLL_MS
+  return agent?.alwaysOn?.enabled ? AGENT_STATS_ALWAYS_ON_POLL_MS : false
+}
+
+/**
+ * Whether the runs list holds a run still going that the header does not
+ * count yet (`runStats.active`): a wake started it after the agent was
+ * read. The page then reads the agent again. A run started for another of
+ * the agent's runs (an explorer, `parentRunId`) is left out: the header
+ * does not count those (agent-run-stats.ts).
+ */
+export function runStatsBehind(
+  agent: { runStats?: { active?: number } | null } | undefined,
+  runs: Array<{ status?: string; parentRunId?: string | null }>,
+): boolean {
+  if (!agent) return false
+  const going = runs.filter((r) => r.status && !FINISHED.has(r.status) && !r.parentRunId).length
+  return going > (agent.runStats?.active ?? 0)
+}
+
 /** "Waiting for your approval: 3 changes." from a run that waits in Approvals, or the plain line when it carries none. */
 export function waitingLine(run: { error?: string | null } | null | undefined): string {
   const said = typeof run?.error === 'string' ? run.error.trim() : ''

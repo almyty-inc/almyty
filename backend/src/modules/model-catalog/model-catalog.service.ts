@@ -290,8 +290,11 @@ export class ModelCatalogService {
           const { retiredAt, retiredReason, ...rest } = known.metadata;
           known.status = 'active';
           known.metadata = { ...rest, reinstatedAt: now, previouslyRetiredAt: retiredAt };
+          this.repriceStale(known, provider);
           reinstated.push(await this.models.save(known));
         } else {
+          // Already there; priced now if it was made before its price was known (repriceStale).
+          if (this.repriceStale(known, provider)) await this.models.save(known);
           skipped++;
         }
         continue;
@@ -734,6 +737,28 @@ export class ModelCatalogService {
     const saved = await this.models.save(card);
     this.audit(saved, AuditAction.MODEL_VALIDATED, userId, { passed, error: saved.lastValidationError, latencyMs, ...(source ? { source } : {}) });
     return { passed, model: saved, latencyMs, error: saved.lastValidationError ?? undefined };
+  }
+
+  /**
+   * Price a card a sync finds already there, when its price was not known
+   * when it was made: no price at all, or an Ollama Cloud card priced free
+   * as if it ran on someone's own server. The picker reads the card, and a
+   * run is billed from the same list (provider-profile.ts), so a card left
+   * unpriced read "Price unknown" for a model every run was charged for,
+   * until the daily feed run. An operator's override is never touched.
+   * Returns whether the card changed.
+   */
+  private repriceStale(card: Model, provider: LlmProvider): boolean {
+    if (card.pricingOverride) return false;
+    const freeOnCloud = card.providerType === LlmProviderType.OLLAMA && card.pricingSource === 'native' && !isSelfHostedOllama(provider);
+    if (card.pricing && !freeOnCloud) return false;
+    const before = JSON.stringify([card.pricing, card.pricingSource]);
+    if (freeOnCloud) {
+      card.pricing = null;
+      card.pricingSource = 'unpriced';
+    }
+    this.applyFeedPrice(card, provider);
+    return JSON.stringify([card.pricing, card.pricingSource]) !== before;
   }
 
   /**

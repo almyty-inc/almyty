@@ -1360,6 +1360,15 @@ describe('AgentsService', () => {
       expect(qb.andWhere).toHaveBeenCalledWith('agent.status = :status', { status: AgentStatus.ACTIVE });
     });
 
+    it('lists only the agents that have every tool of an API, for the notice on the API page', async () => {
+      const qb = makeQueryBuilder([], 0);
+      agentRepo.createQueryBuilder.mockReturnValue(qb);
+
+      await service.getAgents({ organizationId: 'org-1', allToolsOfApi: 'api-9', caller: { id: 'user-1' } });
+
+      expect(qb.andWhere).toHaveBeenCalledWith(`(agent."agentConfig"::jsonb -> 'apiIds') @> jsonb_build_array(CAST(:allToolsOfApi AS text))`, { allToolsOfApi: 'api-9' });
+    });
+
     it('projects only the list columns and never pulls metadata (the inline version history)', async () => {
       const qb = makeQueryBuilder([], 0);
       agentRepo.createQueryBuilder.mockReturnValue(qb);
