@@ -60,9 +60,14 @@ export interface StreamState {
   done: boolean;
   failed?: string;
   cancelled: boolean;
+  /** The hosted machine is starting; its calls wait for it (said once, until a call goes through). */
+  waking?: boolean;
 }
 
 export const INITIAL_LABEL = 'Thinking';
+
+/** What the CLI says while a hosted workspace wakes up. */
+export const WAKING_LABEL = 'Waking the machine…';
 
 export function initialStreamState(): StreamState {
   return {
@@ -174,8 +179,18 @@ export function reduceStreamEvent(prev: StreamState, event: StreamEvent): Stream
 
     case 'tool.result': {
       const tool = str(d.tool) ?? 'tool';
-      const ok = d.success !== false;
       const who = childRole(d.child);
+      // The hosted machine is still starting: the call did not fail, the
+      // run sleeps and makes it again once the machine is up. A status,
+      // said once, not a red "failed" line per call.
+      if (d.waking === true) {
+        if (!s.waking) s.emit.push({ role: 'info', text: `${who ? `${who}: ` : ''}${WAKING_LABEL}` });
+        s.waking = true;
+        s.label = WAKING_LABEL;
+        return s;
+      }
+      const ok = d.success !== false;
+      if (ok) s.waking = false;
       s.emit.push({
         role: ok ? 'info' : 'error',
         text: `${who ? `${who}: ` : ''}${tool} ${ok ? 'ok' : 'failed'}${duration(d.executionTime)}`,
@@ -210,7 +225,8 @@ export function reduceStreamEvent(prev: StreamState, event: StreamEvent): Stream
       s.usage.steps += 1;
       const status = str(d.status);
       if (status === 'waiting_input') s.label = 'Waiting for your input';
-      else if (status === 'sleeping') s.label = 'Sleeping';
+      // Asleep while the hosted machine starts: the calls are made again when it is up.
+      else if (status === 'sleeping') s.label = d.reason === 'machine' || s.waking ? WAKING_LABEL : 'Sleeping';
       else if (status === 'revising') s.label = 'Revising';
       else s.label = 'Thinking';
       return s;
@@ -384,12 +400,16 @@ export function routingFromSteps(steps: unknown): Pick<Usage, 'model' | 'rationa
 }
 
 /**
- * How many steps a finished run took. The live stream only counts the
- * steps that called tools (the answering step ends the run instead of
- * emitting step.completed), so a one-step answer read as zero steps.
+ * How many steps a finished run took, as its run page counts them: the
+ * entries on the run's step list (each model call, each tool call), which
+ * the API serves as `stepCount`. Not `currentStep`, the loop's turn
+ * counter that `maxSteps` limits: the filmed run read "10 steps" here and
+ * "Steps 21" on its page. The live stream counts turns, so a finished
+ * run's own count replaces it.
  */
-export function stepsFromRun(run: { currentStep?: unknown; steps?: unknown }): number {
+export function stepsFromRun(run: { stepCount?: unknown; currentStep?: unknown; steps?: unknown }): number {
+  if (typeof run.stepCount === 'number' && Number.isFinite(run.stepCount)) return run.stepCount;
+  if (Array.isArray(run.steps)) return run.steps.length;
   if (typeof run.currentStep === 'number' && Number.isFinite(run.currentStep)) return run.currentStep;
-  if (!Array.isArray(run.steps)) return 0;
-  return run.steps.filter((step) => (step as any)?.type === 'llm_call').length;
+  return 0;
 }

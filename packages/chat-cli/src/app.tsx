@@ -10,6 +10,8 @@ import {
   AgentSelector,
   CodingModeIndicator,
   ChoiceSelector,
+  headerDescriptionLines,
+  toolCount,
 } from './components.js';
 import {
   SLASH_COMMANDS,
@@ -473,7 +475,7 @@ export function ChatApp({ client, initialAgent, gw, resumeConversationId, errorC
             addMessage({ role: 'info', text: 'No tools configured for this agent.' });
             return;
           }
-          addMessage({ role: 'info', text: `${tools.length} tool${tools.length > 1 ? 's' : ''} available:` });
+          addMessage({ role: 'info', text: `${toolCount(tools.length)} available:` });
           for (const tool of tools) {
             const desc = tool.description ? ` — ${tool.description}` : '';
             addMessage({ role: 'tool', text: `${tool.name}${desc}` });
@@ -649,7 +651,9 @@ export function ChatApp({ client, initialAgent, gw, resumeConversationId, errorC
     );
   }
 
-  const transcriptRows = usableRows(size.rows, CHROME_ROWS + (paletteOpen ? slashMatches.length : 0));
+  // A description on two lines takes one more row than CHROME_ROWS counts.
+  const descriptionRows = Math.max(0, headerDescriptionLines(state.agent.description, size.columns).length - 1);
+  const transcriptRows = usableRows(size.rows, CHROME_ROWS + descriptionRows + (paletteOpen ? slashMatches.length : 0));
   const separatorWidth = Math.min(Math.max(size.columns || 80, 20), 120);
   const sessionLine = formatUsage(sessionUsage);
 
@@ -715,7 +719,7 @@ export function ChatApp({ client, initialAgent, gw, resumeConversationId, errorC
       <Box paddingX={1}>
         <Text dimColor wrap="truncate">
           {state.agent.name}
-          {state.agent.tools?.length ? ` · ${state.agent.tools.length} tools` : ''}
+          {state.agent.tools?.length ? ` · ${toolCount(state.agent.tools.length)}` : ''}
           {state.conversationId ? ` · ${state.conversationId.slice(0, 8)}` : ''}
           {sessionLine ? ` · ${sessionLine}` : ''}
           {coding ? ` · coding:${coding.agent}@${coding.runnerName}` : ''}

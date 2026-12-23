@@ -106,7 +106,9 @@ function settleUsage(usage: Usage, run: AgentRun | undefined): Usage {
   // events (a reconnect, or a fallback to polling).
   if (run && typeof run.totalCost === 'number' && run.totalCost > settled.cost) settled.cost = run.totalCost;
   if (run && typeof run.totalTokens === 'number' && run.totalTokens > settled.tokens) settled.tokens = run.totalTokens;
-  if (run) settled.steps = Math.max(settled.steps, stepsFromRun(run));
+  // The finished run's own count is the run page's (stepsFromRun); the
+  // stream's count of turns stands in only when the run has none.
+  if (run) settled.steps = stepsFromRun(run) || settled.steps;
   return settled;
 }
 

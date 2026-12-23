@@ -39,8 +39,10 @@ export interface AgentRun {
   output?: unknown;
   error?: string;
   steps?: unknown[];
-  /** Steps the run has taken (the loop's count, not the length of `steps`). */
+  /** The loop's turn counter, which `maxSteps` limits (a turn is a model call and the tools it called). */
   currentStep?: number;
+  /** Steps the run took as its run page counts them: the entries of `steps`. */
+  stepCount?: number;
   totalCost?: number;
   totalTokens?: number;
 }

@@ -14,6 +14,7 @@ import { remainingCap } from '../../common/cost-caps';
 import { EXTRACT_CONTEXT_INSTRUCTION, ExtractedContext, parseExtractedContext } from './strategies/extract-context';
 import { bestOfNJudgePrompt, consensusJudgePrompt, parseBestOfNPick, parseConsensus } from './strategies/judging';
 import { AgentRoleCall, ModelRoleCall, RoleStamp, TeamRole, stampOf } from './autonomous-team';
+import { EXPLORER_TOOL_CALLS_DEFAULT } from './autonomous-models';
 
 /**
  * The model work an autonomous strategy does beyond the loop's own call:
@@ -122,13 +123,16 @@ const CHILD_DONE: AgentRunStatus[] = [AgentRunStatus.COMPLETED, AgentRunStatus.F
  * something to look into and report on, never to carry out. Its tools are
  * read-only as well (read-only-run.ts); the brief says why.
  */
-export function explorerBrief(task: string): string {
+export function explorerBrief(task: string, toolCallCap?: number): string {
   return [
     'Explore this task and report what you find. Do not carry it out.',
     'Change nothing: do not edit or create files, commit, push, open pull requests or issues, send messages, or call anything that writes. ' +
       'Your tools only read. Another model will make the change, working from your report.',
     'Report the specifics that matter: where things are (files, functions, records, URLs), how they work now, what would need to change and why, ' +
       'what you tried that did not work, and open questions.',
+    ...(toolCallCap
+      ? [`You have at most ${toolCallCap} tool call${toolCallCap === 1 ? '' : 's'}. After that your tools are taken away and you write the report from what you have.`]
+      : []),
     '',
     'Task:',
     task.trim() || '(not given)',
@@ -541,6 +545,12 @@ export class AutonomousStrategyRunner {
    * parallel; the summariser then compresses what they found into a
    * brief. A brief that does not validate throws EXTRACTED_CONTEXT_INVALID
    * rather than passing the transcripts through (docs/strategies.md).
+   *
+   * Each explorer makes at most `toolCallCap` tool calls (`metadata.toolCallCap`
+   * on its run, held by the step processor): at the cap its tools are taken
+   * away and it writes its report from what it has. No explorer with
+   * findings (all timed out, failed or empty) is no brief, with a note: the
+   * main role goes on alone.
    */
   async exploreAndExtract(opts: {
     run: AgentRun;
@@ -549,15 +559,17 @@ export class AutonomousStrategyRunner {
     summariser: ModelRoleCall;
     task: string;
     limits: ResolvedRunLimits;
-  }): Promise<ExtractedContext> {
+    toolCallCap?: number;
+  }): Promise<{ brief: ExtractedContext | null; note?: string }> {
     const { run, agentId, explorers, summariser, task, limits } = opts;
+    const toolCallCap = opts.toolCallCap ?? EXPLORER_TOOL_CALLS_DEFAULT;
     // Each explorer gets an equal share of what is left, in each currency.
     const share = childBudget(run, limits, explorers.length);
     const found = await Promise.all(
       explorers.map(async (explorer) => {
         // An explorer looks and reports: the brief says so, and its run holds
         // only tools that read (read-only-run.ts). Only the patch phase writes.
-        const child = await this.runChild(run, explorer, agentId, explorerBrief(task), limits, { actAs: explorer.key, readOnly: true }, share);
+        const child = await this.runChild(run, explorer, agentId, explorerBrief(task, toolCallCap), limits, { actAs: explorer.key, readOnly: true, toolCallCap }, share);
         this.record(
           run,
           explorer,
@@ -572,9 +584,20 @@ export class AutonomousStrategyRunner {
     );
     const usable = found.filter(({ child }) => child.status === 'completed' && child.output.trim());
     if (usable.length === 0) {
-      throw new Error(
-        `No explorer came back with findings (${found.map(({ explorer, child }) => `${explorer.name}: ${child.error ?? child.status}`).join('; ')}).`,
-      );
+      // Nothing to brief from (every explorer timed out, failed or came back
+      // empty): the main role does the task on its own, without a brief,
+      // rather than the run failing over spend that already happened. The
+      // run says so, on a step of its own.
+      const why = found
+        .map(({ explorer, child }) => {
+          const reason = child.error ?? child.status;
+          return reason.startsWith(explorer.name) ? reason : `${explorer.name}: ${reason}`;
+        })
+        .join('; ');
+      const timedOut = found.length > 0 && found.every(({ child }) => child.status === 'timeout');
+      const note = `${timedOut ? 'Every explorer timed out' : 'No explorer came back with findings'} (${why}). The main model goes on without a brief.`;
+      this.record(run, summariser, 'extract_context', { skipped: 'no findings', note }, null);
+      return { brief: null, note };
     }
 
     const sources = usable.map(({ explorer, child }) => `### ${explorer.name}\n${child.output}`).join('\n\n---\n\n');
@@ -591,7 +614,7 @@ export class AutonomousStrategyRunner {
     try {
       const brief = parseExtractedContext(answer.content);
       this.record(run, summariser, 'extract_context', { brief }, answer);
-      return brief;
+      return { brief };
     } catch (err) {
       this.record(run, summariser, 'extract_context', { error: (err as Error).message, raw: answer.content.substring(0, 500) }, answer);
       throw err;

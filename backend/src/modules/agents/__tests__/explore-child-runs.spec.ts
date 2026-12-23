@@ -109,7 +109,7 @@ describe('explorers that sleep while their machine wakes', () => {
     const h = harness({ children: [{ script: [sleepFor(20_000), notDue, notDue, notDue, notDue, notDue, notDue, notDue, notDue, notDue, notDue, complete('addItem drops the quantity')], calls: 0 }] });
     const brief = await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 'Fix issue #7 and open a pull request', limits });
 
-    expect(brief.relevantFiles).toEqual(['src/cart.ts']);
+    expect(brief.brief?.relevantFiles).toEqual(['src/cart.ts']);
     expect(h.ended).toEqual([]);
     // It slept in slices no longer than the poll interval, not one long block.
     expect(Math.max(...h.sleeps)).toBeLessThanOrEqual(2_000);
@@ -118,17 +118,22 @@ describe('explorers that sleep while their machine wakes', () => {
     expect(h.run.totalCost).toBeCloseTo(0.011);
   });
 
-  it('still fails, with the reason, when no explorer finds anything', async () => {
+  it('goes on without a brief, with a note, when no explorer finds anything', async () => {
     const h = harness({ children: [{ script: [complete('')], calls: 0 }] });
-    await expect(h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 't', limits })).rejects.toThrow(/No explorer came back with findings/);
+    const out = await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 't', limits });
+    expect(out.brief).toBeNull();
+    expect(out.note).toMatch(/No explorer came back with findings .*The main model goes on without a brief/);
+    // No summariser call is paid for over nothing.
+    expect(h.s.llmProvidersService.chatStream).not.toHaveBeenCalled();
+    expect(h.run.steps.find((s: any) => s.type === 'extract_context').output).toMatchObject({ skipped: 'no findings' });
   });
 
-  it('gives up on a child past its time limit, and cancels it', async () => {
-    const h = harness({ children: [{ script: [sleepFor(3_600_000)], calls: 0 }] });
-    await expect(
-      h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 't', limits: { ...limits, maxDurationMs: 60_000 } }),
-    ).rejects.toThrow(/Explorer 1 did not finish within/);
-    expect(h.ended.map((e) => e.id)).toEqual(['child-1']);
+  it('gives up on a child past its time limit, cancels it, and goes on without a brief (run 58d1fd7f)', async () => {
+    const h = harness({ children: [{ script: [sleepFor(3_600_000)], calls: 0 }, { script: [sleepFor(3_600_000)], calls: 0 }] });
+    const out = await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1), explorer(2)], summariser, task: 't', limits: { ...limits, maxDurationMs: 60_000 } });
+    expect(out.brief).toBeNull();
+    expect(out.note).toMatch(/^Every explorer timed out \(Explorer 1 did not finish within \d+s\.; Explorer 2 did not finish within/);
+    expect(h.ended.map((e) => e.id).sort()).toEqual(['child-1', 'child-2']);
     expect(h.rows.get('child-1').status).toBe('cancelled');
   });
 
@@ -138,7 +143,8 @@ describe('explorers that sleep while their machine wakes', () => {
       children: [{ script: [sleepFor(30_000), notDue, notDue, () => ((parent = 'cancelled'), notDue())], calls: 0 }],
       parentStatus: () => parent,
     });
-    await expect(h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 't', limits })).rejects.toThrow(/ended first/);
+    const out = await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 't', limits });
+    expect(out.note).toMatch(/ended first/);
     expect(h.ended).toEqual([{ id: 'child-1', reason: PARENT_ENDED_ERROR }]);
   });
 });
@@ -157,7 +163,7 @@ describe('explorers of a run started from an editor (ACP)', () => {
 
     const brief = await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 'Fix issue #7', limits });
 
-    expect(brief.relevantFiles).toEqual(['src/cart.ts']);
+    expect(brief.brief?.relevantFiles).toEqual(['src/cart.ts']);
     expect(h.started[0].options.clientTools.map((t: any) => t.name)).toEqual(['editor_read_file']);
     expect(h.started[0].options.metadata).toMatchObject({ readOnly: true });
     expect(h.ended).toEqual([]);
@@ -202,16 +208,24 @@ describe('a child that stops for a person', () => {
 });
 
 describe('explorers are briefed and started read-only', () => {
-  it('starts each explorer with the explorer brief and readOnly, never the bare task', async () => {
+  it('starts each explorer with the explorer brief, readOnly and its tool-call cap, never the bare task', async () => {
     const h = harness({ children: [{ script: [complete('found it')], calls: 0 }, { script: [complete('found more')], calls: 0 }] });
     await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1), explorer(2)], summariser, task: 'Fix issue #7 and open a pull request', limits });
     expect(h.started).toHaveLength(2);
     for (const s of h.started) {
-      expect(s.options.metadata).toMatchObject({ readOnly: true });
-      expect(s.input).toBe(explorerBrief('Fix issue #7 and open a pull request'));
+      expect(s.options.metadata).toMatchObject({ readOnly: true, toolCallCap: 8 });
+      expect(s.input).toBe(explorerBrief('Fix issue #7 and open a pull request', 8));
       expect(s.input).toMatch(/Do not carry it out/);
       expect(s.input).toMatch(/open pull requests/);
+      expect(s.input).toMatch(/at most 8 tool calls/);
     }
+  });
+
+  it('passes a configured cap to every explorer', async () => {
+    const h = harness({ children: [{ script: [complete('found it')], calls: 0 }] });
+    await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 't', limits, toolCallCap: 3 });
+    expect(h.started[0].options.metadata).toMatchObject({ toolCallCap: 3 });
+    expect(h.started[0].input).toMatch(/at most 3 tool calls/);
   });
 });
 
@@ -229,7 +243,9 @@ describe("a child's events reach the parent's stream", () => {
   it('cancels the child when anything goes wrong after it started', async () => {
     const h = harness({ children: [{ script: [complete('x')], calls: 0 }] });
     h.s.processStep.mockRejectedValueOnce(new Error('worker lost its lease'));
-    await expect(h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 't', limits })).rejects.toThrow(/worker lost its lease/);
+    const out = await h.runner.exploreAndExtract({ run: h.run, agentId: 'a-1', explorers: [explorer(1)], summariser, task: 't', limits });
+    expect(out.brief).toBeNull();
+    expect(out.note).toMatch(/worker lost its lease/);
     expect(h.ended).toEqual([{ id: 'child-1', reason: PARENT_ENDED_ERROR }]);
     expect(h.forwards[0].stopped).toBe(true);
   });

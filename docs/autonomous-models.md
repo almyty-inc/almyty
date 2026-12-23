@@ -131,10 +131,17 @@ Experimental, and not claimed to save money (see `docs/strategies.md`).
   and steps are forwarded to its parent's event stream tagged with the
   role (`child`: run id, role, label such as "Explorer 1 · deepseek-chat");
   tool events keep their names, the rest arrive as `child.<type>`.
+- Each explorer makes at most `models.explorerToolCalls` tool calls
+  (default 8, from 1 to 50). Its brief says so, and its run holds it
+  (`metadata.toolCallCap`): at the cap its calls are refused and its next
+  step offers no tools, so it writes its report from what it found.
 - The summariser compresses their findings into the `extract_context`
   brief (same instruction, same strict parse). A brief that does not
   validate fails the run with `EXTRACTED_CONTEXT_INVALID` rather than
   passing the transcripts through.
+- No explorer with findings (all timed out, failed or came back empty) is
+  no brief: the run records an `extract_context` step saying so, no
+  summariser call is made, and the main role does the task alone.
 - The brief goes into the run's working memory and the main role's system
   prompt on every later step; the main role then works the task from it,
   with tools.
