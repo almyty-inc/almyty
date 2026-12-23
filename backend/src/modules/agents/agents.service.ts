@@ -12,6 +12,8 @@ import { validateUrl } from '../../common/security/url-validator';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Raw, Repository } from 'typeorm';
 import { Tool } from '../../entities/tool.entity';
+import { loadAgentTools } from './agent-tool-scope';
+import { explorersWithoutReadTools } from './read-only-run';
 
 import { Agent, AgentStatus, AgentPipeline } from '../../entities/agent.entity';
 import { AgentExecution } from '../../entities/agent-execution.entity';
@@ -912,6 +914,21 @@ export class AgentsService {
       limit,
       totalPages: Math.ceil(total / limit),
     };
+  }
+
+  /**
+   * What the person saving this agent should know, though nothing stops the
+   * save: explorers in its work mode with no tool they can read with
+   * (read-only-run.ts). The create and update responses carry these.
+   */
+  async saveWarnings(agent: Agent): Promise<string[]> {
+    const warnings: string[] = [];
+    if (agent.models?.strategy === 'explore_extract_patch') {
+      const tools = await loadAgentTools(this.agentRepository.manager.getRepository(Tool), agent);
+      const explorers = explorersWithoutReadTools(agent, tools);
+      if (explorers) warnings.push(explorers);
+    }
+    return warnings;
   }
 
   async updateAgent(

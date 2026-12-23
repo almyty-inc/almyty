@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { AgentRunStatus } from '../../../entities/agent-run.entity';
 import { anthropicText, anthropicTool, mainModelConfig, runAgent } from './autonomous-harness';
 import { ClientToolsService } from '../client-tools.service';
-import { clientToolDefinitions, editorContextNote, isClientToolCall, normalizeClientTools, workspaceOf } from '../client-tools';
+import { childClientTools, clientToolDefinitions, editorContextNote, isClientToolCall, normalizeClientTools, workspaceOf } from '../client-tools';
 import { serveRunFromLog } from '../run-log-source';
 
 jest.mock('../../llm-providers/providers/safe-request', () => ({
@@ -66,6 +66,26 @@ describe('normalizeClientTools', () => {
     expect(isClientToolCall(run, 'editor_read_file')).toBe(true);
     expect(isClientToolCall(run, 'editor_write_file')).toBe(false);
     expect(isClientToolCall({ metadata: {} } as any, 'editor_read_file')).toBe(false);
+  });
+});
+
+describe("a strategy's child runs and the editor tools", () => {
+  const WRITE = { ...READ, name: 'editor_write_file', description: 'Change a file' };
+  const RUN = { ...READ, name: 'editor_run_command', description: 'Run a command' };
+
+  it('a teammate gets the parent’s editor tools, an explorer only the one that reads', () => {
+    const parent = { metadata: { clientTools: [READ, WRITE, RUN] } } as any;
+    expect(childClientTools(parent, false).map((t) => t.name)).toEqual(['editor_read_file', 'editor_write_file', 'editor_run_command']);
+    expect(childClientTools(parent, true).map((t) => t.name)).toEqual(['editor_read_file']);
+    expect(childClientTools({ metadata: {} } as any, true)).toEqual([]);
+  });
+
+  it('a read-only run never offers or takes a writing editor tool, whatever its metadata lists', () => {
+    const explorer = { metadata: { readOnly: true, clientTools: [READ, WRITE, RUN] } } as any;
+    expect(clientToolDefinitions(explorer).map((t) => t.name)).toEqual(['editor_read_file']);
+    expect(isClientToolCall(explorer, 'editor_write_file')).toBe(false);
+    expect(isClientToolCall(explorer, 'editor_run_command')).toBe(false);
+    expect(isClientToolCall(explorer, 'editor_read_file')).toBe(true);
   });
 });
 
@@ -144,6 +164,23 @@ describe('a client tool call, end to end through the step processor', () => {
     await expect(svc.submit({ ...base, toolCallId: 'toolu_other' })).rejects.toBeInstanceOf(BadRequestException);
     await expect(svc.submit({ ...base, result: undefined })).rejects.toBeInstanceOf(BadRequestException);
     expect(seen.runRepository.row('run-1')!.status).toBe(AgentRunStatus.WAITING_CLIENT_TOOL);
+  });
+
+  it("takes an outcome for a strategy's child run through its parent's agent, from the same person", async () => {
+    const { seen } = await waitingRun();
+    // run-1 as an explorer's child run of another agent's run: the editor knows only the parent's agent.
+    const child = seen.runRepository.row('run-1')!;
+    child.agentId = 'agent-explorer';
+    child.parentRunId = 'run-parent';
+    await seen.runRepository.save({ ...child });
+    await seen.runRepository.save({ id: 'run-parent', organizationId: 'org-1', agentId: 'agent-1', userId: 'u-1', status: AgentRunStatus.RUNNING, steps: [] } as any);
+    const svc = new ClientToolsService(runtimeOver(seen) as any);
+    const base = { runId: 'run-1', organizationId: 'org-1', userId: 'u-1', toolCallId: 'toolu_editor_read_file', result: 'x' };
+
+    await expect(svc.submit({ ...base, agentId: 'agent-other' })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.submit({ ...base, agentId: 'agent-1', userId: 'u-other' })).rejects.toBeInstanceOf(ForbiddenException);
+    await svc.submit({ ...base, agentId: 'agent-1' });
+    expect(seen.runRepository.row('run-1')!.status).toBe(AgentRunStatus.RUNNING);
   });
 
   it('an error handed back reaches the model as the call’s failure', async () => {

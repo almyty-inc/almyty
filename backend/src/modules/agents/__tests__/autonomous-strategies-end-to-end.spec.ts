@@ -213,7 +213,8 @@ describe('every strategy, with a different model in each role, answers the visit
       },
     );
     expect(attribution(seen.run)).toEqual([
-      ['explore', 'explorer', null],
+      // The explorer's step names the model its child run used.
+      ['explore', 'explorer', 'gpt-4o-mini'],
       ['extract_context', 'summariser', 'gpt-4o'],
       ['verify', 'checker', 'o4-mini'],
       ['llm_call', 'main', 'claude-sonnet-5'],

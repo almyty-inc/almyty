@@ -1382,6 +1382,8 @@ export class AgentStepProcessor {
               holdForApproval: 'caller',
               // The same on every attempt of this step (run-resume.ts).
               idempotencyKey: journal.key(callIndex),
+              // An explorer's shell runs read commands only (read-only-shell.ts).
+              ...(isReadOnlyRun(run) ? { readOnly: true } : {}),
             };
 
             // The one executor call site of a direct (or call_tool) call.
@@ -2768,6 +2770,7 @@ export class AgentStepProcessor {
       ...(approvedGate ? { approvedGate } : {}),
       holdForApproval: 'caller',
       ...(idempotencyKey ? { idempotencyKey } : {}),
+      ...(isReadOnlyRun(run) ? { readOnly: true } : {}),
     });
   }
 

@@ -81,6 +81,20 @@ describe('using an almyty agent from a coding harness', () => {
       expect(agents.findByName).toHaveBeenCalledWith('support-agent-eu', 'org-1', 'u1');
     });
 
+    it('resolves the short form and the readable id /v1/models lists to the same agent', async () => {
+      const agent = { id: 'a1', name: 'Open Coder v2', status: 'active', organizationId: 'org-1' };
+      const agents = {
+        getAgent: jest.fn(),
+        findByName: jest.fn(async () => null),
+        findAllActive: jest.fn(async () => [agent, { id: 'a2', name: 'Open Coder', status: 'active' }]),
+      };
+      const access = { canExecute: jest.fn(async () => ({ allowed: true })) };
+      expect(readableModelId(agent, 'acme')).toBe('agent:acme/open-coder-v2');
+      for (const model of ['agent:open-coder-v2', 'agent:acme/open-coder-v2', 'open-coder-v2']) {
+        await expect(resolveCompatAgent(agents as any, model, key(), access as any)).resolves.toBe(agent);
+      }
+    });
+
     it('does not guess between two agents with the same slug', async () => {
       const agents = {
         getAgent: jest.fn(),

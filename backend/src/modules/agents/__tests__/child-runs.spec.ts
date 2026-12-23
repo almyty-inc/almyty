@@ -31,6 +31,21 @@ describe('forwardedEvent', () => {
     expect(forwardedEvent('step.completed', { step: 1, status: 'sleeping' }, tag)?.type).toBe('child.step.completed');
   });
 
+  it("hands a child's editor tool call to the parent's client, with the run and call id to answer", () => {
+    const out = forwardedEvent('client_tool.requested', { step: 1, toolCallId: 'toolu_1', tool: 'editor_read_file', arguments: { path: 'src/a.ts' } }, tag)!;
+    expect(out).toEqual({
+      type: 'client_tool.requested',
+      data: { step: 1, toolCallId: 'child-1:toolu_1', runToolCallId: 'toolu_1', runId: 'child-1', tool: 'editor_read_file', arguments: { path: 'src/a.ts' }, child: tag },
+    });
+    // Its end, forwarded, carries the same id, so the client knows it already showed it.
+    expect(forwardedEvent('tool.result', { toolCallId: 'toolu_1', ranIn: 'editor' }, tag)?.data.toolCallId).toBe(out.data.toolCallId);
+    // From a grandchild: passed on as it came, still naming the run that waits.
+    const inner = childTag({ key: 'k', name: 'Inner', purpose: 'teammate' }, 'grandchild');
+    const up = forwardedEvent('client_tool.requested', { toolCallId: 'x', tool: 'editor_read_file' }, inner)!;
+    expect(forwardedEvent(up.type, up.data, tag)).toEqual(up);
+    expect(up.data.runId).toBe('grandchild');
+  });
+
   it("drops a child's tokens", () => {
     expect(forwardedEvent('llm.chunk', { content: 'hi' }, tag)).toBeNull();
   });
