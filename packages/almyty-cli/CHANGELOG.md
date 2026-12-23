@@ -1,5 +1,20 @@
 # @almyty/cli
 
+## 1.6.1
+
+### Patch Changes
+
+- Updated dependencies [35ca34e]
+  - @almyty/acp-server@1.6.1
+  - @almyty/agents@1.6.1
+  - @almyty/auth@1.6.1
+  - @almyty/chat@1.6.1
+  - @almyty/credentials@1.6.1
+  - @almyty/mcp-server@1.6.1
+  - @almyty/models@1.6.1
+  - @almyty/runner@1.6.1
+  - @almyty/skills@1.6.1
+
 ## 1.6.0
 
 ### Patch Changes
