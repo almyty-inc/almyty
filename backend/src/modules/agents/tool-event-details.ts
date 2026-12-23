@@ -29,12 +29,41 @@ const HIDDEN = '[hidden]';
 const SECRET_ENV_NAME = /TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASS\b|AUTH|CREDENTIAL|COOKIE|SESSION|PRIVATE/i;
 /** One `NAME=value` line (`env`, a .env file, `export NAME=value`). */
 const ENV_LINE = /^([ \t]*(?:export\s+|declare\s+-x\s+)?)([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|\S*)/gm;
+/** `key: value` / `key=value` where the key names a secret; the value is quoted or runs to a delimiter. */
+const SECRET_PAIR =
+  /\b(token|access_token|refresh_token|api[_-]?key|password|passwd|secret|client_secret|authorization)(["']?)(\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|[^\s"',;}&]+)/gi;
+/** Words that make a literal an obvious placeholder, not a secret. */
+const PLACEHOLDER =
+  /^(?:|\*+|x+|\.+|<[^>]*>|\[[^\]]*\]|\{\{[^}]*\}\}|\$\{[^}]*\}|\$\w+|%\w+%)$|test|example|sample|dummy|fake|placeholder|changeme|change[-_ ]me|your[-_ ]|redacted|hidden|secret|password|xxx|\s/i;
+
+/**
+ * Whether a key's value is code or a placeholder rather than a secret: a
+ * call (`String(x)`), a property access (`input.password`), a template, a
+ * keyword, a type or variable name without digits (`string`, `pwd`) after
+ * `: ` or ` = `, a comparison or arrow, or a quoted literal that is plainly
+ * a placeholder (`'changeme'`, `'test-password'`). Source code a tool reads
+ * comes through as written; a compact `password=hunter` (a query string, a
+ * log line) does not.
+ */
+export function isCodeOrPlaceholder(value: string, separator: string): boolean {
+  const quote = value[0];
+  if (quote === '"' || quote === "'") return PLACEHOLDER.test(value.slice(1, -1));
+  if (quote === '`') return true;
+  if (/^[=>]/.test(value)) return true;
+  if (/^[A-Za-z_$][\w$]*\s*[(<]/.test(value)) return true;
+  if (/^[A-Za-z_$][\w$]*(?:\?\.|\.|\[|!\.)/.test(value)) return true;
+  if (/^(?:\$\{|\{\{|\(|\[|\{|new\b|await\b|typeof\b)/.test(value)) return true;
+  if (/^(?:true|false|null|undefined|None|nil|this|self)$/.test(value)) return true;
+  if (/^[A-Za-z_$][A-Za-z_$]*[?!]?$/.test(value) && /\s|:/.test(separator)) return true;
+  return PLACEHOLDER.test(value) && !/[0-9]/.test(value);
+}
 
 /**
  * Secrets inside free text: env lines named like a secret (`GITHUB_TOKEN=...`),
- * tokens in headers, key=value pairs, JWTs, provider token prefixes.
- * Mirrored by packages/acp-server/src/secrets.ts, which redacts editor
- * tool results before they leave the user's machine.
+ * tokens in headers, key=value pairs whose value is data, JWTs, provider
+ * token prefixes, passwords in URLs. Mirrored by
+ * packages/acp-server/src/secrets.ts, which redacts editor tool results
+ * before they leave the user's machine.
  */
 export function maskSecretText(text: string): string {
   return text
@@ -42,7 +71,11 @@ export function maskSecretText(text: string): string {
       SECRET_ENV_NAME.test(name) && value.trim() ? `${lead}${name}=[redacted]` : line,
     )
     .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
-    .replace(/\b(token|access_token|refresh_token|api[_-]?key|password|passwd|secret|client_secret|authorization)(["']?\s*[:=]\s*["']?)[^\s"',;}]+/gi, '$1$2[redacted]')
+    .replace(SECRET_PAIR, (pair, key: string, close: string, separator: string, value: string) => {
+      if (value === '[redacted]' || isCodeOrPlaceholder(value, separator)) return pair;
+      const quote = /^["'`]/.test(value) ? value[0] : '';
+      return `${key}${close}${separator}${quote}[redacted]${quote}`;
+    })
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[redacted]')
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{20,})\b/g, '[redacted]')
     .replace(/(https?:\/\/)[^\s/:@]+:[^\s/@]+@/gi, '$1[redacted]@');

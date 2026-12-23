@@ -329,6 +329,8 @@ export interface Agent {
       /** Whether a failed final-answer check sends the answer back for fixes. Off by default: the check only reports. */
       revise?: boolean
       maxReviseLoops?: number
+      /** Whether an answer whose check did not pass goes out with the check's note above it. Off by default: the note is on the run only. */
+      markAnswer?: boolean
       triggers?: Array<'on_final_output' | 'every_n_steps' | 'on_tool_result'>
       everyNSteps?: number
     }

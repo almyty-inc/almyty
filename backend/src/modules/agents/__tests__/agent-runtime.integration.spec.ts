@@ -965,10 +965,13 @@ describe('AgentRuntimeService (integration)', () => {
         reportOnly: true,
         reason: REASON,
       });
+      // The answer goes out as the agent wrote it; the check's note is on the run only.
       const line = `Note: this answer's check didn't pass: ${REASON}.`;
-      expect(String(stored.output).startsWith(line)).toBe(true);
+      expect(stored.metadata?.verify).toMatchObject({ note: line, top: 'tool_mismatch' });
+      expect(String(stored.output)).not.toContain("check didn't pass");
       const reply = messageStore.find(m => m.role === 'assistant' && m.runId === run.id && !m.metadata?.internal);
-      expect(String(reply?.content).startsWith(line)).toBe(true);
+      expect(String(reply?.content)).not.toContain("check didn't pass");
+      expect(String(reply?.content)).toBe(String(stored.output));
       const verify = stored.steps.filter(s => s.type === 'verify');
       expect(verify).toHaveLength(1);
       expect(verify[0].output).toMatchObject({ verdict: 'fail', reportOnly: true, exhausted: false });
@@ -1064,8 +1067,8 @@ describe('AgentRuntimeService (integration)', () => {
       ).not.toBe(true);
     });
 
-    it('delivers an answer whose check still failed with the marker line, on the run and in the conversation', async () => {
-      agentStore.push(verifyAgent({ revise: true, maxReviseLoops: 1 }));
+    it('with markAnswer on, delivers an answer whose check still failed with the note above it, on the run and in the conversation', async () => {
+      agentStore.push(verifyAgent({ revise: true, maxReviseLoops: 1, markAnswer: true }));
       llmService.chat.mockResolvedValue(
         checkerReply('{"verdict":"fail","failures":[{"rule":"the total does not match the invoices","evidence":"secret row 7"}]}'),
       );
@@ -1134,8 +1137,8 @@ describe('AgentRuntimeService (integration)', () => {
       expect(stored.workingMemory?.verifyRevisions ?? 0).toBe(0);
       expect(messageStore.some(m => m.role === 'user' && String(m.content).includes('reviewed your answer'))).toBe(false);
       expect(stored.metadata?.verify).toMatchObject({ verdict: 'fail', unavailable: true, exhausted: false, reason: 'the checker could not give a verdict' });
-      expect(String(stored.output).startsWith('Note: this answer could not be checked: the checker could not give a verdict.')).toBe(true);
-      expect(String(stored.output)).not.toContain('verification_unavailable');
+      expect(stored.metadata?.verify).toMatchObject({ note: 'Note: this answer could not be checked: the checker could not give a verdict.', top: 'unchecked' });
+      expect(String(stored.output)).not.toMatch(/could not be checked|verification_unavailable/);
       // The step says why: the reply hit the output limit.
       const verify = stored.steps.filter(s => s.type === 'verify').pop()!;
       expect(verify.output.unavailable).toBe(true);

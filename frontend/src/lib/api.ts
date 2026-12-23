@@ -1034,7 +1034,9 @@ export const agentsApi = {
   activate: (id: string) => apiPost(`/agents/${id}/activate`),
   deactivate: (id: string) => apiPost(`/agents/${id}/deactivate`),
   duplicate: (id: string) => apiPost(`/agents/${id}/duplicate`),
-  invoke: (id: string, input: any, options?: any) => apiPost(`/agents/${id}/invoke`, { input, options }),
+  // `metadata.source` says where the run was started from (`try_it` for the agent page's Try it), for the run page's "Started from".
+  invoke: (id: string, input: any, options?: any, metadata?: { source?: string }) =>
+    apiPost(`/agents/${id}/invoke`, { input, options, ...(metadata ? { metadata } : {}) }),
   getExecutions: (id: string, params?: any) => apiGet(`/agents/${id}/executions`, { params }),
   // Templates
   getTemplates: () => apiGet('/agents/templates'),

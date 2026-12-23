@@ -9,10 +9,15 @@
  * Two guards, both here before anything leaves the machine:
  * - `redactSecrets`: secret-looking values in a result are replaced with
  *   `[redacted]` (env lines whose name says TOKEN, KEY, SECRET, PASSWORD,
- *   AUTH, CREDENTIAL, COOKIE or SESSION; bearer tokens; key=value pairs;
- *   JWTs; well-known token prefixes; passwords in URLs). The same patterns
- *   the backend masks a run's tool events with (maskSecretText in
- *   backend/src/modules/agents/tool-event-details.ts), plus env lines.
+ *   AUTH, CREDENTIAL, COOKIE or SESSION; bearer tokens; key=value pairs
+ *   whose value is data; JWTs; well-known token prefixes; passwords in
+ *   URLs). Source code comes through as written: in `password:
+ *   String(input.password ?? '')` or `token = process.env.TOKEN` the value
+ *   is code (a call, a property access, a template, an identifier) and an
+ *   obvious placeholder (`'changeme'`, `'test-password'`) is no secret.
+ *   The same rules the backend masks a run's tool events with
+ *   (maskSecretText in backend/src/modules/agents/tool-event-details.ts),
+ *   plus env lines.
  * - `refusedCommand`: commands whose point is to print the environment or
  *   a secret file (`env`, `printenv`, `set`, `export -p`, `cat .env`,
  *   `cat ~/.ssh/id_rsa`) are not run; the model reads why.
@@ -28,6 +33,34 @@ const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASS\b|AUTH|CREDENTIAL|COO
 /** One `NAME=value` line (optionally `export NAME=value` or `declare -x NAME="value"`). */
 const ENV_LINE = /^([ \t]*(?:export\s+|declare\s+-x\s+)?)([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|\S*)/gm;
 
+/** `key: value` / `key=value` where the key names a secret; the value is quoted or runs to a delimiter. */
+const SECRET_PAIR =
+  /\b(token|access_token|refresh_token|api[_-]?key|password|passwd|secret|client_secret|authorization)(["']?)(\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|[^\s"',;}&]+)/gi;
+
+/** Words that make a literal an obvious placeholder, not a secret. */
+const PLACEHOLDER = /^(?:|\*+|x+|\.+|<[^>]*>|\[[^\]]*\]|\{\{[^}]*\}\}|\$\{[^}]*\}|\$\w+|%\w+%)$|test|example|sample|dummy|fake|placeholder|changeme|change[-_ ]me|your[-_ ]|redacted|hidden|secret|password|xxx|\s/i;
+
+/**
+ * Whether a key's value is code or a placeholder rather than a secret:
+ * a call (`String(x)`), a property access (`input.password`), a template,
+ * a keyword, a number, a type or variable name without digits (`string`,
+ * `pwd`), a comparison or arrow (`password === x`, `token => ...`), or a
+ * quoted literal that is plainly a placeholder.
+ */
+export function isCodeOrPlaceholder(value: string, separator: string): boolean {
+  const quote = value[0];
+  if (quote === '"' || quote === "'") return PLACEHOLDER.test(value.slice(1, -1));
+  if (quote === '`') return true;
+  if (/^[=>]/.test(value)) return true;
+  if (/^[A-Za-z_$][\w$]*\s*[(<]/.test(value)) return true;
+  if (/^[A-Za-z_$][\w$]*(?:\?\.|\.|\[|!\.)/.test(value)) return true;
+  if (/^(?:\$\{|\{\{|\(|\[|\{|new\b|await\b|typeof\b)/.test(value)) return true;
+  if (/^(?:true|false|null|undefined|None|nil|this|self)$/.test(value)) return true;
+  // `password: pwd`, `token = value`; a compact `password=hunter` is data (a query string, a log line).
+  if (/^[A-Za-z_$][A-Za-z_$]*[?!]?$/.test(value) && /\s|:/.test(separator)) return true;
+  return PLACEHOLDER.test(value) && !/[0-9]/.test(value);
+}
+
 /** A result's text with secret-looking values replaced by `[redacted]`. */
 export function redactSecrets(text: string): string {
   if (!text) return text;
@@ -36,7 +69,11 @@ export function redactSecrets(text: string): string {
       SECRET_NAME.test(name) && value.trim() ? `${lead}${name}=${REDACTED}` : line,
     )
     .replace(/\b(bearer|basic)\s+[\w.~+/=-]+/gi, `$1 ${REDACTED}`)
-    .replace(/\b(token|access_token|refresh_token|api[_-]?key|password|passwd|secret|client_secret|authorization)(["']?\s*[:=]\s*["']?)[^\s"',;}]+/gi, `$1$2${REDACTED}`)
+    .replace(SECRET_PAIR, (pair, key: string, close: string, separator: string, value: string) => {
+      if (value === REDACTED || isCodeOrPlaceholder(value, separator)) return pair;
+      const quote = /^["'`]/.test(value) ? value[0] : '';
+      return `${key}${close}${separator}${quote}${REDACTED}${quote}`;
+    })
     .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, REDACTED)
     .replace(
       /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|glpat-[\w-]{20,}|almyty_[\w-]{16,})/g,
