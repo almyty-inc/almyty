@@ -204,13 +204,17 @@ export function verifyCheckerFinding(f: CheckerFindingInput, answer: string, evi
   const correction = verifyCorrection(claim, snippet, rule, answer, evidence, now);
   if (correction) return correction;
   const tools = toolPart(evidence ?? '');
-  if (!tools.trim() || !quotedIn(snippet, tools, looseData)) return { verified: false, why: 'the evidence it quotes is not in the tool results' };
+  // Copied from the tool results, or quoted the way a checker quotes ("body: \"...\" (KB-150)"): evidenceIn reads both.
+  if (!tools.trim() || !(quotedIn(snippet, tools, looseData) || evidenceIn(snippet, tools))) return { verified: false, why: 'the evidence it quotes is not in the tool results' };
 
   // The snippet must be data of the item the claim is about.
   const index = toolItems(evidence);
   let item: ToolItem | undefined;
   if (index.items.length) {
-    const holding = itemsHolding(snippet.split(/\.{3}|…/)[0], index.items);
+    const first = snippet.split(/\.{3}|…/)[0];
+    // The passage inside the checker's quotes and labels when the snippet as written is not: "body: \"...\"".
+    const readings = [first, ...readingsOf(first).map((r) => r.text).filter((t) => loose(t).length >= 8)];
+    const holding = readings.map((t) => itemsHolding(t, index.items)).find((h) => h.length) ?? [];
     if (!holding.length) return { verified: false, why: 'the evidence it quotes is not data of an item the tool returned' };
     const parsed = parseAnswer(answer);
     const claimLoose = loose(claim.split(/\.{3}|…/)[0]);
@@ -251,6 +255,9 @@ export function verifyCheckerFinding(f: CheckerFindingInput, answer: string, evi
     if (b.length < 2 || a.includes(b) || (a.length >= 2 && b.includes(a))) continue;
     return { verified: true, finding: { item: item?.label, field, answerValue: said, toolValue: value } };
   }
+  // A dispute with nothing the code can set side by side (no date, id, version, DOI, title or name, no stated correction): say that, not that the values agree.
+  const comparable = (['doi', 'version', 'id', 'date'] as const).some((t) => fromTool[t].length && fromClaim[t].length) || Array.from(snippet.matchAll(TEXT_FIELD)).length > 0;
+  if (!comparable) return { verified: false, why: 'it names no value the platform can set against the answer: no date, id, version, title or stated correction' };
   return { verified: false, why: 'the value it quotes from the tool results does not differ from the answer' };
 }
 
@@ -259,7 +266,11 @@ export function verifiedRule(found: VerifiedFinding): string {
   const value = found.answerValue.length > 80 ? `${found.answerValue.slice(0, 79)}…` : found.answerValue;
   const lead = found.item ? `${found.item}: ` : '';
   // A correction the checker states ("must be No, not Yes"): the answer's value against the right one.
-  if (found.field === ANSWER_FIELD) return `${lead}the answer says ${value}, but the evidence shows it must be ${found.toolValue}`;
+  if (found.field === ANSWER_FIELD) {
+    // "must tell her it costs £25, taken off her refund, not that it is free": a right value that is a sentence reads badly after "must be".
+    if (found.toolValue.length > 40) return `${lead}the answer says ${value}, but the evidence shows otherwise: ${found.toolValue}`;
+    return `${lead}the answer says ${value}, but the evidence shows it must be ${found.toolValue}`;
+  }
   return `${lead}the answer gives ${found.field} ${value}, but the tool results say ${found.toolValue}`;
 }
 
@@ -302,6 +313,9 @@ function hasWord(text: string, word: string): boolean {
   return w.length > 0 && new RegExp(`(?:^|[^a-z0-9])${w}(?:$|[^a-z0-9])`, 'i').test(loose(text));
 }
 
+/** Words that lead into a value and say nothing of it alone. */
+const LEAD_WORDS = new Set(['a', 'an', 'at', 'the', 'to', 'of', 'in', 'on', 'for', 'that', 'it', 'is', 'by', 'with', 'and', 'or', 'as', 'be']);
+
 /**
  * The longest leading words of a stated wrong value that `text` holds:
  * "not Yes for the refund" names "Yes" when the answer says "Yes". Null
@@ -311,8 +325,92 @@ function wrongIn(text: string, wrong: string): string | null {
   const words = wrong.trim().split(/\s+/).filter(Boolean);
   for (let n = words.length; n > 0; n--) {
     const candidate = words.slice(0, n).join(' ');
+    // A lone "at", "the" or "that" is in any line: it names no value.
+    if (n === 1 && LEAD_WORDS.has(plain(candidate))) break;
     if (hasWord(text, candidate)) return candidate;
   }
+  return null;
+}
+
+/** A correction as a checker states it: the right value, and the wrong one when it names it ("must be No" names none). */
+export interface StatedCorrection {
+  right: string;
+  wrong?: string;
+}
+
+/**
+ * Words that say "this costs nothing" (`free`, `at no cost`, `no charge`):
+ * a checker that writes "not that it is free" of an answer that promises
+ * a label "at no cost to you" means that line (run f818950d).
+ */
+const COSTS_NOTHING = ['free of charge', 'free', 'at no cost', 'no cost', 'at no charge', 'no charge', 'without charge', 'costs nothing', 'pays nothing', 'pay nothing', 'nothing'];
+
+/** The way `text` says a stated wrong value: its own words, or the same thing in other words (COSTS_NOTHING). */
+function sameValueIn(text: string, wrong: string): string | null {
+  const own = wrongIn(text, wrong);
+  if (own) return own;
+  if (!COSTS_NOTHING.some((p) => hasWord(wrong, p))) return null;
+  return COSTS_NOTHING.find((p) => hasWord(text, p)) ?? null;
+}
+
+/** The last Yes or No a text gives as a word of its own ("2. Customer pays nothing for the return - **Yes**"). */
+function lastYesNo(text: string): string | null {
+  const all = Array.from(loose(text).matchAll(/(?:^|[^a-z0-9])(yes|no)(?=$|[^a-z0-9])/g), (m) => m[1]);
+  const last = all[all.length - 1];
+  return last ? last.charAt(0).toUpperCase() + last.slice(1) : null;
+}
+
+/**
+ * The value of `text` a correction calls wrong: the wrong value it states,
+ * in the text's words; or, when it states only the right one and that is
+ * Yes or No, the other one where the text's last Yes/No gives it ("must
+ * be No" of "... - Yes"). Null when the text gives no such value.
+ */
+function givenWrong(text: string, fix: StatedCorrection): string | null {
+  if (fix.wrong) return sameValueIn(text, fix.wrong);
+  const right = plain(fix.right);
+  if (right !== 'yes' && right !== 'no') return null;
+  const said = lastYesNo(text);
+  return said && plain(said) !== right ? said : null;
+}
+
+/** A stated wrong value without the words that lead into it: "that it is at no cost" is "at no cost". */
+function wrongValueOf(text: string): string {
+  return text
+    .trim()
+    .replace(/^(?:that\s+)?(?:(?:it|this|that|they|there|the \w+|a \w+)\s+(?:is|are|was|were|will be|would be)\s+)?/i, '')
+    .replace(/^(?:promising|saying|stating|claiming|telling her|telling him|telling them)\s+(?:that\s+)?/i, '')
+    .trim();
+}
+
+/**
+ * A correction in any of the plain phrasings a checker writes:
+ * correctionOf's "must be X, not Y"; "must be No" / "the correct answer
+ * is No" naming only the right Yes or No ("The answer to (2) must be No: a
+ * return from Switzerland costs £25", run f818950d); and "must state /
+ * tell her X, not (that it is) Y" / "must disclose X rather than Y". Null
+ * when the text states none.
+ */
+export function correctionStated(text: string): StatedCorrection | null {
+  const full = correctionOf(text);
+  if (full) return full;
+  const t = String(text ?? '').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[*_`]/g, '');
+  const end = `(?=["'\\s,;:.!)]|$)`;
+  const told = new RegExp(
+    `\\b(?:must|should)(?: have)? (?:state|say|tell(?: \\w+)?|disclose|mention|explain|make clear)(?: that)? ([^;\\n]{3,160}?),? (?:and )?(?:not|rather than|instead of) ([^"',;.:()\\n]{1,80})${end}`,
+    'i',
+  ).exec(t);
+  if (told) {
+    const right = told[1].trim();
+    const wrong = wrongValueOf(told[2]);
+    if (right && wrong && plain(right) !== plain(wrong)) return { right, wrong };
+  }
+  // Yes or No as the whole value: "must be No: ...", "must be No (KB-150)", "must be No because ..."; not "must be no longer".
+  const yesNoEnd = `(?=\\s*(?:$|[:.,;!)"'(—–-])|\\s+(?:because|since|as|for)\\b)`;
+  const yesNo =
+    new RegExp(`\\b(?:must|should)(?: have)? (?:be|been|read|say) ["']?(yes|no)["']?${yesNoEnd}`, 'i').exec(t) ??
+    new RegExp(`\\bthe (?:correct|right|true) (?:answer|value|response)(?: to [^,;]{1,60})? (?:is|would be) ["']?(yes|no)["']?${yesNoEnd}`, 'i').exec(t);
+  if (yesNo) return { right: yesNo[1].charAt(0).toUpperCase() + yesNo[1].slice(1).toLowerCase() };
   return null;
 }
 
@@ -475,21 +573,26 @@ export function evidenceIn(snippet: string, sources: string): boolean {
     .filter((p) => loose(bareOf(p)).length >= 3);
   return pieces.length > 0 && pieces.every((p) => pieceIn(p, sources));
 }
-
 /**
  * A finding the checker states as a correction of the answer, verified by
  * the code: the claim it quotes is in the answer and gives the value it
- * calls wrong, and the evidence it quotes is in the request, the tool
- * results (and the articles they hold) or the run's date. The checker's
- * reading of that evidence decides; a checker that says the answer is
- * wrong, and shows where, fails it (refute-only, never a note).
+ * calls wrong (or, for "must be No", the other of Yes and No), and the
+ * evidence it quotes is in the request, the tool results (and the
+ * articles they hold) or the run's date. The checker's reading of that
+ * evidence decides; a checker that says the answer is wrong, and shows
+ * where, fails it (refute-only, never a note).
  */
 export function verifyCorrection(claim: string, snippet: string, rule: string, answer: string, evidence: string, now: Date = new Date()): FindingCheck | null {
-  const fix = correctionOf(rule);
+  const fix = correctionStated(rule);
   if (!fix) return null;
   if (!claim || !quotedIn(claim, answer, loose)) return null;
-  const wrong = wrongIn(claim, fix.wrong);
-  if (!wrong) return null;
+  const wrong = givenWrong(claim, fix);
+  if (!wrong) {
+    // "must be No" of a claim that already says No: nothing to correct.
+    const said = lastYesNo(claim);
+    if (!fix.wrong && said && plain(said) === plain(fix.right)) return { verified: false, why: `the answer already says ${said}` };
+    return null;
+  }
   if (!snippet || !evidenceIn(snippet, evidenceSources(evidence, now))) {
     return { verified: false, why: "the evidence it quotes is not in the request, the tool results or the run's date" };
   }
@@ -497,12 +600,57 @@ export function verifyCorrection(claim: string, snippet: string, rule: string, a
 }
 
 /**
- * A checker note that says the answer is wrong ("must be No, not Yes") and
- * quotes where it reads that: a finding, not a note. The value it calls
- * wrong must be in the answer, and the evidence it cites (`cited`, the
- * note's own evidence field) or a quoted passage of the note (in quotes,
- * at least 8 characters) in the request, the tool results or the run's
- * date. Anything else stays a note.
+ * The item a note names: "(2)", "the answer to 2", "item 2", "question 2".
+ * Null when it names none.
+ */
+function itemNumberIn(text: string): string | null {
+  const m = /\((\d{1,2})\)|\b(?:item|question|point|part|answer to|answers? for) \(?(\d{1,2})\b/i.exec(String(text ?? ''));
+  return m ? (m[1] ?? m[2]) : null;
+}
+
+/** The answer's line for item `n`: "1. Full refund: Yes", "(1) Full refund - Yes", "**2. ...**". */
+function itemLine(answer: string, n: string): string | null {
+  return (
+    answer
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => new RegExp(`^(?:[-*>]\\s*)*[*_]*(?:\\(${n}\\)|${n}[.)])\\s`).test(l)) ?? null
+  );
+}
+
+/**
+ * The answer's line a correction is about, and the value it gives that the
+ * correction calls wrong: the item the note names, else the line that
+ * gives the stated wrong value. Null when the answer gives no such value.
+ */
+function correctedLine(note: string, answer: string, fix: StatedCorrection): { line: string; wrong: string } | null {
+  const n = itemNumberIn(note);
+  const numbered = n ? itemLine(answer, n) : null;
+  if (numbered) {
+    const wrong = givenWrong(numbered, fix);
+    return wrong ? { line: numbered, wrong } : null;
+  }
+  if (!fix.wrong) {
+    // "must be No" naming no item: only an answer with a single Yes/No line says which.
+    const lines = answer.split('\n').map((l) => l.trim()).filter((l) => lastYesNo(l));
+    if (lines.length !== 1) return null;
+    const wrong = givenWrong(lines[0], fix);
+    return wrong ? { line: lines[0], wrong } : null;
+  }
+  const wrong = givenWrong(answer, fix);
+  if (!wrong) return null;
+  const line = answer.split('\n').find((l) => hasWord(l, wrong))?.trim() ?? wrong;
+  return { line, wrong };
+}
+
+/**
+ * A checker note that says the answer is wrong ("must be No, not Yes",
+ * "The answer to (2) must be No: ...") and quotes where it reads that: a
+ * finding, not a note. The value it calls wrong must be in the answer (for
+ * "must be No", the item it names must say Yes), and the evidence it cites
+ * (`cited`, the note's own evidence field) or a quoted passage of the note
+ * (in quotes, at least 8 characters) in the request, the tool results or
+ * the run's date. Anything else stays a note.
  */
 export function noteAsCorrection(
   note: string,
@@ -511,18 +659,17 @@ export function noteAsCorrection(
   now: Date = new Date(),
   cited = '',
 ): { claim: string; evidence: string; finding: VerifiedFinding } | null {
-  const fix = correctionOf(note);
-  const wrong = fix ? wrongIn(answer, fix.wrong) : null;
-  if (!fix || !wrong) return null;
+  const fix = correctionStated(note);
+  const found = fix ? correctedLine(note, answer, fix) : null;
+  if (!fix || !found) return null;
   if (!String(evidence ?? '').trim()) return null;
   const sources = evidenceSources(evidence, now);
   const text = String(note).replace(/[“”]/g, '"');
   const candidates = [String(cited ?? '').trim(), ...Array.from(text.matchAll(/"([^"]{8,400})"/g), (m) => m[1])].filter((q) => q.length >= 8);
   const quoted = candidates.find((q) => evidenceIn(q, sources));
   if (!quoted) return null;
-  // The answer's line that gives the wrong value: the claim the finding is about.
-  const line = answer.split('\n').find((l) => hasWord(l, wrong))?.trim() ?? wrong;
-  return { claim: line.length > 200 ? `${line.slice(0, 199)}…` : line, evidence: quoted, finding: { field: ANSWER_FIELD, answerValue: wrong, toolValue: fix.right } };
+  const line = found.line;
+  return { claim: line.length > 200 ? `${line.slice(0, 199)}…` : line, evidence: quoted, finding: { field: ANSWER_FIELD, answerValue: found.wrong, toolValue: fix.right } };
 }
 
 /**
@@ -532,5 +679,41 @@ export function noteAsCorrection(
  * not show the check green beside it.
  */
 export function disputesAnswer(text: string): boolean {
-  return correctionOf(text) !== null || /\b(?:wrong|incorrect(?:ly)?|inaccurate|contradict\w*|inconsistent|conflict(?:s|ing)?)\b/i.test(String(text ?? ''));
+  if (correctionStated(text) !== null) return true;
+  // "though nothing contradicts them", "no contradiction", "is not wrong": said of the answer, these clear it (run 7cbe80b6).
+  const cleared = String(text ?? '').replace(
+    /\b(?:nothing|no|not|never|none|without|doesn't|does not|do not|don't|isn't|is not|aren't|are not)\b(?:\s+\w+){0,2}?\s+(?:wrong|incorrect(?:ly)?|inaccurate|contradict\w*|inconsistent|conflict(?:s|ing)?)\b/gi,
+    ' ',
+  );
+  return /\b(?:wrong|incorrect(?:ly)?|inaccurate|contradict\w*|inconsistent|conflict(?:s|ing)?)\b/i.test(cleared);
+}
+
+/** A source a checker names: an article, page or record id ("KB-150"). */
+const SOURCE_ID = /\b[A-Z]{2,6}-\d{1,6}\b/;
+
+/**
+ * What a checker says the agent answered without reading: "relied on the
+ * KB-150 search excerpt without reading the full article", "only the
+ * search excerpt of KB-150 was available" (run 7cbe80b6). The source's id
+ * when the note names one, else "the full article"; null when the note
+ * says no such thing, or the run's tool calls show the source was opened
+ * (its id among a call's arguments).
+ */
+export function unreadSource(text: string, evidence = ''): string | null {
+  const t = loose(text);
+  const negated = /\b(?:without|never|not|no evidence (?:that|of)|did not|didn't|wasn't|was not|were not|instead of)\b[^.;]{0,60}?\b(?:read(?:ing)?|retriev\w*|open\w*|fetch\w*|look\w* up|consult\w*)\b[^.;]{0,40}?\b(?:full|whole|complete|entire)\b[^.;]{0,20}?\b(?:article|page|document|text|policy|source)\b/;
+  const excerptOnly = /\b(?:only (?:the |a |its )?(?:search )?(?:excerpt|snippet|summary)|rel(?:ied|ies|ying|y) (?:only |solely )?on (?:the |a |its )?[^.;]{0,30}?\b(?:excerpt|snippet|summary)\b)/;
+  const negatedFull = /\b(?:full|whole|complete|entire) (?:article|page|document|text)\b[^.;]{0,40}?\b(?:was|were) (?:not|never) (?:read|retrieved|opened|fetched)\b/;
+  if (!negated.test(t) && !excerptOnly.test(t) && !negatedFull.test(t)) return null;
+  const id = SOURCE_ID.exec(String(text ?? ''))?.[0];
+  if (id && openedIn(evidence, id)) return null;
+  return id ?? 'the full article';
+}
+
+/** Whether a tool call of the run was made with `id` among its arguments: the line naming the call in the evidence holds it. */
+function openedIn(evidence: string, id: string): boolean {
+  return String(evidence ?? '')
+    .split('\n\n')
+    .map((part) => part.split('\n')[0])
+    .some((head) => /^[\w.-]+ \{/.test(head) && head.includes(`"${id}"`));
 }
