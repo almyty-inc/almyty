@@ -153,6 +153,24 @@ describeIfDb('agent run stats from existing runs (real Postgres)', () => {
     expect(stats.totalCost).toBeCloseTo(0.04, 6);
   });
 
+  it("counts only an agent's own runs: a strategy's child runs are inside their parent's numbers", async () => {
+    const coder = await agent('stats-coder');
+    const helper = await agent('stats-helper');
+    // Explore, extract, patch: the parent's total already holds its explorers' cost.
+    const parent = await run(coder.id, AgentRunStatus.COMPLETED, 10_000, 0.3);
+    for (const cost of [0.1, 0.12]) {
+      await runs.save({ agentId: coder.id, organizationId: orgId, mode: AgentMode.AUTONOMOUS, status: AgentRunStatus.COMPLETED, executionTime: 4000, totalCost: cost, parentRunId: parent.id, metadata: { actAs: 'explorer_1', readOnly: true } } as any);
+    }
+    await runs.save({ agentId: coder.id, organizationId: orgId, mode: AgentMode.AUTONOMOUS, status: AgentRunStatus.RUNNING, executionTime: 0, totalCost: 0, parentRunId: parent.id } as any);
+    // A call to another agent is that agent's own run.
+    await runs.save({ agentId: helper.id, organizationId: orgId, mode: AgentMode.AUTONOMOUS, status: AgentRunStatus.COMPLETED, executionTime: 2000, totalCost: 0.05, parentRunId: parent.id } as any);
+
+    const stats = await loadAgentRunStats(ds.manager, [coder.id, helper.id]);
+    expect(stats.get(coder.id)).toMatchObject({ runs: 1, completed: 1, averageRunTimeMs: 10_000, totalCost: expect.closeTo(0.3, 6) });
+    expect(stats.get(coder.id)?.active).toBeUndefined();
+    expect(stats.get(helper.id)).toMatchObject({ runs: 1, totalCost: expect.closeTo(0.05, 6) });
+  });
+
   it('counts a workflow agent from its executions, and an agent with no runs as zeros', async () => {
     const w = await agent('stats-workflow', { totalExecutions: 30, successfulExecutions: 30, totalCost: 3 });
     const none = await agent('stats-none', { totalExecutions: 7, averageExecutionTime: 900 });

@@ -68,7 +68,8 @@ describe('ACP schema conformance', () => {
 describe('the run events as the backend sends them now', () => {
   it('a call announced with its arguments, a result preview, an error status, and a call that waits', () => {
     expect(mapStreamEvent(ev('tool.started', { toolCallId: 't1', tool: 'editor_read_file', arguments: { path: 'src/a.ts' } }) as any)).toEqual([
-      { type: 'tool_call', toolCallId: 't1', title: 'Read src/a.ts', kind: 'read', status: 'in_progress', rawInput: { path: 'src/a.ts' } },
+      // An editor tool starts pending: the editor moves it on once the user allows it.
+      { type: 'tool_call', toolCallId: 't1', title: 'Read src/a.ts', kind: 'read', status: 'pending', rawInput: { path: 'src/a.ts' } },
     ]);
     expect(mapStreamEvent(ev('tool.result', { toolCallId: 't1', status: 'ok', result: 'hi' }) as any)).toEqual([
       { type: 'tool_call_update', toolCallId: 't1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] },

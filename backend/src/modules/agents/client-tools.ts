@@ -77,10 +77,33 @@ export function normalizeClientTools(raw: unknown): ClientToolSpec[] {
   });
 }
 
-/** The client tools declared on a run. */
+/**
+ * The client tools that only read in the caller's editor. An explorer (a
+ * read-only run, read-only-run.ts) is given only these of its parent's:
+ * never editor_write_file or editor_run_command.
+ */
+export const READ_ONLY_CLIENT_TOOLS: ReadonlySet<string> = new Set(['editor_read_file']);
+
+/** The client tools a read-only run may hold, of `tools`. */
+export function readOnlyClientTools(tools: ClientToolSpec[]): ClientToolSpec[] {
+  return tools.filter((t) => READ_ONLY_CLIENT_TOOLS.has(t.name));
+}
+
+/**
+ * The client tools a strategy's child run is started with: its parent's,
+ * so the explorers and teammates of a run started from an editor work on
+ * the same files; only the read ones for a read-only child.
+ */
+export function childClientTools(parent: Pick<AgentRun, 'metadata'>, readOnly: boolean): ClientToolSpec[] {
+  const tools = clientToolsOf(parent);
+  return readOnly ? readOnlyClientTools(tools) : tools;
+}
+
+/** The client tools declared on a run (only the read ones on a read-only run, whatever its metadata lists). */
 export function clientToolsOf(run: Pick<AgentRun, 'metadata'>): ClientToolSpec[] {
   const tools = run.metadata?.clientTools;
-  return Array.isArray(tools) ? tools.filter((t: any) => t && typeof t.name === 'string') : [];
+  const declared: ClientToolSpec[] = Array.isArray(tools) ? tools.filter((t: any) => t && typeof t.name === 'string') : [];
+  return run.metadata?.readOnly === true ? readOnlyClientTools(declared) : declared;
 }
 
 /** Whether a tool call names one of the run's client tools. */
@@ -109,4 +132,34 @@ export function clientToolStep(call: PendingClientToolCall, outcome: { result?: 
     timestamp: now.toISOString(),
     ...(outcome.error ? { error: outcome.error } : {}),
   };
+}
+
+/**
+ * The editor workspace a run with client tools works in, as the ACP server
+ * sends it (`workspace: { name }`): a folder's name only. Whatever the
+ * caller sends, a path is cut to its last part, so no absolute local path
+ * is ever kept on the run. Null when there is none.
+ */
+export function workspaceOf(raw: unknown): { name: string } | null {
+  const name = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).name : undefined;
+  if (typeof name !== 'string') return null;
+  const last = name.split(/[\\/]/).filter(Boolean).pop()?.trim().slice(0, 100);
+  return last ? { name: last } : null;
+}
+
+/**
+ * What the model is told about the editor a run's client tools run in:
+ * that the user works there, in which workspace, and that paths are
+ * relative to it. Kept out of the user's message, so the run's input is
+ * what the user typed. Null for a run without client tools.
+ */
+export function editorContextNote(run: Pick<AgentRun, 'metadata'>): string | null {
+  const tools = clientToolsOf(run);
+  if (!tools.length) return null;
+  const workspace = workspaceOf(run.metadata?.workspace);
+  return (
+    `[EDITOR]\nThe user is in their editor${workspace ? `, in the workspace "${workspace.name}"` : ''}. ` +
+    `Use the editor tools (${tools.map((t) => t.name).join(', ')}) to read and change its files and run commands there; ` +
+    'paths are relative to the workspace root.'
+  );
 }

@@ -100,6 +100,26 @@ An approval the run waits on in almyty (an ask-first tool, an approval rule)
 is asked through `session/request_permission` too and decided with the
 answer.
 
+Commands go to `terminal/create` as `sh` with `["-c", <command>]` (the
+spec's form). A client that spawns terminal commands through a shell of its
+own, which joins `command` and `args` into one line, gets the command line
+as `command` and no `args` instead; those clients are listed by their
+`clientInfo.name` (`SHELL_SPAWNING_CLIENTS`: the VS Code ACP Client).
+
+Your secrets stay on your machine. Before a result goes back to almyty,
+secret-looking values in it are replaced with `[redacted]`: env lines whose
+name says TOKEN, KEY, SECRET, PASSWORD, AUTH, CREDENTIAL, COOKIE or SESSION,
+bearer tokens, JWTs and well-known token prefixes (`sk-`, `ghp_`, `xox`,
+`AKIA`). Commands that would print the environment or a secret file
+(`env`, `printenv`, `set`, `export -p`, `cat .env`, `cat ~/.ssh/id_rsa`)
+are refused with a message the agent reads.
+
+Runs started here say where they came from: every request sends
+`x-almyty-source: acp`, and a run carries the editor's `clientInfo`, so the
+run page reads "Started from: VS Code (ACP)". The workspace goes with the
+run by its folder's name, beside the message, never in it: the run's input
+is what you typed, and no absolute local path is sent.
+
 ## Protocol
 
 - `initialize`: `loadSession: true`, `promptCapabilities.embeddedContext: true`
@@ -112,9 +132,13 @@ answer.
   replays the history as `user_message_chunk` / `agent_message_chunk` before
   it answers.
 - Tool calls use the spec statuses (`pending`, `in_progress`, `completed`,
-  `failed`), readable titles and kinds, object `rawInput` and
-  `ToolCallContent[]` content. Run errors are said in the chat and end the
-  turn with `end_turn`; `session/cancel` ends it with `cancelled`.
+  `failed`): every call starts `pending` and only moves forward. Readable
+  titles and kinds, object `rawInput` and `ToolCallContent[]` content. Run
+  errors are said in the chat and end the turn with `end_turn`;
+  `session/cancel` ends it with `cancelled`.
+- An autonomous agent on the Explore, extract, patch or Cascade strategy
+  sends a `plan` of its phases (explore, brief, change, check; draft, check,
+  redo) and moves it as the run goes. Single runs send none.
 - Every message is checked against the official ACP v1 schema
   (`@agentclientprotocol/sdk`) in the tests.
 

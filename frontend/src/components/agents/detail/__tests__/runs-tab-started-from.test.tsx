@@ -83,6 +83,9 @@ describe('where a run came from', () => {
 describe('runStartedFrom', () => {
   it.each([
     [{ source: 'chat_cli' }, 'almyty chat'],
+    [{ source: 'acp', client: { name: 'VS Code', id: 'vscode-acp-client' } }, 'VS Code (ACP)'],
+    [{ source: 'acp', client: { name: 'Zed', id: 'zed' } }, 'Zed (ACP)'],
+    [{ source: 'acp' }, 'Editor (ACP)'],
     [{ source: 'anthropic_messages', client: { name: 'Claude Code' } }, 'Claude Code (Anthropic-compatible)'],
     [{ source: 'openai_compat' }, 'OpenAI-compatible API'],
     [{ source: 'mcp' }, 'MCP'],

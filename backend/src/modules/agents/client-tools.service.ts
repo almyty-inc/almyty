@@ -1,15 +1,18 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { LessThan } from 'typeorm';
 import { AgentRun, AgentRunStatus } from '../../entities/agent-run.entity';
 import { Message } from '../../entities/message.entity';
 import { AgentRuntimeService } from './agent-runtime.service';
 import { writeRun } from './run-event-writer';
 import { clientToolStep, clientToolTimeoutMs, pendingClientToolCalls, type PendingClientToolCall } from './client-tools';
+import { maskSecretText } from './tool-event-details';
 
 /** The longest result of a client tool call kept as its tool result. */
 export const MAX_CLIENT_TOOL_RESULT_CHARS = 200_000;
 const SWEEP_INTERVAL_MS = 60_000;
 const SWEEP_BATCH = 100;
+/** How far up a child run's parents the result route looks for the agent in its URL. */
+const MAX_CHILD_DEPTH = 4;
 
 /** What the caller hands back for one call. */
 export interface ClientToolOutcome {
@@ -58,8 +61,13 @@ export class ClientToolsService implements OnModuleInit, OnModuleDestroy {
     if (args.result !== undefined && typeof args.result !== 'string') throw new BadRequestException('result must be a string');
     if (args.error !== undefined && typeof args.error !== 'string') throw new BadRequestException('error must be a string');
     if (args.result === undefined && args.error === undefined) throw new BadRequestException('Give a result or an error');
-    // Scoped to the caller's organization and the agent in the URL: another's run is not found.
-    const run = await this.runtime.getRun(args.runId, args.organizationId, args.agentId);
+    // Scoped to the caller's organization and the agent in the URL: another's
+    // run is not found. A strategy's child run (an explorer, a teammate)
+    // counts as the agent's when a run of that agent started it: its editor
+    // calls reach the client on the parent's stream, which knows only the
+    // parent's agent.
+    const run = await this.runtime.getRun(args.runId, args.organizationId);
+    if (!(await this.belongsToAgent(run, args.agentId))) throw new NotFoundException('Run not found');
     // Only the run's own starter: the calls were declared by their client,
     // and a result is what the model will act on.
     if (!run.userId || run.userId !== args.userId) {
@@ -68,12 +76,30 @@ export class ClientToolsService implements OnModuleInit, OnModuleDestroy {
     if (run.status !== AgentRunStatus.WAITING_CLIENT_TOOL) {
       throw new BadRequestException(`Run is not waiting for an editor tool result (it is ${run.status})`);
     }
+    // Secrets in what the editor handed back (`env`, a .env file) are masked
+    // before the run keeps it or the model reads it (tool-event-details.ts);
+    // the ACP server redacts them on the user's machine first, this is the
+    // floor for any other caller.
     const outcome: ClientToolOutcome = args.error !== undefined
-      ? { error: clip(args.error as string) || 'The editor tool call failed' }
-      : { result: clip(args.result as string) };
+      ? { error: maskSecretText(clip(args.error as string)) || 'The editor tool call failed' }
+      : { result: maskSecretText(clip(args.result as string)) };
     const written = await this.resolve(run, args.toolCallId, outcome);
     if (!written) throw new BadRequestException(`No editor tool call ${args.toolCallId} is waiting on this run`);
     return written;
+  }
+
+  /** Whether the run is the agent's, or a child run (at any depth, up to a few levels) of one of its runs. */
+  private async belongsToAgent(run: Pick<AgentRun, 'agentId' | 'parentRunId' | 'organizationId'>, agentId: string): Promise<boolean> {
+    let current: Pick<AgentRun, 'agentId' | 'parentRunId'> | null = run;
+    for (let depth = 0; current && depth <= MAX_CHILD_DEPTH; depth++) {
+      if (current.agentId === agentId) return true;
+      if (!current.parentRunId) return false;
+      current = await this.runtime.runRepository.findOne({
+        where: { id: current.parentRunId, organizationId: run.organizationId },
+        select: { id: true, agentId: true, parentRunId: true },
+      });
+    }
+    return false;
   }
 
   /**

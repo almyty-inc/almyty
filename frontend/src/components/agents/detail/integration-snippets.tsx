@@ -30,6 +30,10 @@ export function IntegrationSnippets({ agent }: IntegrationSnippetsProps) {
   const orgSlug = currentOrganization?.slug || (currentOrganization?.name && slugify(currentOrganization.name)) || 'org'
   const agentRef = slugify(agent.name)
   const unifiedUrl = `${apiBase}/${orgSlug}/${agentRef}`
+  // The model id /v1/models lists for this agent (readableModelId on the
+  // server): agent:<org-slug>/<agent-slug>, or agent:<agent-slug> for an
+  // organization without a slug. The short form resolves too.
+  const modelId = currentOrganization?.slug ? `agent:${currentOrganization.slug}/${agentRef}` : `agent:${agentRef}`
   const snippets: Record<string, string> = {
     curl: `# Unified endpoint
 curl -X POST ${unifiedUrl} \\
@@ -40,7 +44,7 @@ curl -X POST ${unifiedUrl} \\
 curl ${apiBase}/v1/chat/completions \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"agent:${agentRef}","messages":[{"role":"user","content":"Hello"}]}'`,
+  -d '{"model":"${modelId}","messages":[{"role":"user","content":"Hello"}]}'`,
     python: `import requests
 
 # Unified endpoint
@@ -52,7 +56,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="${apiBase}/v1", api_key="YOUR_API_KEY")
 r = client.chat.completions.create(
-    model="agent:${agentRef}",
+    model="${modelId}",
     messages=[{"role": "user", "content": "Hello"}]
 )
 print(r.choices[0].message.content)`,
@@ -69,7 +73,7 @@ import OpenAI from 'openai';
 
 const client = new OpenAI({ baseURL: '${apiBase}/v1', apiKey: 'YOUR_API_KEY' });
 const r2 = await client.chat.completions.create({
-  model: 'agent:${agentRef}',
+  model: '${modelId}',
   messages: [{ role: 'user', content: 'Hello' }],
 });
 console.log(r2.choices[0].message.content);`,

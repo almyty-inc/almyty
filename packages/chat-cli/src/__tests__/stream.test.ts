@@ -223,3 +223,41 @@ describe('drain', () => {
     expect(drain(first.state).activities).toHaveLength(0);
   });
 });
+
+describe('a team at work: the explorers of Explore, extract, patch', () => {
+  const explorer1 = { runId: 'child-1', key: 'explorer_1', name: 'Explorer 1', purpose: 'explorer', label: 'Explorer 1 · kimi-k3.1-pro' };
+  const explorer2 = { runId: 'child-2', key: 'explorer_2', name: 'Explorer 2', purpose: 'explorer', label: 'Explorer 2 · glm-5' };
+
+  it('says who started and finished, and whose each tool line is', () => {
+    const s = fold([
+      ev('child.started', { child: explorer1 }),
+      ev('child.started', { child: explorer2 }),
+      ev('tool.started', { toolCallId: 'child-1:c1', tool: 'env.shop.shell.exec', child: explorer1 }),
+      ev('tool.result', { toolCallId: 'child-1:c1', tool: 'env.shop.shell.exec', success: true, executionTime: 1200, child: explorer1 }),
+      ev('child.ended', { child: explorer1, status: 'completed' }),
+      ev('child.ended', { child: explorer2, status: 'failed', error: 'Explorer 2 did not finish within 300s.' }),
+      ev('tool.started', { toolCallId: 'c9', tool: 'env.shop.shell.exec' }),
+    ]);
+    expect(s.emit).toEqual([
+      { role: 'info', text: 'Explorer 1 (kimi-k3.1-pro) started' },
+      { role: 'info', text: 'Explorer 2 (glm-5) started' },
+      { role: 'tool', text: 'Explorer 1 · kimi-k3.1-pro: env.shop.shell.exec' },
+      { role: 'info', text: 'Explorer 1 · kimi-k3.1-pro: env.shop.shell.exec ok 1.2s' },
+      { role: 'info', text: 'Explorer 1 (kimi-k3.1-pro) done' },
+      { role: 'error', text: 'Explorer 2 (glm-5) failed: Explorer 2 did not finish within 300s.' },
+      // The main model's own call stays a plain line.
+      { role: 'tool', text: 'env.shop.shell.exec' },
+    ]);
+  });
+
+  it('names the team in the footer, beside the main model', () => {
+    const s = fold([
+      ev('child.started', { child: explorer1 }),
+      ev('child.started', { child: explorer2 }),
+      ev('llm.response', { model: 'deepseek-v4', cost: 0.01, usage: { inputTokens: 900, outputTokens: 100 } }),
+    ]);
+    expect(formatUsage(s.usage)).toBe('deepseek-v4 · with Explorer 1 (kimi-k3.1-pro), Explorer 2 (glm-5) · 1,000 tok · $0.010');
+    expect(addUsage(s.usage, { cost: 0, tokens: 0, steps: 0, team: ['Explorer 1 (kimi-k3.1-pro)'] }).team).toEqual(['Explorer 1 (kimi-k3.1-pro)', 'Explorer 2 (glm-5)']);
+    expect(formatUsage(fold([ev('llm.response', { model: 'deepseek-v4' })]).usage)).toBe('deepseek-v4');
+  });
+});

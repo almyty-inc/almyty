@@ -87,7 +87,18 @@ const isTokenEvent = (type: string): boolean => type.endsWith('.chunk');
 export function forwardedEvent(type: string, data: any, tag: ChildTag): { type: string; data: any } | null {
   if (isTokenEvent(type)) return null;
   const body = data && typeof data === 'object' && !Array.isArray(data) ? data : { value: data };
-  if (body.child) return { type: SAME_NAME.has(type) || type.startsWith('child.') ? type : `child.${type}`, data: body };
+  if (body.child) return { type: SAME_NAME.has(type) || type === 'client_tool.requested' || type.startsWith('child.') ? type : `child.${type}`, data: body };
+  // A child's editor tool call (client-tools.ts) goes to the parent's
+  // client like the parent's own: under its own name, with the run the
+  // result is posted to (`runId`) and that run's own call id
+  // (`runToolCallId`) beside the prefixed id its tool events carry.
+  if (type === 'client_tool.requested') {
+    const id = body.toolCallId;
+    return {
+      type,
+      data: { ...body, ...(id !== undefined ? { toolCallId: `${tag.runId}:${id}`, runToolCallId: id } : {}), runId: tag.runId, child: tag },
+    };
+  }
   if (SAME_NAME.has(type)) {
     return {
       type,

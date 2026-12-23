@@ -21,6 +21,8 @@ export interface AgentInfo {
   mode: 'workflow' | 'autonomous';
   status?: string;
   pipeline?: { nodes?: PipelineNode[] };
+  /** An autonomous agent's models: its strategy picks the plan a run shows. */
+  models?: { strategy?: string } | null;
 }
 
 export interface PipelineNode {
@@ -127,6 +129,9 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** The header a run's caller names its surface with (backend agents/run-source.ts), and this server's. */
+export const RUN_SOURCE_HEADER = 'x-almyty-source';
+export const RUN_SOURCE = 'acp';
 export class AlmytyProxy {
   private readonly baseUrl: string;
   private readonly token: string;
@@ -193,11 +198,19 @@ export class AlmytyProxy {
     /** The message: text, as the run's first user message. */
     input: string | Record<string, unknown>,
     conversationId?: string,
-    extras: { clientTools?: unknown[] } = {},
+    extras: {
+      clientTools?: unknown[];
+      /** The editor's workspace, by its folder's name (never a local path). */
+      workspace?: { name: string };
+      /** The ACP client the run was started from (its `clientInfo`). */
+      client?: { name?: string; title?: string; version?: string };
+    } = {},
   ): Promise<AgentRun> {
     const body: Record<string, unknown> = { input };
     if (conversationId) body.conversationId = conversationId;
     if (extras.clientTools?.length) body.clientTools = extras.clientTools;
+    if (extras.workspace) body.workspace = extras.workspace;
+    if (extras.client) body.client = extras.client;
     const data: any = await this.post(`/agents/${encodeURIComponent(id)}/runs`, body, INVOKE_TIMEOUT_MS);
     return data?.data || data;
   }
@@ -391,6 +404,8 @@ export class AlmytyProxy {
     const orgId = await this.organizationId();
     return {
       'Content-Type': 'application/json',
+      // Runs started here say so on their run page: "Started from: VS Code (ACP)".
+      [RUN_SOURCE_HEADER]: RUN_SOURCE,
       Authorization: `Bearer ${this.token}`,
       ...(orgId ? { 'X-Organization-Id': orgId } : {}),
     };

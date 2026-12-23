@@ -13,6 +13,13 @@
  * run.cancelled; workflow pipelines emit execution.started /
  * node.started / node.output / node.completed / node.skipped /
  * execution.completed / execution.failed.
+ *
+ * A strategy's child runs (the explorers of Explore, extract, patch, a
+ * teammate) are forwarded onto the parent's stream: child.started /
+ * child.ended, and their tool calls as tool.started / tool.result carrying
+ * `child`, whose `label` names the role and its model ("Explorer 1 ·
+ * kimi-k3.1-pro"). Their lines say who made them, and the footer names the
+ * team that worked on the answer.
  */
 
 import type { StreamEvent } from '@almyty/client';
@@ -36,6 +43,8 @@ export interface Usage {
   rationale?: string;
   /** 1-based position of the answering candidate in the routing plan. */
   attempt?: number;
+  /** The other roles that worked on the answer, "Explorer 1 (kimi-k3.1-pro)", in the order they started. */
+  team?: string[];
 }
 
 export interface StreamState {
@@ -79,6 +88,23 @@ function num(value: unknown): number {
 
 function str(value: unknown): string | undefined {
   return typeof value === 'string' && value ? value : undefined;
+}
+
+/** "Explorer 1 · kimi-k3.1-pro" as "Explorer 1 (kimi-k3.1-pro)": who a child run is, for a line. */
+export function childName(child: unknown): string | undefined {
+  if (!child || typeof child !== 'object') return undefined;
+  const c = child as Record<string, unknown>;
+  const label = str(c.label) ?? str(c.name);
+  if (!label) return undefined;
+  const at = label.indexOf(' · ');
+  return at > 0 ? `${label.slice(0, at)} (${label.slice(at + 3)})` : label;
+}
+
+/** The short name of the role a child run ran for ("Explorer 1"), for a tool line. */
+function childRole(child: unknown): string | undefined {
+  if (!child || typeof child !== 'object') return undefined;
+  const c = child as Record<string, unknown>;
+  return str(c.label) ?? str(c.name);
 }
 
 /** A tool's duration, when the event reported one. */
@@ -138,8 +164,10 @@ export function reduceStreamEvent(prev: StreamState, event: StreamEvent): Stream
     case 'tool.started': {
       const tool = str(d.tool);
       if (tool) {
-        s.emit.push({ role: 'tool', text: tool });
-        s.label = `Running ${tool}`;
+        // A child run's call says whose it is: "Explorer 1 · kimi-k3.1-pro: env.shop.shell.exec".
+        const who = childRole(d.child);
+        s.emit.push({ role: 'tool', text: who ? `${who}: ${tool}` : tool });
+        s.label = who ? `${who}: running ${tool}` : `Running ${tool}`;
       }
       return s;
     }
@@ -147,11 +175,34 @@ export function reduceStreamEvent(prev: StreamState, event: StreamEvent): Stream
     case 'tool.result': {
       const tool = str(d.tool) ?? 'tool';
       const ok = d.success !== false;
+      const who = childRole(d.child);
       s.emit.push({
         role: ok ? 'info' : 'error',
-        text: `${tool} ${ok ? 'ok' : 'failed'}${duration(d.executionTime)}`,
+        text: `${who ? `${who}: ` : ''}${tool} ${ok ? 'ok' : 'failed'}${duration(d.executionTime)}`,
       });
       s.label = 'Thinking';
+      return s;
+    }
+
+    case 'child.started': {
+      const name = childName(d.child);
+      if (name) {
+        s.emit.push({ role: 'info', text: `${name} started` });
+        s.usage.team = [...(s.usage.team ?? []).filter((n) => n !== name), name];
+        s.label = `${name} working`;
+      }
+      return s;
+    }
+
+    case 'child.ended': {
+      const name = childName(d.child);
+      if (name) {
+        const status = str(d.status);
+        const error = str(d.error);
+        const ok = !error && (!status || status === 'completed');
+        s.emit.push({ role: ok ? 'info' : 'error', text: ok ? `${name} done` : `${name} ${status ?? 'failed'}${error ? `: ${error}` : ''}` });
+        s.label = 'Thinking';
+      }
       return s;
     }
 
@@ -271,6 +322,7 @@ export function addUsage(a: Usage, b: Usage): Usage {
     model: b.model ?? a.model,
     rationale: b.rationale ?? a.rationale,
     attempt: b.attempt ?? a.attempt,
+    ...(a.team?.length || b.team?.length ? { team: [...new Set([...(a.team ?? []), ...(b.team ?? [])])] } : {}),
   };
 }
 
@@ -298,6 +350,8 @@ export function formatUsage(usage: Usage): string {
   if (usage.model) {
     parts.push(usage.attempt && usage.attempt > 1 ? `${usage.model} (attempt ${usage.attempt})` : usage.model);
   }
+  // The roles that worked with it: "with Explorer 1 (kimi-k3.1-pro), Explorer 2 (glm-5)".
+  if (usage.team?.length) parts.push(`with ${usage.team.join(', ')}`);
   if (usage.tokens) parts.push(`${formatTokens(usage.tokens)} tok`);
   if (usage.cost) parts.push(formatCost(usage.cost));
   if (usage.steps) parts.push(`${usage.steps} step${usage.steps === 1 ? '' : 's'}`);
