@@ -162,4 +162,69 @@ describe('an autonomous run on Claude', () => {
       ['tool_result', 'toolu_store'],
     ]);
   });
+
+  // Staging runs 931f42ac / bc3f89d7 (Kimi on Ollama Cloud, 2026-12-22): an
+  // empty reply in the middle of the task was answered with "write your
+  // final answer now, do not repeat tool calls", and the run completed with
+  // the labelling and commenting never done.
+  describe('an empty reply mid-task', () => {
+    const empty = () => anthropicText(MODEL, 300, [''], 0);
+    const withMemory = { memoryConfig: { enabled: true, whose: 'agent', save: 'asked' } };
+
+    it('is retried as a plain continue with tools still on offer, and the run goes on with the work', async () => {
+      const seen = await runAgent({
+        models: single,
+        modelConfig,
+        cards: CARD,
+        agent: withMemory,
+        memoryAccounts: memoryAccounts(),
+        streams: { [MODEL]: [twoCalls(), empty(), twoCalls(), anthropicText(MODEL, 700, ['Order 4411 ships Monday.'], 8)] },
+      });
+
+      expect(seen.leftover).toEqual({});
+      expect(seen.run.status).toBe(AgentRunStatus.COMPLETED);
+      expect(seen.run.output).toBe('Order 4411 ships Monday.');
+      const noAnswer = seen.run.steps.find((s: any) => s.output?.status === 'no_answer');
+      expect(noAnswer.output).toMatchObject({ reason: 'the model returned an empty answer', stage: 'working', retried: true });
+      // The retry is the same request with a short continue note: tools on
+      // offer, nothing telling the model to stop working.
+      const retry = seen.bodies[2].body;
+      const note = JSON.stringify(retry.messages.at(-1));
+      expect(note).toContain('Continue with the task');
+      expect(note).not.toContain('final answer now');
+      expect(note).not.toContain('Do not repeat tool calls');
+      expect(retry.tools?.length).toBeGreaterThan(0);
+      expect(retry.tools.map((t: any) => t.name)).toEqual(seen.bodies[1].body.tools.map((t: any) => t.name));
+    });
+
+    it('is retried a bounded number of times, then the run fails with the reason', async () => {
+      const seen = await runAgent({
+        models: single,
+        modelConfig,
+        cards: CARD,
+        agent: withMemory,
+        memoryAccounts: memoryAccounts(),
+        streams: { [MODEL]: [twoCalls(), empty(), empty(), empty(), empty()] },
+      });
+
+      expect(seen.leftover).toEqual({});
+      expect(seen.run.status).toBe(AgentRunStatus.FAILED);
+      expect(seen.run.error).toBe('No answer: the model returned an empty answer.');
+      expect(seen.run.metadata.noAnswer.retries).toBe(3);
+      expect(seen.run.steps.filter((s: any) => s.output?.status === 'no_answer')).toHaveLength(4);
+    });
+
+    it('at the answer stage (no work in progress) still asks for the final answer', async () => {
+      const seen = await runAgent({
+        models: single,
+        modelConfig,
+        cards: CARD,
+        streams: { [MODEL]: [empty(), anthropicText(MODEL, 120, ['Order 4411 ships Monday.'], 8)] },
+      });
+
+      expect(seen.run.status).toBe(AgentRunStatus.COMPLETED);
+      expect(seen.run.steps.find((s: any) => s.output?.status === 'no_answer').output.stage).toBe('answering');
+      expect(JSON.stringify(seen.bodies[1].body.messages.at(-1))).toContain('Write your final answer now');
+    });
+  });
 });

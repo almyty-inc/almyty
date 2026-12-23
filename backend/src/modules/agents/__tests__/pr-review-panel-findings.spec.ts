@@ -111,8 +111,9 @@ describe('PR review panel findings', () => {
 
     it('both places compaction spends charge that line', () => {
       const source = readFileSync(join(__dirname, '..', 'agent-step-processor.ts'), 'utf8');
-      expect(source).toMatch(/addSpend\(run, folded\);\s*run\.totalTokens \+= folded\.tokens;\s*chargeRole\(run, CONTEXT_SUMMARY_ROLE, folded, folded\.tokens\);/);
-      expect(source).toMatch(/addSpend\(run, compacted\);\s*run\.totalTokens \+= compacted\.tokens;[\s\S]{0,200}chargeRole\(run, CONTEXT_SUMMARY_ROLE, compacted, compacted\.tokens\);/);
+      // Each with the model that wrote the summary, for the line's model name.
+      expect(source).toMatch(/addSpend\(run, folded\);\s*run\.totalTokens \+= folded\.tokens;\s*chargeRole\(run, CONTEXT_SUMMARY_ROLE, folded, folded\.tokens, 1, folded\.model\);/);
+      expect(source).toMatch(/addSpend\(run, compacted\);\s*run\.totalTokens \+= compacted\.tokens;[\s\S]{0,200}chargeRole\(run, CONTEXT_SUMMARY_ROLE, compacted, compacted\.tokens, 1, compacted\.model\);/);
     });
   });
 

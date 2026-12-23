@@ -42,6 +42,8 @@ export interface RoleCost {
   costs?: Costs;
   tokens: number;
   calls: number;
+  /** The model(s) the line ran on, when its calls are recorded on no step of their own (context summaries). */
+  model?: string;
 }
 
 /** One model call made for a role, and what it cost. */
@@ -163,7 +165,7 @@ const asText = (value: unknown): string =>
  * map) or, from older callers, a USD figure; the line keeps it per
  * currency in `costs`, with `cost` its USD entry (common/money.ts).
  */
-export function chargeRole(run: AgentRun, role: TeamRole | RoleStamp, spent: number | Spent | Costs | null | undefined, tokens: number, calls = 1): void {
+export function chargeRole(run: AgentRun, role: TeamRole | RoleStamp, spent: number | Spent | Costs | null | undefined, tokens: number, calls = 1, model?: string): void {
   const metadata = (run.metadata = run.metadata ?? {});
   const costs: Record<string, RoleCost> = (metadata.roleCosts = metadata.roleCosts ?? {});
   const line = costs[role.key] ?? { name: role.name, purpose: role.purpose, kind: role.kind, cost: 0, tokens: 0, calls: 0 };
@@ -172,6 +174,7 @@ export function chargeRole(run: AgentRun, role: TeamRole | RoleStamp, spent: num
   line.cost = usdOf(line.costs);
   line.tokens += tokens || 0;
   line.calls += calls;
+  if (model && !(line.model ?? '').split(', ').includes(model)) line.model = line.model ? `${line.model}, ${model}` : model;
   costs[role.key] = line;
 }
 

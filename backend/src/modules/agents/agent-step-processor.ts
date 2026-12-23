@@ -86,7 +86,7 @@ import { AlwaysOnService } from './always-on/always-on.service';
 import { MACHINE_FAILED, type MachineProblem, WORKSPACE_BUSY, WORKSPACE_WAKING, machineProblem } from '../runner/hosted-dispatch';
 import { earlierReportedItems, forbidsRepeats, issueRuleOf, markAlreadyReported, markOutsideIssueRule, markRequestWindow, speaksOfEarlierReports } from './answer-checks';
 import { requestWindow } from './date-arithmetic';
-import { NO_ANSWER_CODES, NO_ANSWER_REASONS, NO_ANSWER_RETRIES, type NoAnswerKind, noAnswerError, noAnswerNudge, noAnswerOf } from './no-answer';
+import { NO_ANSWER_CODES, NO_ANSWER_REASONS, type NoAnswerKind, noAnswerError, noAnswerNudge, noAnswerOf, noAnswerRetryCap, noAnswerStage } from './no-answer';
 import { stoppedAtOutputLimit } from '../llm-providers/output-limit';
 import { syncMachineSpend } from './machine-spend';
 import { stepMachine } from './step-machine';
@@ -649,7 +649,7 @@ export class AgentStepProcessor {
         run.workingMemory = { ...(run.workingMemory || {}), contextSummary: folded.contextSummary };
         addSpend(run, folded);
         run.totalTokens += folded.tokens;
-        chargeRole(run, CONTEXT_SUMMARY_ROLE, folded, folded.tokens);
+        chargeRole(run, CONTEXT_SUMMARY_ROLE, folded, folded.tokens, 1, folded.model);
         this.noteEvent(run, {
           type: 'compaction',
           step: null,
@@ -691,7 +691,7 @@ export class AgentStepProcessor {
         run.totalTokens += compacted.tokens;
         // On a line of its own in "Cost by role", so the lines add up to the run's cost.
         if (compacted.cost || compacted.tokens || Object.keys(compacted.costs ?? {}).length) {
-          chargeRole(run, CONTEXT_SUMMARY_ROLE, compacted, compacted.tokens);
+          chargeRole(run, CONTEXT_SUMMARY_ROLE, compacted, compacted.tokens, 1, compacted.model);
         }
         // More of the conversation was folded this step (reusing the cached
         // summary is not a compaction): the run's log says so, with the
@@ -717,6 +717,7 @@ export class AgentStepProcessor {
             tokens: compacted.tokens,
             folded: compacted.folded,
             foldedTotal,
+            ...(compacted.model ? { model: compacted.model } : {}),
           };
         }
       }
@@ -1772,6 +1773,8 @@ export class AgentStepProcessor {
         // A cascade step the main role redid is done: the next step goes
         // back to the drafter.
         if (escalated) run.workingMemory = { ...(run.workingMemory || {}), cascadeEscalated: false };
+        // The model made progress: a later empty reply starts a fresh count (no-answer.ts).
+        if (run.workingMemory?.noAnswerRetries) run.workingMemory = { ...run.workingMemory, noAnswerRetries: 0 };
 
         // Advisory mid-run verification (every_n_steps / on_tool_result). May
         // append a course-correction message + verify step before we commit.
@@ -2463,7 +2466,7 @@ export class AgentStepProcessor {
 
   /**
    * A final reply with no answer (no-answer.ts): empty, or cut off at its
-   * output limit. Within NO_ANSWER_RETRIES and the run's limits the model is
+   * output limit. Within its retry cap (noAnswerRetryCap) and the run's limits the model is
    * asked again: the step is recorded with the reason, and a note in the
    * conversation tells the model its reply reached nobody. Past that the
    * run fails with the reason, which the run view shows; it never completes
@@ -2487,11 +2490,15 @@ export class AgentStepProcessor {
     const { acting, llmResponse } = call;
     const retries = Number(run.workingMemory?.noAnswerRetries ?? 0);
     const reason = NO_ANSWER_REASONS[kind];
+    // An empty reply while the model is still calling tools is retried as a
+    // plain continue, tools allowed; only one at the answer stage is told to
+    // write its final answer (no-answer.ts).
+    const stage = noAnswerStage(run.steps);
     const outOfRoom = !!checkRunLimits(
       { currentStep: run.currentStep + 1, totalCost: run.totalCost, costs: run.costs, totalTokens: run.totalTokens, createdAt: run.createdAt, workingMemory: run.workingMemory },
       call.resolvedLimits,
     );
-    const retry = retries < NO_ANSWER_RETRIES && !outOfRoom;
+    const retry = retries < noAnswerRetryCap(kind, stage) && !outOfRoom;
     const stepDuration = Date.now() - stepStart;
     run.steps.push({
       type: 'llm_call',
@@ -2503,6 +2510,7 @@ export class AgentStepProcessor {
         code: NO_ANSWER_CODES[kind],
         finishReason: llmResponse.message?.finishReason ?? null,
         retried: retry,
+        stage,
         ...(llmResponse.message?.content ? { content: replyText(llmResponse.message.content).substring(0, 200) } : {}),
         ...answeredBy(llmResponse, acting),
       },
@@ -2518,7 +2526,7 @@ export class AgentStepProcessor {
     if (retry) {
       run.workingMemory = { ...(run.workingMemory || {}), noAnswerRetries: retries + 1 };
       if (run.conversationId) {
-        const nudge = Message.createUserMessage(run.conversationId, noAnswerNudge(kind));
+        const nudge = Message.createUserMessage(run.conversationId, noAnswerNudge(kind, stage));
         nudge.runId = run.id;
         nudge.metadata = { internal: true, internalPurpose: 'no_answer_retry' };
         await this.s.messageRepository.save(nudge);

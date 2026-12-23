@@ -24,6 +24,9 @@ export function RunFailureBanner({ agent, executions }: { agent: Agent; executio
     },
     enabled: autonomous,
     staleTime: 15_000,
+    // A run waiting for a person is decided elsewhere too (Approvals, another
+    // tab): keep asking while it waits, so the amber banner goes once it moves on.
+    refetchInterval: (query) => (query.state.data?.[0]?.status === WAITING_APPROVAL ? 5_000 : false),
   })
 
   const latest = autonomous ? runs?.[0] : executions[0]
