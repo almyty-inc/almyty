@@ -210,6 +210,24 @@ describe('A2A streams follow the run through Redis, across pods', () => {
   });
 });
 
+describe('an A2A stream whose run events cannot be read', () => {
+  it('closes with the task as it stands instead of failing after the headers went out', async () => {
+    const run = makeRun();
+    const runtime: any = {
+      startRun: jest.fn(async () => run),
+      subscribeRunEvents: jest.fn(async () => {
+        throw new Error('Connection is closed.');
+      }),
+    };
+    const svc = new A2AServerService(runtime, new A2AAgentCardService(), { findOne: jest.fn(async () => run) } as any, { findOne: jest.fn() } as any, { find: jest.fn(async () => []) } as any);
+    const res = makeRes();
+    await svc.handleJsonRpc(gateway, { on: jest.fn() } as any, { jsonrpc: '2.0', method: 'SendStreamingMessage', id: 5, params: { message: { parts: [{ text: 'x' }] } } }, res as any);
+    expect(frames(res).map(describeFrame)).toEqual(['task TASK_STATE_SUBMITTED', 'status TASK_STATE_WORKING']);
+    expect(res.json).not.toHaveBeenCalled();
+    expect(res.end).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('A2A context ids the caller made up', () => {
   it('finds the run waiting for input by the caller contextId and hands it the message', async () => {
     const waiting = makeRun({ status: 'waiting_input', metadata: { a2aContextId: 'buyer-ctx-9' } });

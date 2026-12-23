@@ -439,14 +439,19 @@ export class A2AMessageHandler {
     try {
       await enqueue();
       if (!finished && !stop.signal.aborted) {
-        await this.agentRuntimeService.subscribeRunEvents(
-          runId,
-          (event) => {
-            if (LIFECYCLE_EVENTS.has(event.type)) void enqueue();
-          },
-          stop.signal,
-          A2A_STREAM_TIMEOUT_MS,
-        );
+        try {
+          await this.agentRuntimeService.subscribeRunEvents(
+            runId,
+            (event) => {
+              if (LIFECYCLE_EVENTS.has(event.type)) void enqueue();
+            },
+            stop.signal,
+            A2A_STREAM_TIMEOUT_MS,
+          );
+        } catch {
+          // The event stream could not be read (Redis away): the stream
+          // closes with the task as it stands, and the caller re-attaches.
+        }
       }
       await queue;
       // The stream's own end (terminal event, time limit) with the task not
