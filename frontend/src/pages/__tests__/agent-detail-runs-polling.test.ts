@@ -43,19 +43,19 @@ describe('agent header: a run nobody started from the page is counted while it g
 
   it('a push-wake run waiting for approval that the header does not count makes the page read the agent again', () => {
     const header = { runStats: { runs: 0, active: 0 } }
-    expect(runStatsBehind(header, [{ status: 'waiting_approval' }], 1)).toBe(true)
-    expect(runStatsBehind(header, [{ status: 'sleeping' }], 1)).toBe(true)
-    expect(runStatsBehind({ runStats: { runs: 0, active: 1 } }, [{ status: 'waiting_approval' }], 1)).toBe(false)
-    expect(runStatsBehind({ runStats: { runs: 3, active: 0 } }, [{ status: 'completed' }], 3)).toBe(false)
-    // A run that finished since the header was read: more runs in all than it counts.
-    expect(runStatsBehind({ runStats: { runs: 3, active: 0 } }, [{ status: 'completed' }], 4)).toBe(true)
-    expect(runStatsBehind(undefined, [{ status: 'running' }], 1)).toBe(false)
+    expect(runStatsBehind(header, [{ status: 'waiting_approval' }])).toBe(true)
+    expect(runStatsBehind(header, [{ status: 'sleeping' }])).toBe(true)
+    expect(runStatsBehind({ runStats: { runs: 0, active: 1 } }, [{ status: 'waiting_approval' }])).toBe(false)
+    expect(runStatsBehind({ runStats: { runs: 3, active: 0 } }, [{ status: 'completed' }])).toBe(false)
+    // An explorer's child run is not one the header counts.
+    expect(runStatsBehind(header, [{ status: 'running', parentRunId: 'parent' }])).toBe(false)
+    expect(runStatsBehind(undefined, [{ status: 'running' }])).toBe(false)
   })
 
   it('the agent page wires both into its agent query', () => {
     const query = source.slice(source.indexOf("queryKey: ['agent', id]"))
     expect(query.slice(0, query.indexOf('\n  })'))).toMatch(/refetchInterval: \(query\) => agentStatsPollInterval\(/)
-    expect(source).toMatch(/const statsBehind = runStatsBehind\(agent, runs, /)
+    expect(source).toMatch(/const statsBehind = runStatsBehind\(agent, runs\)/)
     expect(source).toMatch(/if \(statsBehind\) void refetchAgent\(\)/)
   })
 })

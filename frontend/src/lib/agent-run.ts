@@ -144,19 +144,19 @@ export function agentStatsPollInterval(agent: { runStats?: { active?: number } |
 }
 
 /**
- * Whether the runs list knows of runs the header does not count yet: a run
- * still going that `runStats.active` leaves out, or more runs in all than
- * finished plus going. The page then reads the agent again.
+ * Whether the runs list holds a run still going that the header does not
+ * count yet (`runStats.active`): a wake started it after the agent was
+ * read. The page then reads the agent again. A run started for another of
+ * the agent's runs (an explorer, `parentRunId`) is left out: the header
+ * does not count those (agent-run-stats.ts).
  */
 export function runStatsBehind(
-  agent: { runStats?: { runs?: number; active?: number } | null } | undefined,
-  runs: Array<{ status?: string }>,
-  total: number,
+  agent: { runStats?: { active?: number } | null } | undefined,
+  runs: Array<{ status?: string; parentRunId?: string | null }>,
 ): boolean {
   if (!agent) return false
-  const counted = (agent.runStats?.runs ?? 0) + (agent.runStats?.active ?? 0)
-  const going = runs.filter((r) => r.status && !FINISHED.has(r.status)).length
-  return going > (agent.runStats?.active ?? 0) || total > counted
+  const going = runs.filter((r) => r.status && !FINISHED.has(r.status) && !r.parentRunId).length
+  return going > (agent.runStats?.active ?? 0)
 }
 
 /** "Waiting for your approval: 3 changes." from a run that waits in Approvals, or the plain line when it carries none. */

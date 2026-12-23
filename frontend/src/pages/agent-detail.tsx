@@ -170,7 +170,7 @@ export function AgentDetailPage() {
   const runs: AgentRun[] = runsData?.items ?? []
   const runsTotal = (runsData?.total ?? runs.length) + (executionsData?.total ?? executions.length)
   // A run the header does not count yet (a push wake or a timer started it, not this page): read the agent again.
-  const statsBehind = runStatsBehind(agent, runs, runsData?.total ?? runs.length)
+  const statsBehind = runStatsBehind(agent, runs)
   useEffect(() => {
     if (statsBehind) void refetchAgent()
   }, [statsBehind, runsData, refetchAgent])
