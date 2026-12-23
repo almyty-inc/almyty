@@ -71,11 +71,21 @@ export interface AgentModels {
   roles: AgentModelRole[];
   /** Best of N: how many candidate answers the checker chooses between. */
   candidates?: number;
+  /**
+   * Explore, extract, patch: the most tool calls one explorer makes. At
+   * the cap its tools are taken away and it writes its report from what
+   * it found (EXPLORER_TOOL_CALLS_DEFAULT when unset).
+   */
+  explorerToolCalls?: number;
 }
 
 export const BEST_OF_N_DEFAULT = 3;
 export const BEST_OF_N_MIN = 2;
 export const BEST_OF_N_MAX = 5;
+
+export const EXPLORER_TOOL_CALLS_DEFAULT = 8;
+export const EXPLORER_TOOL_CALLS_MIN = 1;
+export const EXPLORER_TOOL_CALLS_MAX = 50;
 
 /** Which purposes may be filled by another agent rather than a model. */
 export const AGENT_ALLOWED_PURPOSES: readonly RolePurpose[] = ['panelist', 'teammate'];
@@ -237,6 +247,11 @@ export function agentModelsProblems(value: unknown): string[] {
   if (m.candidates !== undefined && m.candidates !== null) {
     if (!Number.isInteger(m.candidates) || m.candidates < BEST_OF_N_MIN || m.candidates > BEST_OF_N_MAX) {
       problems.push(`models.candidates must be a whole number from ${BEST_OF_N_MIN} to ${BEST_OF_N_MAX}`);
+    }
+  }
+  if (m.explorerToolCalls !== undefined && m.explorerToolCalls !== null) {
+    if (!Number.isInteger(m.explorerToolCalls) || m.explorerToolCalls < EXPLORER_TOOL_CALLS_MIN || m.explorerToolCalls > EXPLORER_TOOL_CALLS_MAX) {
+      problems.push(`models.explorerToolCalls must be a whole number from ${EXPLORER_TOOL_CALLS_MIN} to ${EXPLORER_TOOL_CALLS_MAX}`);
     }
   }
 

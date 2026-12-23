@@ -518,7 +518,7 @@ function OpenedRun({
           ['Steps', String(runStepCount(run)), runTurnsTitle(run)],
           ['Cost', formatCosts(run.costs, run.totalCost), costsTitle(run.costs, run.totalCost)],
           ['Tokens', run.totalTokens > 0 ? run.totalTokens.toLocaleString() : '--'],
-          ['Duration', formatDuration(run.executionTime)],
+          ['Duration', formatDuration(run.executionTime), machineWaitTitle(run)],
         ]}
       />
       <CardContent className="flow-root space-y-4">
@@ -679,6 +679,17 @@ export function runStepCount(run: Pick<AgentRun, 'steps' | 'currentStep'>): numb
 export function runTurnsTitle(run: Pick<AgentRun, 'currentStep' | 'maxSteps'>): string | undefined {
   if (!run.maxSteps) return undefined
   return `${run.currentStep ?? 0} of ${run.maxSteps} turns used`
+}
+
+/**
+ * The part of a run's duration spent waiting for its hosted machine to
+ * wake, for the Duration tooltip. The run sleeps through the wake and the
+ * time counts in its duration (backend machine-wait.ts).
+ */
+export function machineWaitTitle(run: Pick<AgentRun, 'metadata'>): string | undefined {
+  const waited = Number((run.metadata as Record<string, unknown> | undefined)?.machineWaitMs)
+  if (!Number.isFinite(waited) || waited < 1000) return undefined
+  return `Includes ${formatDuration(waited)} waiting for the hosted machine to wake`
 }
 
 /** A step's number, the same in autonomous and workflow runs. */

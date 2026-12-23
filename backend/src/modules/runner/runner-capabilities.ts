@@ -7,7 +7,14 @@
  */
 export interface CapabilityDef {
   method: string;
+  /** What the method does, as a self-hosted runner's tool describes it. */
   description: string;
+  /**
+   * The same for a hosted environment's tool, `{env}` standing for the
+   * environment's name: the call runs there, not on any runner host
+   * (hostedCapabilityDescription).
+   */
+  hostedDescription: string;
   requiresWorkspace: boolean;
   parameters: Record<string, unknown>;
   /**
@@ -39,6 +46,7 @@ export const RUNNER_CAPABILITIES: CapabilityDef[] = [
   {
     method: 'runner.info',
     description: 'Return runtime info (OS, arch, node version, installed binaries) for the runner host.',
+    hostedDescription: 'Return runtime info (OS, arch, node version, installed binaries) for your workspace on the hosted environment {env}.',
     requiresWorkspace: false,
     parameters: {
       type: 'object',
@@ -49,6 +57,7 @@ export const RUNNER_CAPABILITIES: CapabilityDef[] = [
   {
     method: 'agent.list',
     description: 'List the coding-agent CLIs this runner can drive (claude, codex, gemini, cursor, copilot, …), with each platform\'s provider family, auth/config levers, MCP support, and resume mechanism.',
+    hostedDescription: 'List the coding-agent CLIs the hosted environment {env} can drive (claude, codex, gemini, cursor, copilot, …), with each platform\'s provider family, auth/config levers, MCP support, and resume mechanism.',
     requiresWorkspace: false,
     parameters: {
       type: 'object',
@@ -59,6 +68,7 @@ export const RUNNER_CAPABILITIES: CapabilityDef[] = [
   {
     method: 'shell.exec',
     description: 'Execute a one-shot shell command on the runner host. Captures stdout/stderr and exit code. Workspace-scoped.',
+    hostedDescription: 'Execute a one-shot shell command in your own workspace on the hosted environment {env}. Captures stdout/stderr and exit code.',
     requiresWorkspace: true,
     executableInputs: ['command'],
     dataInputs: ['input'],
@@ -94,6 +104,11 @@ export const RUNNER_CAPABILITIES: CapabilityDef[] = [
     },
   },
 ];
+
+/** What a hosted environment's tool for `cap` says it does: where it runs is the environment, by name. */
+export function hostedCapabilityDescription(cap: Pick<CapabilityDef, 'hostedDescription'>, envName: string): string {
+  return cap.hostedDescription.split('{env}').join(envName);
+}
 
 /** The inputs of a runner method that are the command it runs (none for an unknown method). */
 export function runnerExecutableInputs(method: string | null | undefined): string[] {

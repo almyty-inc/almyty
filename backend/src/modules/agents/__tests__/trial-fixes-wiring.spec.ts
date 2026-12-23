@@ -52,8 +52,14 @@ describe('an explorer run is read-only where it runs', () => {
     expect(processor).toMatch(/isReadOnlyRun\(run\) \? readOnlyTools\(executable\) : executable/);
   });
 
-  it('is started read-only with the explorer brief', () => {
-    expect(source('autonomous-strategy.runner.ts')).toMatch(/explorerBrief\(task\), limits, \{ actAs: explorer\.key, readOnly: true \}/);
+  it('is started read-only with the explorer brief and its tool-call cap', () => {
+    expect(source('autonomous-strategy.runner.ts')).toMatch(/explorerBrief\(task, toolCallCap\), limits, \{ actAs: explorer\.key, readOnly: true, toolCallCap \}/);
+  });
+
+  it('is held to its tool-call cap where its calls are made', () => {
+    const processor = source('agent-step-processor.ts');
+    expect(processor).toMatch(/const allToolDefs = explorerCapReached\(run\) \? \[\]/);
+    expect(processor).toMatch(/if \(explorerCapReached\(run\)\) \{\s*const refused =/);
   });
 });
 

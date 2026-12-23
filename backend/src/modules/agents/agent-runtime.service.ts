@@ -42,6 +42,7 @@ import { describeLimitTrip } from './run-limits';
 import { BudgetsService } from '../budgets/budgets.service';
 import { conversationTitle } from './conversation-title';
 import { runForViewers, runLogView } from './run-log-privacy';
+import { withStepCount } from './run-step-count';
 import { withAskedTimeZone } from './run-clock';
 import type { ClientToolSpec } from './client-tools';
 import {
@@ -646,8 +647,11 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
       runs: this.runRepository,
       agents: this.agentRepository,
     });
-    return runForViewers(run, (values) =>
-      this.toolExecutorService.hidePersonalData(values, { organizationId: run.organizationId, userId: run.userId ?? undefined }),
+    // With its step count as the run page counts it (run-step-count.ts).
+    return withStepCount(
+      await runForViewers(run, (values) =>
+        this.toolExecutorService.hidePersonalData(values, { organizationId: run.organizationId, userId: run.userId ?? undefined }),
+      ),
     );
   }
 
@@ -681,8 +685,9 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
     const served = await serveRunsFromLog(this.runRepository, rows, 'run_list');
     // Specialists' steps of runs from before they named their run (sub-agent-steps.ts).
     const linked = await linkSubAgentSteps(served, { runs: this.runRepository, agents: this.agentRepository });
-    // Where each run came from (`metadata.source`: a2a, mcp, a channel's adapter ...), on the row itself.
-    const data = linked.map((run: any) => Object.assign(run, { source: run?.metadata?.source ?? null }));
+    // Where each run came from (`metadata.source`: a2a, mcp, a channel's adapter ...), on the row itself,
+    // and its step count as the run page counts it (run-step-count.ts).
+    const data = linked.map((run: any) => withStepCount(Object.assign(run, { source: run?.metadata?.source ?? null })));
     return { data, total, page: currentPage, limit: take, totalPages: Math.ceil(total / take) };
   }
 

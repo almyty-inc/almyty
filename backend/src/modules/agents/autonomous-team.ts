@@ -5,6 +5,7 @@ import {
   AgentModelRole,
   AutonomousStrategyKey,
   BEST_OF_N_DEFAULT,
+  EXPLORER_TOOL_CALLS_DEFAULT,
   MAIN_ROLE_FIELDS,
   RolePurpose,
   missingSlots,
@@ -59,6 +60,8 @@ export interface Team {
   teammates: TeamRole[];
   /** Best of N: how many answers the checker chooses between. */
   candidates: number;
+  /** Explore, extract, patch: the most tool calls one explorer makes (explorerToolCap). */
+  explorerToolCalls?: number;
 }
 
 /** What a step records about the role that acted. */
@@ -167,6 +170,7 @@ export function teamOf(
     explorers: many('explorer').map((r) => modelOnly(r, 'explorer')!),
     teammates: many('teammate'),
     candidates: strategy === 'best_of_n' ? (models?.candidates ?? BEST_OF_N_DEFAULT) : 1,
+    ...(strategy === 'explore_extract_patch' ? { explorerToolCalls: models?.explorerToolCalls ?? EXPLORER_TOOL_CALLS_DEFAULT } : {}),
   };
 }
 

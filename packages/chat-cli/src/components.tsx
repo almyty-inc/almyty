@@ -4,7 +4,7 @@ import Spinner from 'ink-spinner';
 import type { AgentInfo } from '@almyty/client';
 
 import { linkSuffix, parseInline } from './markdown.js';
-import { columns, estimateLines as estimateMessageLines, selectWindow } from './viewport.js';
+import { columns, estimateLines as estimateMessageLines, selectWindow, wrapAtWords } from './viewport.js';
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -177,14 +177,31 @@ export function MessageWindow({ messages, loading, loadingLabel, maxRows, scroll
 
 // ── Components ──────────────────────────────────────────────────
 
+/**
+ * The banner's description lines: up to two, broken at words, the second
+ * ending in an ellipsis when there is more. The box's border and padding
+ * take four columns.
+ */
+export function headerDescriptionLines(description: string | null | undefined, stdoutColumns?: number): string[] {
+  if (!description?.trim()) return [];
+  return wrapAtWords(description, columns(stdoutColumns) - 4, 2);
+}
+
 export function Header({ agent, conversationId }: { agent: AgentInfo; conversationId?: string | null }) {
   const convSuffix = conversationId ? `  ${conversationId.slice(0, 8)}` : '';
   return (
     <Box borderStyle="round" borderColor="#555" paddingX={1} flexDirection="column">
       <Text wrap="truncate">{`⚡ almyty · ${agent.name}  ${agent.mode || ''}${convSuffix}`}</Text>
-      {agent.description && <Text dimColor wrap="truncate">{agent.description}</Text>}
+      {headerDescriptionLines(agent.description, process.stdout.columns).map((line, i) => (
+        <Text key={i} dimColor wrap="truncate">{line}</Text>
+      ))}
     </Box>
   );
+}
+
+/** "1 tool", "3 tools". */
+export function toolCount(n: number): string {
+  return `${n} tool${n === 1 ? '' : 's'}`;
 }
 
 export function MessageView({ msg }: { msg: Message }) {

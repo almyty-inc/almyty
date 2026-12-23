@@ -44,6 +44,28 @@ export function isReadOnlyRun(run: Pick<AgentRun, 'metadata'> | null | undefined
 }
 
 /**
+ * An explorer's tool-call cap (`metadata.toolCallCap`, set by
+ * exploreAndExtract from the agent's `models.explorerToolCalls`), or null
+ * for any other run. Told to the model in its brief, and held here: the
+ * filmed GLM explorer was told "at most 8" and made 12.
+ */
+export function explorerToolCap(run: Pick<AgentRun, 'metadata'> | null | undefined): number | null {
+  if (!isReadOnlyRun(run)) return null;
+  const cap = Number(run?.metadata?.toolCallCap);
+  return Number.isInteger(cap) && cap > 0 ? cap : null;
+}
+
+/**
+ * Whether an explorer has made all the tool calls its cap allows. From then
+ * on its calls are refused and its steps offer no tools, so its next answer
+ * is its report, made from what it found.
+ */
+export function explorerCapReached(run: Pick<AgentRun, 'metadata' | 'toolCallCount'> | null | undefined): boolean {
+  const cap = explorerToolCap(run);
+  return cap !== null && (run?.toolCallCount ?? 0) >= cap;
+}
+
+/**
  * Whether a read-only run holds this tool: its side-effect class is read, or
  * it is a runner method that only reports, or a runner shell (held behind
  * the read-only command policy).
