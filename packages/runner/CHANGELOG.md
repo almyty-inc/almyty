@@ -1,5 +1,11 @@
 # @almyty/runner
 
+## 1.6.0
+
+### Patch Changes
+
+- @almyty/client@1.6.0
+
 ## 1.5.18
 
 ### Patch Changes

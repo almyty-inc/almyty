@@ -430,3 +430,23 @@ export function modelsProblems(draft: AgentModels): string[] {
 
   return problems
 }
+
+/** Runner methods an explorer's run holds (backend agents/read-only-run.ts): the reporting ones, and a shell limited to read commands. */
+const EXPLORER_RUNNER_METHODS: ReadonlySet<string> = new Set(['runner.info', 'agent.list', 'shell.exec'])
+
+/**
+ * Why the explorers would have nothing to look with, or null. Explorers get
+ * only the agent's tools that read, a runner's reporting methods and its
+ * shell limited to read commands (backend read-only-run.ts,
+ * explorersWithoutReadTools, which the save response repeats).
+ */
+export function explorersWithoutReadTools(
+  models: Pick<AgentModels, 'strategy' | 'roles'>,
+  tools: Array<{ sideEffect?: string | null; runnerConfig?: { method?: string | null } | null }>,
+): string | null {
+  if (models.strategy !== 'explore_extract_patch') return null
+  if (!models.roles.some((r) => r.purpose === 'explorer')) return null
+  const readable = tools.some((t) => (t.runnerConfig?.method ? EXPLORER_RUNNER_METHODS.has(t.runnerConfig.method) : t.sideEffect === 'read'))
+  if (readable) return null
+  return 'The explorers have no tools they can read with: explorers only get tools that read (lookups, a runner shell limited to read commands). Add one under Capabilities, or they report nothing and the run still pays for them.'
+}

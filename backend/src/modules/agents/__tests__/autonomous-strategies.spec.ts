@@ -368,6 +368,11 @@ describe('autonomous strategies drive the loop, role by role', () => {
       expect(seen.run.workingMemory.brief).toEqual(brief);
       const costs = seen.run.metadata.roleCosts;
       expect(costs.explorer.cost).toBeCloseTo(cheap(80, 6) + cheap(110, 9), 12);
+      // The explorer's step: its two model calls, tokens in and out apart, and its model.
+      expect(costs.explorer.calls).toBe(2);
+      const explore = seen.run.steps.find((st: any) => st.type === 'explore') as any;
+      expect(explore.tokens).toEqual({ input: 80 + 110, output: 6 + 9 });
+      expect(explore.output).toMatchObject({ model: 'gpt-4o-mini', models: ['gpt-4o-mini'] });
       expect(costs.summariser.cost).toBeCloseTo(cheap(70, 30), 12);
       expect(costs.main.cost).toBeCloseTo(dear(130, 7), 12);
       expect(costs.checker.cost).toBeCloseTo(cheap(100, 10), 12);

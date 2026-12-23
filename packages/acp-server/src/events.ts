@@ -110,6 +110,11 @@ export const EDITOR_READ_FILE = 'editor_read_file';
 export const EDITOR_WRITE_FILE = 'editor_write_file';
 export const EDITOR_RUN_COMMAND = 'editor_run_command';
 
+/** Whether a tool name is one of the editor tools. */
+export function isEditorToolName(name: string): boolean {
+  return name === EDITOR_READ_FILE || name === EDITOR_WRITE_FILE || name === EDITOR_RUN_COMMAND;
+}
+
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** "shell_exec" -> "Shell exec". */
@@ -249,9 +254,10 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
         toolCallId: nodeId,
         title: label,
         kind: toolKind(String(data.toolName ?? ''), nodeType),
-        status: 'in_progress',
+        status: 'pending',
         ...(rawInput ? { rawInput } : {}),
       });
+      updates.push({ type: 'tool_call_update', toolCallId: nodeId, status: 'in_progress' });
       break;
     }
 
@@ -313,14 +319,17 @@ export function mapStreamEvent(event: StreamEvent): SessionUpdatePayload[] {
       const toolCallId = String(data.toolCallId ?? data.id ?? data.callId ?? '');
       const toolName = String(data.toolName ?? data.name ?? data.tool ?? '');
       const rawInput = rawInputOf(data);
+      // A call starts pending and moves forward. An editor tool stays
+      // pending: the editor runs it (client-tools.ts), after the user allows it.
       updates.push({
         type: 'tool_call',
         toolCallId,
         title: toolTitle(toolName, rawInput, data.displayName ?? data.toolDisplayName ?? data.title),
         kind: toolKind(toolName),
-        status: 'in_progress',
+        status: 'pending',
         ...(rawInput ? { rawInput } : {}),
       });
+      if (!isEditorToolName(toolName)) updates.push({ type: 'tool_call_update', toolCallId, status: 'in_progress' });
       break;
     }
 
@@ -633,4 +642,121 @@ export function extractFinalOutput(event: StreamEvent): string | undefined {
     return `Error: ${errorText(data.error)}`;
   }
   return undefined;
+}
+
+// ── Tool call status: only forward ───────────────────────────────
+
+const STATUS_RANK: Record<ToolCallStatus, number> = { pending: 0, in_progress: 1, completed: 2, failed: 2 };
+
+/**
+ * Keeps every tool call's status moving forward: pending, in_progress,
+ * then completed or failed. Several sources speak about one call (the
+ * run's events, the editor tool runner, a permission prompt), and an
+ * editor shows the last status it got, so an update that would move a
+ * call back (a `tool.result` saying it waits, after it ran) loses its
+ * status; one left with nothing else to say is dropped. A `tool_call`
+ * starts a call afresh (a workflow loop runs the same node again).
+ */
+export class ToolCallStatusGuard {
+  private readonly status = new Map<string, ToolCallStatus>();
+
+  /** Forget every call (a new prompt turn). */
+  reset(): void {
+    this.status.clear();
+  }
+
+  /** The update to send, with a backward status taken out, or null when nothing is left of it. */
+  filter(update: SessionUpdatePayload): SessionUpdatePayload | null {
+    if (update.type === 'tool_call') {
+      this.status.set(update.toolCallId, update.status);
+      return update;
+    }
+    if (update.type !== 'tool_call_update' || !update.status) return update;
+    const current = this.status.get(update.toolCallId);
+    if (current === undefined || STATUS_RANK[update.status] > STATUS_RANK[current]) {
+      this.status.set(update.toolCallId, update.status);
+      return update;
+    }
+    if (update.status === current && STATUS_RANK[current] < 2) return update;
+    const { status: _backward, ...rest } = update;
+    const said = Object.entries(rest).some(([k, v]) => k !== 'type' && k !== 'toolCallId' && v !== undefined);
+    return said ? rest : null;
+  }
+}
+
+// ── Autonomous strategies as a plan ──────────────────────────────
+
+/** The phases a plan lists, per autonomous strategy (agent `models.strategy`). */
+const STRATEGY_PHASES: Record<string, string[]> = {
+  explore_extract_patch: ['Explore the code', 'Write the brief', 'Make the change', 'Check the change'],
+  cascade: ['Draft with the fast model', 'Check the draft'],
+};
+/** The phase a cascade adds when its check sends the draft to the main model. */
+const CASCADE_REDO = 'Redo with the main model';
+
+/**
+ * An autonomous run's plan, from its strategy's phases: Explore, extract,
+ * patch lists exploring, the brief, the change and its check; Cascade the
+ * draft and its check, and the redo when the check escalates. Moved by
+ * the run's own events (`explore.started`, `explore.completed`, an answer
+ * written (`llm.response` with no tool calls), `step.completed` with
+ * `revising`, `cascade.escalated`, `run.completed`). Other strategies
+ * (Single included) have no phases to show: `forStrategy` answers null.
+ */
+export class StrategyPlanTracker {
+  private readonly entries: PlanEntry[];
+
+  private constructor(private readonly strategy: string) {
+    this.entries = STRATEGY_PHASES[strategy].map((content) => ({ content, priority: 'high', status: 'pending' }));
+  }
+
+  static forStrategy(strategy: unknown): StrategyPlanTracker | null {
+    return typeof strategy === 'string' && STRATEGY_PHASES[strategy] ? new StrategyPlanTracker(strategy) : null;
+  }
+
+  plan(): Plan {
+    return { type: 'plan', entries: this.entries.map((e) => ({ ...e })) };
+  }
+
+  /** The whole plan again when the event moved it, else null. */
+  update(event: StreamEvent): Plan | null {
+    const before = JSON.stringify(this.entries);
+    const data = runEventData(event);
+    const set = (i: number, status: PlanEntry['status']) => {
+      if (this.entries[i]) this.entries[i].status = status;
+    };
+    const answered = event.event === 'llm.response' && !(Array.isArray(data.toolCalls) && data.toolCalls.length > 0);
+    if (event.event === 'run.completed') {
+      for (const e of this.entries) e.status = 'completed';
+    } else if (this.strategy === 'explore_extract_patch') {
+      const [, , patch] = this.entries;
+      if (event.event === 'explore.started') set(0, 'in_progress');
+      else if (event.event === 'explore.completed') {
+        set(0, 'completed');
+        set(1, 'completed');
+        set(2, 'in_progress');
+      } else if (answered && patch.status === 'in_progress') {
+        set(2, 'completed');
+        set(3, 'in_progress');
+      } else if (event.event === 'step.completed' && data.status === 'revising') {
+        set(2, 'in_progress');
+        set(3, 'pending');
+      }
+    } else if (this.strategy === 'cascade') {
+      const redo = this.entries[2];
+      if (event.event === 'llm.started' && this.entries[0].status === 'pending') set(0, 'in_progress');
+      else if (event.event === 'cascade.escalated') {
+        set(0, 'completed');
+        set(1, 'completed');
+        if (!redo) this.entries.push({ content: CASCADE_REDO, priority: 'high', status: 'in_progress' });
+        else redo.status = 'in_progress';
+      } else if (answered && redo?.status === 'in_progress') {
+        set(2, 'completed');
+      } else if (answered && this.entries[1].status === 'pending') {
+        set(0, 'completed');
+        set(1, 'in_progress');
+      }
+    }
+    return JSON.stringify(this.entries) === before ? null : this.plan();
+  }
 }

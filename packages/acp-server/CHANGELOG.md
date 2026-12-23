@@ -1,5 +1,18 @@
 # @almyty/acp-server
 
+## 1.6.0
+
+### Minor Changes
+
+- ff2c9ff: The ACP server is a full coding agent in VS Code (ACP Client extension), Zed and JetBrains. Every message follows the ACP v1 schema: tool calls use the spec statuses, readable titles and kinds, object `rawInput` and `ToolCallContent[]`; plans use `content` and `pending`/`in_progress`/`completed`; `initialize` advertises what the server does (`loadSession`, embedded context, `session/list`, `session/close`). When the editor allows it, the agent reads and edits your local files and runs commands through the editor (`editor_read_file`, `editor_write_file`, `editor_run_command`), asking permission first and staying inside the session's folder. Approvals the run waits on in almyty are asked in the editor. Sessions are kept in `~/.almyty/acp-sessions.json`, so `session/load` replays them after a restart. Run errors are said in the chat. `ALMYTY_ORG` (or `<org>/<agent>`) picks the organization, and a key with none gets a message saying how to fix it.
+
+### Patch Changes
+
+- 0b20bf5: Editor commands run whole in the VS Code ACP Client extension, which spawns them through its own shell: such clients get the command line as the command instead of `sh -c` with a separate argument, which ran only the first word. Tool call statuses only move forward (pending, in progress, then completed or failed). Runs say where they came from (`x-almyty-source: acp` and the editor's `clientInfo`), so the run page reads "Started from: VS Code (ACP)", and the workspace goes beside the message by its folder's name: the run's input is what you typed, with no local path in it. Secret-looking values (tokens, keys, passwords, env lines named like them) are redacted from file and command results before they leave your machine, and commands that would print the environment or a secret file (`env`, `printenv`, `cat .env`, `cat ~/.ssh/id_rsa`) are refused with a message the agent reads. Explore, extract, patch and cascade runs show their phases as a plan.
+- bab5852: Explorers and teammates of an agent's work mode can use the editor too: a read an explorer asks for is run in the editor and its result goes back to the explorer's own run.
+- @almyty/auth@1.6.0
+  - @almyty/client@1.6.0
+
 ## 1.5.18
 
 ### Patch Changes

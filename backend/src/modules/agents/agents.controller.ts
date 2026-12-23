@@ -109,6 +109,8 @@ export class AgentsController {
       return {
         success: true,
         data: agent,
+        // Not refusals: what the person should know about what they saved.
+        warnings: await this.agentsService.saveWarnings(agent).catch(() => []),
         message: 'Agent created successfully',
       };
     } catch (error) {
@@ -300,6 +302,8 @@ export class AgentsController {
       return {
         success: true,
         data: agent,
+        // Not refusals: what the person should know about what they saved.
+        warnings: await this.agentsService.saveWarnings(agent).catch(() => []),
         message: 'Agent updated successfully',
       };
     } catch (error) {

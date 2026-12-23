@@ -1,6 +1,7 @@
 import { replyText } from '../llm-providers/reply-text';
 import { AgentRun, AgentRunStatus } from '../../entities/agent-run.entity';
 import { PARENT_ENDED_ERROR, childTag } from './child-runs';
+import { childClientTools } from './client-tools';
 import type { ChatRequest, ChatResponse } from '../llm-providers/llm-providers.service';
 import { principalOfRun } from '../../common/authorization/execution-access.service';
 import type { AgentRuntimeService } from './agent-runtime.service';
@@ -64,8 +65,44 @@ export interface ChildRunResult {
   cost: number;
   costs?: Costs;
   tokens: number;
+  /** Of `tokens`, what went in and what came out, from the child's own steps. */
+  inputTokens?: number;
+  outputTokens?: number;
+  /** How many model calls the child made. */
+  calls?: number;
+  /** The models that answered them, in the order they first did. */
+  models?: string[];
   duration: number;
   error?: string;
+}
+
+/**
+ * What a child run's own steps say about its model calls: each call's step
+ * records its tokens in and out and the model that answered. The child's
+ * total alone read "0 in / 42,245 out" on its parent's step, "Calls 1" for
+ * an explorer that asked its model four times, and left its model out of
+ * the run's models.
+ */
+export function childRunUsage(row: Pick<AgentRun, 'steps'> | null | undefined): { inputTokens: number; outputTokens: number; calls: number; models: string[] } {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let calls = 0;
+  const models: string[] = [];
+  for (const step of Array.isArray(row?.steps) ? row!.steps : []) {
+    const tokens = (step as any)?.tokens;
+    if (!tokens || typeof tokens !== 'object') continue;
+    calls++;
+    inputTokens += Number(tokens.input) || 0;
+    outputTokens += Number(tokens.output) || 0;
+    const model = (step as any)?.output?.routing?.vendorModelId || (step as any)?.output?.model;
+    if (typeof model === 'string' && model && !models.includes(model)) models.push(model);
+  }
+  return { inputTokens, outputTokens, calls, models };
+}
+
+/** The models line of a step a child run stands behind. */
+function childModels(child: Pick<ChildRunResult, 'models'>): { model?: string; models?: string[] } {
+  return child.models?.length ? { model: child.models[0], models: child.models } : {};
 }
 
 /** Longest a strategy waits on one child run. */
@@ -510,9 +547,9 @@ export class AutonomousStrategyRunner {
           run,
           explorer,
           'explore',
-          { status: child.status, preview: child.output.substring(0, 200), ...(child.error ? { error: child.error } : {}) },
+          { status: child.status, preview: child.output.substring(0, 200), ...childModels(child), ...(child.error ? { error: child.error } : {}) },
           null,
-          { cost: child.cost, costs: child.costs, duration: child.duration, tokens: child.tokens },
+          spentBy(child),
           { childRunId: child.childRunId },
         );
         return { explorer, child };
@@ -563,9 +600,9 @@ export class AutonomousStrategyRunner {
         run,
         teammate,
         'teammate_call',
-        { preview: child.output.substring(0, 200), status: child.status, ...(child.error ? { error: child.error } : {}) },
+        { preview: child.output.substring(0, 200), status: child.status, ...childModels(child), ...(child.error ? { error: child.error } : {}) },
         null,
-        { cost: child.cost, costs: child.costs, duration: child.duration, tokens: child.tokens },
+        spentBy(child),
         { teammate: teammate.key, childRunId: child.childRunId },
       );
       return child.status === 'completed' ? { result: child.output } : { error: child.error ?? `${teammate.name} did not finish (${child.status})` };
@@ -620,6 +657,7 @@ export class AutonomousStrategyRunner {
       const elapsed = Date.now() - new Date(run.createdAt ?? Date.now()).getTime();
       const maxDurationMs = Math.max(1_000, Math.min(CHILD_RUN_TIMEOUT_MS, limits.maxDurationMs - elapsed));
       const allowed = budget ?? childBudget(run, limits);
+      const clientTools = childClientTools(run, metadata?.readOnly === true);
       const child = await this.s.startRun(agentId, run.organizationId, run.userId ?? null, input, {
         parentRunId: run.id,
         maxSteps: CHILD_RUN_MAX_STEPS,
@@ -632,6 +670,9 @@ export class AutonomousStrategyRunner {
         // behind the very job that is waiting for it.
         inline: true,
         ...(metadata ? { metadata } : {}),
+        // The editor tools the parent was started with (client-tools.ts): an
+        // explorer gets only the ones that read.
+        ...(clientTools.length ? { clientTools } : {}),
       });
       childRunId = child.id;
       const tag = childTag(role as TeamRole & { model?: string }, child.id);
@@ -664,9 +705,11 @@ export class AutonomousStrategyRunner {
       // is added here once, to this run, in this step's commit.
       const costs = costsOf(done);
       const tokens = done?.totalTokens || 0;
+      const usage = childRunUsage(done);
       addSpend(run, costs);
       run.totalTokens += tokens;
-      chargeRole(run, role, costs, tokens);
+      // Every model call the child made is a call of this role.
+      chargeRole(run, role, costs, tokens, usage.calls);
       error = error ?? done?.error ?? undefined;
       this.emit(run.id, 'child.ended', { child: tag, status, ...(error ? { error } : {}) });
       return {
@@ -676,6 +719,9 @@ export class AutonomousStrategyRunner {
         cost: usdOf(costs),
         costs,
         tokens,
+        ...(usage.inputTokens || usage.outputTokens ? { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens } : {}),
+        calls: usage.calls,
+        ...(usage.models.length ? { models: usage.models } : {}),
         duration: Date.now() - startedAt,
         ...(error ? { error } : {}),
       };
@@ -755,7 +801,7 @@ export class AutonomousStrategyRunner {
     type: string,
     output: Record<string, any>,
     answer: RoleAnswer | null,
-    spent?: { cost: number; costs?: Costs; duration: number; tokens: number },
+    spent?: { cost: number; costs?: Costs; duration: number; tokens: number; inputTokens?: number; outputTokens?: number },
     input?: Record<string, any>,
   ): void {
     run.steps.push({
@@ -772,14 +818,25 @@ export class AutonomousStrategyRunner {
       costs: answer ? spentCosts(answer) : spentCosts(spent ?? null),
       ...(answer
         ? { tokens: { input: answer.inputTokens, output: answer.outputTokens } }
-        : spent?.tokens
-          ? { tokens: { input: 0, output: spent.tokens } }
+        : spent?.inputTokens || spent?.outputTokens
+          ? { tokens: { input: spent.inputTokens ?? 0, output: spent.outputTokens ?? 0 } }
           : {}),
       duration: answer ? answer.duration : spent?.duration ?? 0,
       timestamp: new Date().toISOString(),
       ...(answer?.error ? { error: answer.error } : {}),
     } as AgentRun['steps'][number]);
   }
+}
+
+/** What a child run spent, as its parent's step records it. */
+function spentBy(child: ChildRunResult): { cost: number; costs?: Costs; duration: number; tokens: number; inputTokens?: number; outputTokens?: number } {
+  return {
+    cost: child.cost,
+    costs: child.costs,
+    duration: child.duration,
+    tokens: child.tokens,
+    ...(child.inputTokens !== undefined ? { inputTokens: child.inputTokens, outputTokens: child.outputTokens } : {}),
+  };
 }
 
 export type { AgentRoleCall };

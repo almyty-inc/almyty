@@ -56,20 +56,35 @@ export const FINISHED_RUN_STATUSES: readonly string[] = [...FINISHED_AGENT_RUN_S
 // A check counts when a checker gave a verdict: `metadata.verify` holds it
 // (agent-step-processor), and a check no checker could give a verdict on
 // is marked `unavailable` and was not a check.
-const CHECKED = `"status" = 'completed'
+const CHECKED = `r."status" = 'completed'
       AND ("metadata"->'verify'->>'verdict') IN ('pass', 'fail')
       AND COALESCE("metadata"->'verify'->>'unavailable', 'false') <> 'true'`;
 
+/**
+ * A run of the agent's own, not one it made while working on another of
+ * its runs: Explore, extract, patch starts each explorer as a child run of
+ * the same agent (AutonomousStrategyRunner.runChild), and that child's
+ * cost is already in its parent's total. Counting it again read "Total
+ * runs 6" for two requests, with the explorers' spend twice. A child run
+ * of another agent (a call to a sub-agent) is that agent's own run and
+ * still counts for it.
+ */
+const OWN_RUN = (alias: string) => `NOT EXISTS (
+      SELECT 1 FROM "agent_runs" parent
+       WHERE ${alias}."parentRunId" IS NOT NULL
+         AND parent."id" = ${alias}."parentRunId"::uuid
+         AND parent."agentId" = ${alias}."agentId")`;
+
 const RUNS_SQL = `
-  SELECT "agentId" AS "agentId",
+  SELECT r."agentId" AS "agentId",
          COUNT(*)::int AS "runs",
-         COUNT(*) FILTER (WHERE "status" = 'completed')::int AS "completed",
+         COUNT(*) FILTER (WHERE r."status" = 'completed')::int AS "completed",
          COUNT(*) FILTER (WHERE ${CHECKED})::int AS "checked",
          COUNT(*) FILTER (WHERE ${CHECKED} AND ("metadata"->'verify'->>'verdict') = 'pass')::int AS "checksPassed",
-         COALESCE(SUM("executionTime"), 0)::float8 AS "time"
-    FROM "agent_runs"
-   WHERE "agentId" = ANY($1::uuid[]) AND "status" = ANY($2::text[])
-   GROUP BY "agentId"`;
+         COALESCE(SUM(r."executionTime"), 0)::float8 AS "time"
+    FROM "agent_runs" r
+   WHERE r."agentId" = ANY($1::uuid[]) AND r."status" = ANY($2::text[]) AND ${OWN_RUN('r')}
+   GROUP BY r."agentId"`;
 
 const EXECUTIONS_SQL = `
   SELECT "agentId" AS "agentId",
@@ -85,17 +100,17 @@ const EXECUTIONS_SQL = `
  * the numbers above. The header counts them in its total, so a run that
  * is running or waiting for a person never reads as "Total runs 0".
  */
-const ACTIVE_SQL = (table: string, statusCast: string) => `
-  SELECT "agentId" AS "agentId", COUNT(*)::int AS "active"
-    FROM "${table}"
-   WHERE "agentId" = ANY($1::uuid[]) AND NOT ("status"${statusCast} = ANY($2::text[]))
-   GROUP BY "agentId"`;
+const ACTIVE_SQL = (table: string, statusCast: string, own = 'TRUE') => `
+  SELECT r."agentId" AS "agentId", COUNT(*)::int AS "active"
+    FROM "${table}" r
+   WHERE r."agentId" = ANY($1::uuid[]) AND NOT (r."status"${statusCast} = ANY($2::text[])) AND ${own}
+   GROUP BY r."agentId"`;
 
 /** What the finished runs cost, one row per agent and currency, summed apart (common/cost-sql.ts). */
-const COSTS_SQL = (table: string, statusCast: string) => `
+const COSTS_SQL = (table: string, statusCast: string, own = 'TRUE') => `
   SELECT r."agentId" AS "agentId", e.key AS "currency", ${sumEachCostSql('e')}::float8 AS "amount"
     FROM "${table}" r ${eachCostSql('r')} e
-   WHERE r."agentId" = ANY($1::uuid[]) AND r."status"${statusCast} = ANY($2::text[])
+   WHERE r."agentId" = ANY($1::uuid[]) AND r."status"${statusCast} = ANY($2::text[]) AND ${own}
    GROUP BY r."agentId", e.key`;
 
 interface Row {
@@ -120,9 +135,9 @@ export async function loadAgentRunStats(
   const [runRows, executionRows, runCosts, executionCosts, runActive, executionActive] = await Promise.all([
     manager.query(RUNS_SQL, [ids, statuses]) as Promise<Row[]>,
     manager.query(EXECUTIONS_SQL, [ids, statuses]) as Promise<Row[]>,
-    manager.query(COSTS_SQL('agent_runs', ''), [ids, statuses]) as Promise<Array<{ agentId?: string; currency?: string; amount?: number | string }>>,
+    manager.query(COSTS_SQL('agent_runs', '', OWN_RUN('r')), [ids, statuses]) as Promise<Array<{ agentId?: string; currency?: string; amount?: number | string }>>,
     manager.query(COSTS_SQL('agent_executions', '::text'), [ids, statuses]) as Promise<Array<{ agentId?: string; currency?: string; amount?: number | string }>>,
-    manager.query(ACTIVE_SQL('agent_runs', ''), [ids, statuses]) as Promise<Array<{ agentId?: string; active?: number | string }>>,
+    manager.query(ACTIVE_SQL('agent_runs', '', OWN_RUN('r')), [ids, statuses]) as Promise<Array<{ agentId?: string; active?: number | string }>>,
     manager.query(ACTIVE_SQL('agent_executions', '::text'), [ids, statuses]) as Promise<Array<{ agentId?: string; active?: number | string }>>,
   ]);
 

@@ -38,7 +38,8 @@ import { writeRunStream } from './run-stream-writer';
 import { openEventStream } from '../../common/utils/event-stream';
 import { callbackUrlOf } from './run-callback.service';
 import { ClientToolsService } from './client-tools.service';
-import { normalizeClientTools } from './client-tools';
+import { normalizeClientTools, workspaceOf } from './client-tools';
+import { startRunMetadata } from './run-source';
 
 @Controller('agents')
 @ApiTags('Agents')
@@ -121,12 +122,17 @@ export class AgentRunsController {
   @ApiResponse({ status: 201, description: 'Run started, returns runId' })
   async startRun(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { input: any; maxSteps?: number; maxCostCents?: number; maxDurationMs?: number; conversationId?: string; callbackUrl?: string; clientTools?: unknown },
+    @Body() body: { input: any; maxSteps?: number; maxCostCents?: number; maxDurationMs?: number; conversationId?: string; callbackUrl?: string; clientTools?: unknown; workspace?: unknown; client?: unknown },
     @Request() req: any,
   ) {
     const callbackUrl = callbackUrlOf(body);
     // Checked before anything is started: a malformed declaration is a 400.
     const clientTools = normalizeClientTools(body?.clientTools);
+    // Where the run came from (x-almyty-source: the chat CLI, the ACP server
+    // and its editor), and the editor workspace by its folder's name: both
+    // for the run page and the model, never in the user's message.
+    const workspace = clientTools.length ? workspaceOf(body?.workspace) : null;
+    const metadata = { ...startRunMetadata(req?.headers, body), ...(workspace ? { workspace } : {}) };
     try {
       const organizationId = req.user.currentOrganizationId;
       if (!organizationId) {
@@ -145,6 +151,7 @@ export class AgentRunsController {
         ...(callbackUrl ? { callbackUrl } : {}),
         // Tools the caller runs itself (the ACP server's editor tools).
         ...(clientTools.length ? { clientTools } : {}),
+        ...(Object.keys(metadata).length ? { metadata } : {}),
         principal: userPrincipal(userId),
       });
 
