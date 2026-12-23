@@ -40,7 +40,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       initContainers:
       - name: pull-standard
-        image: almyty/runner-env:standard-1.5.17@sha256:9b83c6d184c888a9d4f7b61f3c68e6348e74164fb9f3f0397185fc35f091de2d
+        image: almyty/runner-env:standard-1.6.1@sha256:2e58df1b96f6420b53a62e050e62dc2da893b587152fe6d2620527bb5bdb00d7
         imagePullPolicy: IfNotPresent
         command: ["sh", "-c", "true"]
         resources:
