@@ -378,7 +378,7 @@ const DOUBLE_QUOTES = '"“”';
 const FILLER = new Set(['that', 'this', 'with', 'from', 'were', 'have', 'which', 'says', 'said', 'states', 'stated', 'shows', 'show', 'there', 'their', 'than', 'then', 'into', 'only', 'also']);
 
 /** A source label a checker puts after what it quotes: "(KB-150, body)", "(KB-150)." */
-const TRAILING_LABEL = /\s*\([^()\n]{1,80}\)[\s.,;:]*$/;
+const TRAILING_LABEL = /\([^()\n]{1,80}\)[\s.,;:]*$/;
 /** A label a checker puts before what it quotes: "KB-150:", "KB-150 (body):", "Source:". */
 const LEADING_LABEL = /^[^:"“”\n]{1,40}:\s*/;
 
