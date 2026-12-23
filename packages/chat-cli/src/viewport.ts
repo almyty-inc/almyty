@@ -139,3 +139,46 @@ export function selectWindow(
     hiddenAfter: messages.length - endIdx,
   };
 }
+
+/**
+ * Text laid out in at most `maxLines` lines of `width` columns, broken at
+ * spaces. What does not fit ends the last line at a word, with an ellipsis.
+ * The banner's agent description: cut mid-word at the edge, it read as a
+ * typo ("...reads the issue, writes the fi").
+ */
+export function wrapAtWords(text: string, width: number, maxLines = 2): string[] {
+  const words = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const room = Math.max(width, 2);
+  // Every line, greedily; a word wider than a line gets one to itself.
+  const all: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (!line || displayWidth(next) <= room) {
+      line = next;
+      continue;
+    }
+    all.push(line);
+    line = word;
+  }
+  if (line) all.push(line);
+
+  const cut = (s: string, tail: string) => {
+    let kept = '';
+    for (const ch of s) {
+      if (displayWidth(`${kept}${ch}${tail}`) > room) break;
+      kept += ch;
+    }
+    return `${kept}${tail}`;
+  };
+  const lines = all.slice(0, Math.max(maxLines, 1));
+  const more = all.length > lines.length;
+  return lines.map((l, i) => {
+    const last = i === lines.length - 1;
+    if (!(last && more)) return displayWidth(l) <= room ? l : cut(l, '…');
+    // Something did not fit: the last line ends at a word, with an ellipsis.
+    let kept = l;
+    while (displayWidth(`${kept} …`) > room && kept.includes(' ')) kept = kept.slice(0, kept.lastIndexOf(' '));
+    return displayWidth(`${kept} …`) <= room ? `${kept} …` : cut(kept, '…');
+  });
+}

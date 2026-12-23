@@ -3,6 +3,8 @@
  * vanished once the answer came, and the answer was cut off at 320px.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import { fireEvent, screen } from '@testing-library/react'
 import { renderWithProviders } from '@/test/setup'
 import { agentsApi } from '@/lib/api'
@@ -98,5 +100,19 @@ describe('Try it', () => {
     expect(isLongAnswer('Short.')).toBe(false)
     expect(isLongAnswer('x'.repeat(2000))).toBe(true)
     expect(isLongAnswer(Array.from({ length: 30 }, () => 'a').join('\n'))).toBe(true)
+  })
+})
+
+describe('Try it layout', () => {
+  it('takes the full width, with the Integration card below it rather than beside it', () => {
+    renderOverview()
+    const card = screen.getByTestId('try-it-card')
+    const row = card.parentElement!
+    expect(row.className).toContain('grid')
+    expect(row.className).not.toMatch(/grid-cols-2/)
+    // The Integration snippets are the next item in the same single column.
+    const source = readFileSync(join(__dirname, '../overview-tab.tsx'), 'utf8')
+    const tryIt = source.slice(source.indexOf('data-testid="try-it-card"'))
+    expect(tryIt.indexOf('<IntegrationSnippets')).toBeGreaterThan(0)
   })
 })

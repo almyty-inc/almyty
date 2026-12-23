@@ -1,7 +1,7 @@
 /**
  * The one list of memories: the Memory page and an agent's Memory tab show
- * the same table with the same columns. Each row is one line of the
- * memory's text; opening it shows the whole memory rendered as markdown
+ * the same table with the same columns. Each row is the first two lines
+ * of the memory's text; opening it shows the whole memory rendered as markdown
  * (safely: raw HTML is skipped, images become links), with any embedded
  * `{"message": ...}` shown as the message (memoryText).
  */
@@ -32,6 +32,8 @@ export interface MemoryTableItem {
 }
 
 const COLUMNS = 8
+/** Tags a row shows before "+N"; the open row and the hover list them all. */
+const ROW_TAGS = 2
 /**
  * The columns a phone leaves out, so the memory's text keeps the row; the
  * open row says them. On one line each, so the text column gives way first.
@@ -46,7 +48,7 @@ export function MemoryTable({
   /** Asks "Delete memory?" and deletes; the row's delete button calls it. */
   onDelete: (item: MemoryTableItem) => void
 }) {
-  // The row whose whole content is open; the list cuts each to one line.
+  // The row whose whole content is open; the list cuts each to two lines.
   const [expandedId, setExpandedId] = useState<string | null>(null)
   return (
     <div className="overflow-x-auto">
@@ -93,8 +95,13 @@ export function MemoryTable({
                       ? <ChevronUp className="h-4 w-4 text-muted-foreground" />
                       : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
                   </TableCell>
-                  <TableCell className="text-sm w-full max-w-0 truncate" data-testid="memory-preview">
-                    {memoryPreview(mem.content)}
+                  {/* The text column takes the room the row has (w-full) but never
+                      less than a readable width, and wraps to two lines rather
+                      than cutting after a word; the short columns stay narrow. */}
+                  <TableCell className="text-sm w-full max-w-0 min-w-[14rem]">
+                    <div className="line-clamp-2 whitespace-normal break-words" data-testid="memory-preview">
+                      {memoryPreview(mem.content)}
+                    </div>
                   </TableCell>
                   <TableCell className={WIDE}>
                     <div className="flex gap-1">
@@ -112,12 +119,15 @@ export function MemoryTable({
                   </TableCell>
                   <TableCell className={`${WIDE} text-xs text-muted-foreground`}>
                     {mem.tags && mem.tags.length > 0 ? (
-                      <div className="flex gap-1">
-                        {mem.tags.slice(0, 6).map((tag, idx) => (
-                          <span key={idx} className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-muted text-[10px]">
-                            <Tag className="h-2.5 w-2.5" />{tag}
+                      <div className="flex gap-1" title={mem.tags.join(', ')} data-testid="memory-tags">
+                        {mem.tags.slice(0, ROW_TAGS).map((tag, idx) => (
+                          <span key={idx} className="inline-flex max-w-[8rem] items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-muted text-[10px]">
+                            <Tag className="h-2.5 w-2.5 shrink-0" /><span className="truncate">{tag}</span>
                           </span>
                         ))}
+                        {mem.tags.length > ROW_TAGS && (
+                          <span className="px-1 py-0.5 text-[10px]">+{mem.tags.length - ROW_TAGS}</span>
+                        )}
                       </div>
                     ) : '--'}
                   </TableCell>

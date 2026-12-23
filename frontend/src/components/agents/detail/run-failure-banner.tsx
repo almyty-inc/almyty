@@ -4,6 +4,7 @@ import { agentsApi } from '@/lib/api'
 import type { Agent, AgentExecution } from '@/types'
 import { formatDateTime } from '@/lib/utils'
 import { WAITING_APPROVAL, WaitingApprovalBanner } from './waiting-approval'
+import { stoppedOn } from '@/lib/run-stopped'
 
 const FAILED = new Set(['failed', 'timeout'])
 
@@ -33,14 +34,17 @@ export function RunFailureBanner({ agent, executions }: { agent: Agent; executio
   const whenLabel = Number.isNaN(when.getTime()) ? '' : formatDateTime(when)
   const detail = (latest as any).error as string | undefined
   const roleFailure = /role ["'].*["'] (could not be filled|needs a model)|no models are registered/i.test(detail ?? '')
+  // Stopped on a limit (lib/run-stopped.ts): which one, and what it had done before.
+  const stopped = stoppedOn(latest as { status: string; metadata?: Record<string, any> | null })
 
   return (
     <div role="alert" className="flex items-start gap-2 rounded-lg border border-danger-border bg-danger-subtle p-3 text-sm">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
       <div className="space-y-1">
         <p className="font-medium">
-          The last run {latest.status === 'timeout' ? 'timed out' : 'failed'}
+          {stopped ? <>The last run {stopped.label.replace(/^Stopped/, 'stopped')}</> : <>The last run {latest.status === 'timeout' ? 'timed out' : 'failed'}</>}
           {whenLabel && <> ({whenLabel})</>}.
+          {stopped && stopped.actions.length > 0 && <> It had already done: {stopped.actions.map((a) => a.name).join(', ')}.</>}
         </p>
         {detail && <p className="break-words font-mono text-xs text-muted-foreground">{detail}</p>}
         <p className="text-muted-foreground">

@@ -761,8 +761,9 @@ Sensitive actions go through the approval machinery that already exists:
   only escalate an action to a person, never approve one (Decision 7).
 
 A run waiting for approval holds the agent's single flight: new wakes queue
-behind it and arrive when it resumes. A rejection ends the run (today's
-behaviour) and is reported.
+behind it and arrive when it resumes. As built, a rejection goes back to the
+agent as the call's result (who rejected it and their note) and the run
+carries on; "Reject and stop run" ends the run, and that is reported.
 
 ### Reporting
 

@@ -48,6 +48,13 @@ export interface CreateApprovalInput {
 export interface ApprovalDecision {
   decidedBy: string;
   decisionReason?: string;
+  /**
+   * A rejection that also stops the run that asked. Without it a rejection
+   * goes back to the agent as the call's result ("rejected by ...") and the
+   * run carries on; only a person who means to end the run ends it.
+   * Kept on the request as `payload._stopRun`.
+   */
+  stopRun?: boolean;
 }
 
 const DEFAULT_TTL_SECONDS = 24 * 60 * 60; // 24h
@@ -64,8 +71,10 @@ export const RUN_CANCELLED_REASON = 'run cancelled';
  *   3. UI polls / subscribes to pending approvals; an authorized user
  *      calls approve(id, decision) or reject(id, decision).
  *   4. ApprovalsService emits 'approval.decided' with the row. The
- *      runtime listens and either resumes the run with the decision
- *      result (approve) or marks it CANCELLED (reject).
+ *      runtime listens and resumes the run with the decision as the
+ *      call's result -- approved, or rejected with the reviewer's note, so
+ *      the agent carries on without it. Only a rejection that asks to stop
+ *      the run (`stopRun`) marks it CANCELLED.
  *
  * Cancelling a run closes its pending requests as 'cancelled' (closeForRun),
  * without a decision event: they leave the queue and nothing runs.
@@ -302,6 +311,10 @@ export class ApprovalsService extends EventEmitter implements OnModuleInit, OnMo
     // gate was defeated. Only the writer who actually moved the row off
     // 'pending' emits.
     const decidedAt = new Date();
+    // A rejection that stops the run says so on the request itself, so
+    // whoever reads it later (the runtime, the run's log) knows.
+    const stopRun = next === 'rejected' && decision.stopRun === true;
+    const payload = stopRun ? { ...(row.payload ?? {}), _stopRun: true } : row.payload;
     const claim = await this.approvals
       .createQueryBuilder()
       .update()
@@ -310,6 +323,7 @@ export class ApprovalsService extends EventEmitter implements OnModuleInit, OnMo
         decidedBy: decision.decidedBy,
         decidedAt,
         decisionReason: decision.decisionReason ?? null,
+        ...(stopRun ? { payload: payload as any } : {}),
       })
       .where('id = :id', { id: row.id })
       .andWhere('status = :pending', { pending: 'pending' })
@@ -324,6 +338,7 @@ export class ApprovalsService extends EventEmitter implements OnModuleInit, OnMo
     row.decidedBy = decision.decidedBy;
     row.decidedAt = decidedAt;
     row.decisionReason = decision.decisionReason ?? null;
+    row.payload = payload;
     const saved = row;
 
     this.emit('approval.decided', saved);
@@ -353,6 +368,7 @@ export class ApprovalsService extends EventEmitter implements OnModuleInit, OnMo
         agentId: row.agentId ?? null,
         toolId: row.toolId ?? null,
         policy: (row.payload as Record<string, any> | null)?._policy?.policyName ?? null,
+        ...((row.payload as Record<string, any> | null)?._stopRun ? { stoppedRun: true } : {}),
       },
     });
   }

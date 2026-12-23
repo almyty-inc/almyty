@@ -139,6 +139,24 @@ describe('ApprovalsService', () => {
       expect(decided.status).toBe('rejected');
     });
 
+    it('a plain reject leaves the run to carry on; "reject and stop run" says so on the request', async () => {
+      const { svc } = makeService();
+      const events: any[] = [];
+      svc.on('approval.decided', (a) => events.push({ ...a, payload: a.payload ? { ...a.payload } : a.payload }));
+      const plain = await svc.create({ organizationId: 'o', teamId: null, runId: 'r', agentId: 'a', reason: 'x', payload: { tool: 'Create a review' } });
+      await svc.reject(plain.id, { decidedBy: 'u-rev', decisionReason: 'not this one' }, { id: 'u-rev' }, plain.organizationId);
+      const stop = await svc.create({ organizationId: 'o', teamId: null, runId: 'r2', agentId: 'a', reason: 'y', payload: { tool: 'Create a review' } });
+      const stopped = await svc.reject(stop.id, { decidedBy: 'u-rev', stopRun: true }, { id: 'u-rev' }, stop.organizationId);
+
+      expect(events[0].payload?._stopRun).toBeUndefined();
+      expect(events[1].payload).toEqual({ tool: 'Create a review', _stopRun: true });
+      expect(stopped.payload).toEqual({ tool: 'Create a review', _stopRun: true });
+      // An approval never stops a run, whatever the body says.
+      const ok = await svc.create({ organizationId: 'o', teamId: null, runId: 'r3', agentId: 'a', reason: 'z' });
+      const approved = await svc.approve(ok.id, { decidedBy: 'u-rev', stopRun: true }, { id: 'u-rev' }, ok.organizationId);
+      expect(approved.payload?._stopRun).toBeUndefined();
+    });
+
     it('refuses to flip an already-decided row', async () => {
       const { svc } = makeService();
       const row = await svc.create({ organizationId: 'o', teamId: null, runId: 'r', agentId: 'a', reason: 'x' });
