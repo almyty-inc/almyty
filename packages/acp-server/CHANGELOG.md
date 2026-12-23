@@ -1,5 +1,13 @@
 # @almyty/acp-server
 
+## 1.6.2
+
+### Patch Changes
+
+- Updated dependencies [70a44e4]
+  - @almyty/client@1.6.2
+  - @almyty/auth@1.6.2
+
 ## 1.6.1
 
 ### Patch Changes
