@@ -1025,6 +1025,8 @@ export const agentsApi = {
   getApiAccess: (id: string) => apiGet(`/agents/${id}/api-access`),
   setApiAccess: (id: string, body: { accessScope: string; accessTeamId: string | null }) => apiPost(`/agents/${id}/api-access`, body),
   getAll: () => apiGet('/agents'),
+  /** The agents that have every tool of an API ("All tools"), so new tools on it reach them too. */
+  listWithAllToolsOf: (apiId: string) => apiGet('/agents', { params: { allToolsOfApi: apiId, limit: 100 } }),
   getById: (id: string) => apiGet(`/agents/${id}`),
   create: (data: any, _organizationId?: string) => apiPost('/agents', data),
   update: (id: string, data: any) => apiPatch(`/agents/${id}`, data),

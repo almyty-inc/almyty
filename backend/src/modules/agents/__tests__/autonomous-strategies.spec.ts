@@ -1,5 +1,6 @@
 import { MessageRole } from '../../../entities/message.entity';
 import { AgentRunStatus } from '../../../entities/agent-run.entity';
+import { TEAMMATE_TEXT_CHARS, keptText, teammateLabel } from '../autonomous-strategy.runner';
 import { AgentModels } from '../autonomous-models';
 import {
   anthropicText,
@@ -205,7 +206,7 @@ describe('autonomous strategies drive the loop, role by role', () => {
             anthropicTool('claude-sonnet-5', 'ask_translator', { input: 'Your order ships Monday.' }, 100, 12),
             anthropicText('claude-sonnet-5', 160, ['Su pedido sale el lunes.'], 9),
           ],
-          'gpt-4o': [openaiText('gpt-4o', 40, ['Su pedido sale el lunes.'], 8)],
+          'gpt-4o': [openaiText('gpt-4o', 40, ['Su pedido sale el lunes. ', 'Gracias por su paciencia. '.repeat(20)], 8)],
         },
       });
       expect(seen.run.output).toBe('Su pedido sale el lunes.');
@@ -226,6 +227,25 @@ describe('autonomous strategies drive the loop, role by role', () => {
       expect(seen.run.metadata.roleCosts.translator).toMatchObject({ purpose: 'teammate', calls: 1 });
       expect(seen.run.metadata.roleCosts.translator.cost).toBeCloseTo(cheap(40, 8), 12);
       expect(seen.run.totalCost).toBeCloseTo(dear(100, 12) + cheap(40, 8) + dear(160, 9), 12);
+      // What the lead sent and what came back, both whole, under the teammate's own name.
+      const call = seen.run.steps.find((s: any) => s.type === 'teammate_call')!;
+      expect(call.input).toMatchObject({ teammate: 'translator', teammateName: 'Translator', request: 'Your order ships Monday.' });
+      expect(call.output.answer).toBe(`Su pedido sale el lunes. ${'Gracias por su paciencia. '.repeat(20)}`);
+      expect(call.output.answer.length).toBeGreaterThan(200);
+      // The lead's step names the teammate it called, and so do the events.
+      const lead = seen.run.steps.find((s: any) => s.type === 'llm_call' && s.output?.toolCalls)!;
+      expect(lead.output.toolCalls).toEqual([{ name: 'ask_translator', label: 'Translator', hasResult: true }]);
+      const started = seen.events.find((e) => e.type === 'tool.started' && e.data.tool === 'ask_translator');
+      expect(started?.data.displayName).toBe('Ask Translator');
+      expect(seen.events.find((e) => e.type === 'tool.result' && e.data.tool === 'ask_translator')?.data.displayName).toBe('Ask Translator');
+    });
+
+    it('keeps a teammate request and answer whole up to 32 KB, and says how much was cut beyond', () => {
+      expect(keptText('short')).toBe('short');
+      const long = 'y'.repeat(TEAMMATE_TEXT_CHARS + 10);
+      expect(keptText(long)).toBe(`${'y'.repeat(TEAMMATE_TEXT_CHARS)}\n… (10 more characters not kept)`);
+      expect(teammateLabel(new Map([['ask_teammate_1', { name: 'Security reviewer (DeepSeek)' }]]), 'ask_teammate_1')).toEqual({ label: 'Security reviewer (DeepSeek)' });
+      expect(teammateLabel(new Map(), 'crm_lookup')).toEqual({});
     });
   });
 

@@ -216,6 +216,23 @@ describe('checkRunLimits', () => {
     );
   });
 
+  it('a run at the default $1 cap is told it is the default and that the agent can set a higher one', () => {
+    const atDefault = resolveRunLimits({ env: {} });
+    expect(atDefault.maxCostCents).toBe(100);
+    const trip = checkRunLimits({ ...base, totalCost: 1.02, costs: { USD: 1.02 } } as any, atDefault, now)!;
+    expect(trip.code).toBe('BUDGET_EXCEEDED');
+    expect(trip.message).toBe(
+      "The run reached the default cost cap of USD 1.00 per run (USD 1.02 of the USD 1.00 limit). Set a higher spending cap under the agent's Run limits to let runs like this finish; it can go up to what your organization and deployment allow.",
+    );
+    // A cap someone raised to $2 holds at $2, and says so without calling it the default.
+    const raised = resolveRunLimits({ env: {}, agent: agent({ maxCostCents: 200 }) });
+    expect(raised.maxCostCents).toBe(200);
+    expect(checkRunLimits({ ...base, totalCost: 1.5, costs: { USD: 1.5 } } as any, raised, now)).toBeNull();
+    const over = checkRunLimits({ ...base, totalCost: 2, costs: { USD: 2 } } as any, raised, now)!;
+    expect(over.message).toBe(`${RUN_LIMIT_REASONS.BUDGET_EXCEEDED} (USD 2.00 of the USD 2.00 limit)`);
+    expect(over.message).not.toContain('default');
+  });
+
   it('trips on the wall clock', () => {
     const trip = checkRunLimits(base as any, limits, now + limits.maxDurationMs + 1);
     expect(trip?.code).toBe('TIMEOUT');

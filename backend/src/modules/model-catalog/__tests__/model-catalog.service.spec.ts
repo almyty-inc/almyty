@@ -3,6 +3,8 @@ import { LlmProvider, LlmProviderStatus, LlmProviderType } from '../../../entiti
 import { AuditAction } from '../../../entities/audit-log.entity';
 import { ModelCatalogService } from '../model-catalog.service';
 import { fakeRepository } from '../../../test/fake-repository';
+import { PriceFeedService } from '../pricing/price-feed.service';
+import { getDefaultModelPricing } from '../../llm-providers/llm-models.helper';
 
 /**
  * The shared truthful table, with `rows` read as the table holds it now.
@@ -550,6 +552,30 @@ describe('ModelCatalogService', () => {
       await svc.syncFromProvider('org', 'p1');
       expect(svc.pricingRun('org')).toBeUndefined();
       expect(feed.ensureFresh).not.toHaveBeenCalled();
+    });
+
+    it('prices an Ollama Cloud card a sync finds unpriced (or priced free) at the rate a run is billed, and leaves overrides alone', async () => {
+      const real = new PriceFeedService(models as any);
+      priceFeed.lookup.mockImplementation((type: string, id: string, opts: any) => real.lookup(type, id, opts));
+      providers.seed(ollama('cloud', 'https://ollama.com'));
+      fetch().mockResolvedValue([{ id: 'kimi-k3' }, { id: 'gpt-oss:120b' }, { id: 'glm-5.4' }]);
+      // Cards made before the price list: one unpriced, one priced free as if local, one with an operator's price.
+      models.seed(Object.assign(new Model(), { id: 'c1', organizationId: 'org', providerId: 'cloud', providerType: 'ollama', vendorModelId: 'kimi-k3', name: 'kimi-k3', status: 'active', pricing: null, pricingSource: 'unpriced' }));
+      models.seed(Object.assign(new Model(), { id: 'c2', organizationId: 'org', providerId: 'cloud', providerType: 'ollama', vendorModelId: 'gpt-oss:120b', name: 'gpt-oss:120b', status: 'active', pricing: { inPerMTok: 0, outPerMTok: 0, currency: 'USD' }, pricingSource: 'native' }));
+      models.seed(Object.assign(new Model(), { id: 'c3', organizationId: 'org', providerId: 'cloud', providerType: 'ollama', vendorModelId: 'glm-5.4', name: 'glm-5.4', status: 'active', pricing: null, pricingSource: 'unpriced', pricingOverride: { inPerMTok: 9, outPerMTok: 9, currency: 'USD' } }));
+
+      const result = await svc.syncFromProvider('org', 'cloud');
+      expect(result.created).toHaveLength(0);
+
+      // The same numbers billing uses (llm-models.helper.ts getDefaultModelPricing, per 1K tokens there).
+      for (const [id, model] of [['c1', 'kimi-k3'], ['c2', 'gpt-oss:120b']]) {
+        const card = models.row(id)!;
+        const billed = getDefaultModelPricing(model, LlmProviderType.OLLAMA, { selfHosted: false })!;
+        expect(card.pricingSource).toBe('vendor_list');
+        expect(card.pricing).toMatchObject({ inPerMTok: billed.input * 1000, outPerMTok: billed.output * 1000, currency: billed.currency });
+      }
+      expect(models.row('c1')!.pricing).toMatchObject({ inPerMTok: 3, outPerMTok: 15 });
+      expect(models.row('c3')!.pricing).toBeNull();
     });
   });
 });

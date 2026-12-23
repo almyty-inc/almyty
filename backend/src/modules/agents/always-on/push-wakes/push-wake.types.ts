@@ -160,7 +160,7 @@ export interface PushWakeSpec {
    * connection. Empty: all the settings.
    */
   resourceKey?: string | null;
-  /** The wake's line (template over count, first.<field>, name). */
+  /** The wake's line (template over count, first.<field>, last.<field>, name, and the newest push's body.<path> and headers.<name>). */
   summary: string;
 }
 

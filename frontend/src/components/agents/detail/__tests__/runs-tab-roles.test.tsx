@@ -119,9 +119,50 @@ describe('an autonomous run with several models', () => {
     expect(screen.getByTestId('run-step-3')).toHaveTextContent('Picked candidate 2 of 3')
     const handed = screen.getByTestId('run-step-4')
     expect(handed).toHaveTextContent('Critic')
-    expect(handed).toHaveTextContent('Handed work to teammate_1 — Two sources disagree on the date.')
+    // The name set on the page, never the role's key.
+    expect(handed).toHaveTextContent('Handed work to Critic — Two sources disagree on the date.')
+    expect(handed).not.toHaveTextContent('teammate_1')
     // Summarised steps do not repeat themselves as raw JSON.
     expect(handed).not.toHaveTextContent('Out:')
+  })
+
+  it('names teammates as set on the page and shows what the lead sent and what came back, folded', () => {
+    const answer = `No injection found.\n${'The query builder escapes every value. '.repeat(20)}\nLast line of the review.`
+    openRun(
+      run({
+        status: 'completed',
+        metadata: {
+          strategy: 'single',
+          roleCosts: {
+            main: { name: 'Lead', purpose: 'main', cost: 0.01, tokens: 100, calls: 2 },
+            teammate_1: { name: 'Security reviewer (DeepSeek)', purpose: 'teammate', kind: 'model', cost: 0.002, tokens: 50, calls: 1 },
+          },
+        },
+        steps: [
+          {
+            type: 'teammate_call',
+            timestamp: '2026-09-24T10:00:01Z',
+            role: role('teammate_1', 'Security reviewer (DeepSeek)', 'teammate'),
+            input: { teammate: 'teammate_1', teammateName: 'Security reviewer (DeepSeek)', request: 'Review PR #1478 for SQL injection.' },
+            output: { preview: answer.slice(0, 200), answer },
+          },
+          // A step recorded before calls carried their label: the run's cost lines name the teammate.
+          { type: 'llm_call', timestamp: '2026-09-24T10:00:02Z', role: role('main', 'Lead', 'main'), output: { toolCalls: [{ name: 'ask_teammate_1', hasResult: true }] } },
+          { type: 'llm_call', timestamp: '2026-09-24T10:00:03Z', role: role('main', 'Lead', 'main'), output: { toolCalls: [{ name: 'ask_teammate_1', label: 'Security reviewer (DeepSeek)', hasResult: true }] } },
+        ],
+      }),
+    )
+    const handed = screen.getByTestId('run-step-0')
+    expect(handed).toHaveTextContent('Handed work to Security reviewer (DeepSeek)')
+    expect(screen.getByTestId('run-step-0-teammate-request')).toHaveTextContent('Review PR #1478 for SQL injection.')
+    const shown = screen.getByTestId('run-step-0-teammate-answer')
+    expect(shown).toHaveTextContent('Last line of the review.')
+    fireEvent.click(within(shown).getByRole('button', { name: 'Show all' }))
+    expect(within(shown).getByRole('button', { name: 'Show less' })).toBeInTheDocument()
+    expect(screen.getByTestId('run-step-1')).toHaveTextContent('Called Security reviewer (DeepSeek)')
+    expect(screen.getByTestId('run-step-2')).toHaveTextContent('Called Security reviewer (DeepSeek)')
+    expect(screen.getByTestId('run-step-1')).not.toHaveTextContent('Called ask_teammate_1')
+    expect(within(screen.getByTestId('role-costs')).getByTestId('role-cost-teammate_1')).toHaveTextContent('Security reviewer (DeepSeek)')
   })
 
   it('stamps the checker on its verify step too', () => {

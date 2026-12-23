@@ -153,9 +153,11 @@ describe('RunLimitsSection', () => {
     expect(screen.getByText(/own retry count still wins/)).toBeInTheDocument()
   })
 
-  it('says an agent can only tighten, never raise', () => {
+  it('says a cap may go above the default, but never past the organization or deployment limit', () => {
     renderSection()
-    expect(screen.getByText(/only tighten/)).toBeInTheDocument()
+    expect(screen.getByTestId('run-limits-help')).toHaveTextContent(/may be higher or lower than the default; it never goes past your organization's limit or your deployment's/)
+    expect(screen.getByTestId('run-limit-cost-help')).toHaveTextContent(/above the default \$1, up to your organization's and your deployment's limit/)
+    expect(screen.queryByText(/never raise/)).toBeNull()
   })
 
   it('keeps its fields behind the shared Disclosure, not a hand-rolled toggle', () => {

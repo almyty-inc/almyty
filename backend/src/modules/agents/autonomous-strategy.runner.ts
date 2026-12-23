@@ -208,6 +208,21 @@ export function answeredBy(
   };
 }
 
+/** Characters of a teammate's request and of its answer a step keeps (the run view shows them folded). */
+export const TEAMMATE_TEXT_CHARS = 32 * 1024;
+
+/** A request or answer as a step keeps it: whole up to TEAMMATE_TEXT_CHARS, then cut with a note of how much. */
+export function keptText(text: string | null | undefined, max = TEAMMATE_TEXT_CHARS): string {
+  const s = String(text ?? '');
+  return s.length > max ? `${s.slice(0, max)}\n… (${s.length - max} more characters not kept)` : s;
+}
+
+/** The name a person gave the teammate a tool call asks, for the step and the events (`ask_teammate_1` is the tool's id). */
+export function teammateLabel(teammates: ReadonlyMap<string, Pick<TeamRole, 'name'>>, toolName: string): { label?: string } {
+  const name = teammates.get(toolName)?.name?.trim();
+  return name ? { label: name } : {};
+}
+
 /**
  * Which model gave a one-checker verdict, for the verify step it is
  * recorded on: a check is a step a role answered, and the step says which
@@ -600,10 +615,10 @@ export class AutonomousStrategyRunner {
         run,
         teammate,
         'teammate_call',
-        { preview: child.output.substring(0, 200), status: child.status, ...childModels(child), ...(child.error ? { error: child.error } : {}) },
+        { preview: child.output.substring(0, 200), answer: keptText(child.output), status: child.status, ...childModels(child), ...(child.error ? { error: child.error } : {}) },
         null,
         spentBy(child),
-        { teammate: teammate.key, childRunId: child.childRunId },
+        { teammate: teammate.key, teammateName: teammate.name, request: keptText(input), childRunId: child.childRunId },
       );
       return child.status === 'completed' ? { result: child.output } : { error: child.error ?? `${teammate.name} did not finish (${child.status})` };
     }
@@ -618,7 +633,15 @@ export class AutonomousStrategyRunner {
         { role: 'user' as any, content: input },
       ],
     });
-    this.record(run, teammate, 'teammate_call', { preview: answer.content.substring(0, 200), ...(answer.error ? { error: answer.error } : {}) }, answer, undefined, { teammate: teammate.key });
+    this.record(
+      run,
+      teammate,
+      'teammate_call',
+      { preview: answer.content.substring(0, 200), answer: keptText(answer.content), ...(answer.error ? { error: answer.error } : {}) },
+      answer,
+      undefined,
+      { teammate: teammate.key, teammateName: teammate.name, request: keptText(input) },
+    );
     return answer.error ? { error: `${teammate.name} could not answer: ${answer.error}` } : { result: answer.content };
   }
 

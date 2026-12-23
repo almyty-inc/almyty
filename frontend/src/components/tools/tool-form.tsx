@@ -44,6 +44,7 @@ import { apisApi, toolsApi } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { ApiType } from '@/types'
 import type { SdkMap } from '@/types'
+import { AllToolsAgentsNotice } from '@/components/apis/all-tools-agents-notice'
 
 import { createToolSchema, type CreateToolForm } from './schema'
 import {
@@ -388,6 +389,7 @@ export function ToolForm() {
               </Select>
             </Field>
           )}
+          {linkedApi && <AllToolsAgentsNotice apiId={selectedApiId} />}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field id="http-method" label="Method">
@@ -875,6 +877,7 @@ export function ToolForm() {
             </Select>
           </Field>
 
+          <AllToolsAgentsNotice apiId={sdkApiId} />
           {sdkApiId && sdkMapsLoading && (
             <div className="py-4 text-center text-sm text-muted-foreground">Loading SDK maps...</div>
           )}
