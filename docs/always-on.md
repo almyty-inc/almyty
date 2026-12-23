@@ -387,7 +387,7 @@ checks, ignore, count) -> first push of a window queues `push-wake-changes`
 after `debounceSeconds` -> `processPushes` reads what changed once from the
 subscription's cursor, as the longest-standing member that is on -> one
 `AlwaysOnService.pushEvent` per member agent that is on -> `wake(..., 'push',
-...)`, deduped per agent. The `push-wake-renew` repeatable job (every
+...)`, deduped per agent. What the window's verified pushes carried (the last three, the body as JSON and the headers naming the event, never a signature header; `push-wake-body.ts`) rides on the wake as `payload.received`, compacted to 12 KB, and the run reads it inside a `<push-payload>` block marked as data from outside; the wake line can quote the newest push (`{{body.pull_request.number}}`, `{{headers.x-github-event}}`). The `push-wake-renew` repeatable job (every
 `PUSH_WAKE_RENEW_SWEEP_MINUTES`) subscribes again whatever is due. Leaving
 (remove, or deleting the agent: `AgentsService.deleteAgent`) stops the
 subscription only when its last member leaves. Field reference: the docs
