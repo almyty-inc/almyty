@@ -34,7 +34,8 @@ describe('a change set awaiting approval', () => {
     expect(isChangeSet({ payload: { tool: 'issue_refund' } })).toBe(false)
     expect(decisionMessage(row, 'approve')).toMatch(/^All 2 changes run, in this order/)
     expect(decisionMessage(row, 'reject')).toMatch(/None of the changes run/)
-    expect(decisionMessage({ payload: null }, 'reject')).toMatch(/cancelled for good/)
+    expect(decisionMessage({ payload: null }, 'reject')).toMatch(/carries on without it/)
+    expect(decisionMessage({ payload: null }, 'reject_stop')).toMatch(/cancelled for good/)
   })
 
   it('keeps an argument line short', () => {

@@ -9,7 +9,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Check, X, Clock, AlertCircle, Bot, ShieldCheck } from 'lucide-react'
+import { Check, X, Clock, AlertCircle, Bot, ShieldCheck, OctagonX } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -65,8 +65,12 @@ export function isUnknownOutcome(row: Pick<ApprovalRequest, 'payload'>): boolean
   return row.payload?.kind === 'unknown_outcome'
 }
 
+/** Approve, reject (the agent is told and carries on), or reject and stop the run that waits on it. */
+export type DecisionIntent = 'approve' | 'reject' | 'reject_stop'
+
 /** What a decision does, in one sentence, before a person confirms it. */
-export function decisionMessage(row: Pick<ApprovalRequest, 'payload'>, intent: 'approve' | 'reject'): string {
+export function decisionMessage(row: Pick<ApprovalRequest, 'payload'>, intent: DecisionIntent): string {
+  if (intent === 'reject_stop') return 'The action does not run and the run is cancelled for good; it cannot be resumed.'
   if (isChangeSet(row)) {
     const n = (row.payload!.changeSet as unknown[]).length
     return intent === 'approve'
@@ -80,7 +84,13 @@ export function decisionMessage(row: Pick<ApprovalRequest, 'payload'>, intent: '
   }
   return intent === 'approve'
     ? 'The run resumes where it paused, with this approval as the answer to its request.'
-    : 'The run is cancelled for good; it cannot be resumed.'
+    : 'The action does not run. The agent is told you rejected it, with your note, and carries on without it.'
+}
+
+/** The toast after a rejection: what happened to the run. */
+export function rejectedToast(row: Pick<ApprovalRequest, 'runId'>, stopRun: boolean): string {
+  if (!row.runId) return 'The call does not run.'
+  return stopRun ? 'The run was stopped.' : 'The agent carries on without it.'
 }
 
 /**
@@ -141,7 +151,7 @@ interface ApprovalInspectorProps {
 export function ApprovalInspector({ row, compact = false, className }: ApprovalInspectorProps) {
   const queryClient = useQueryClient()
   const { success, error: errNotif } = useNotifications()
-  const [intent, setIntent] = useState<'approve' | 'reject' | null>(null)
+  const [intent, setIntent] = useState<DecisionIntent | null>(null)
   const [decisionReason, setDecisionReason] = useState('')
   // A written note asks before a navigation throws it away. Cancel and a
   // recorded decision both clear it, so neither asks.
@@ -162,9 +172,9 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
     onError: (err: any) => errNotif('Approve failed', getApiErrorMessage(err, 'Unknown')),
   })
   const rejectMutation = useMutation({
-    mutationFn: ({ id, reason }: { id: string; reason?: string }) => approvalsApi.reject(id, reason),
-    onSuccess: () => {
-      success('Rejected', 'The agent run was cancelled.')
+    mutationFn: ({ id, reason, stopRun }: { id: string; reason?: string; stopRun?: boolean }) => approvalsApi.reject(id, reason, stopRun),
+    onSuccess: (_data, vars) => {
+      success('Rejected', rejectedToast(row, !!vars.stopRun))
       decided()
     },
     onError: (err: any) => errNotif('Reject failed', getApiErrorMessage(err, 'Unknown')),
@@ -287,12 +297,12 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
       {intent ? (
         <Form
           className="mt-5 space-y-3 rounded-lg border bg-surround p-4 text-sm text-foreground"
-          aria-label={intent === 'approve' ? 'Approve this action' : 'Reject this action'}
+          aria-label={intent === 'approve' ? 'Approve this action' : intent === 'reject_stop' ? 'Reject this action and stop the run' : 'Reject this action'}
           onSubmit={(e) => {
             e.preventDefault()
             const args = { id: row.id, reason: decisionReason.trim() || undefined }
             if (intent === 'approve') approveMutation.mutate(args)
-            else rejectMutation.mutate(args)
+            else rejectMutation.mutate({ ...args, stopRun: intent === 'reject_stop' })
           }}
         >
           <p className="flex items-start gap-2">
@@ -303,18 +313,18 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
             )}
             {decisionMessage(row, intent)}
           </p>
-          <Field id={`decision-reason-${row.id}`} label="Note (optional)" hint="Saved with the decision.">
+          <Field id={`decision-reason-${row.id}`} label="Note (optional)" hint={intent === 'reject' && row.runId ? 'Saved with the decision, and the agent reads it.' : 'Saved with the decision.'}>
             <Textarea
               rows={2}
               autoFocus
               value={decisionReason}
               onChange={(e) => setDecisionReason(e.target.value)}
-              placeholder={intent === 'approve' ? 'Why this is OK to proceed' : 'Why this should not proceed'}
+              placeholder={intent === 'approve' ? 'Why this is OK to proceed' : intent === 'reject' && row.runId ? 'What the agent should do instead' : 'Why this should not proceed'}
             />
           </Field>
           <InlineFormActions
             onCancel={() => { setIntent(null); setDecisionReason('') }}
-            submitLabel={intent === 'approve' ? 'Approve' : 'Reject'}
+            submitLabel={intent === 'approve' ? 'Approve' : intent === 'reject_stop' ? 'Reject and stop run' : 'Reject'}
             submitVariant={intent === 'approve' ? 'default' : 'destructive'}
             submitting={approveMutation.isPending || rejectMutation.isPending}
           />
@@ -331,6 +341,15 @@ export function ApprovalInspector({ row, compact = false, className }: ApprovalI
           >
             <X className="h-4 w-4 mr-1.5" aria-hidden="true" /> Reject
           </Button>
+          {row.runId && (
+            <Button
+              variant="outline"
+              className="flex-1 sm:flex-none text-danger"
+              onClick={() => { setIntent('reject_stop'); setDecisionReason('') }}
+            >
+              <OctagonX className="h-4 w-4 mr-1.5" aria-hidden="true" /> Reject and stop run
+            </Button>
+          )}
         </div>
       )}
       </div>

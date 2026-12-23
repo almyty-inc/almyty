@@ -71,25 +71,70 @@ describe('request_approval: the decision reaches the model', () => {
     expect(runs.row('run-1')!.headSeq).toBe(4);
   });
 
-  it('records a rejection on the call too, so the conversation knows', async () => {
+  it('a rejection goes back to the agent with who and their note, and the run carries on', async () => {
+    // Run 16cf7e67 was cancelled outright by a rejection whose note said
+    // what to do instead. A rejection is the call's result; the run resumes.
     const messages = fakeRepository<Message>({ make: () => new Message(), seed: [placeholder()], idPrefix: 'm' });
     const { svc, runs, events } = runtimeWith(messages, { id: 'run-1', conversationId: 'conv-1', status: AgentRunStatus.WAITING_APPROVAL });
 
     await svc.handleApprovalDecided({
-      id: 'a1', runId: 'run-1', status: 'rejected', decidedBy: 'u-ana', decisionReason: 'Too large', toolCallId: 'tc-1', payload: null,
+      id: 'a1', runId: 'run-1', status: 'rejected', decidedBy: 'u-ana', decisionReason: 'Leave #26 to its own team', toolCallId: 'tc-1', payload: null,
+    });
+
+    const [result] = await messages.find({ where: { toolCallId: 'tc-1' } });
+    const told = JSON.parse(result.content as string);
+    expect(told).toMatchObject({ approved: false, status: 'rejected', decided_by: 'Ana Lind', decision_reason: 'Leave #26 to its own team' });
+    expect(told.message).toMatch(/^Rejected by Ana Lind: Leave #26 to its own team\. This action was not done\./);
+    expect((await runs.findOne({ where: { id: 'run-1' } }))!.status).toBe(AgentRunStatus.RUNNING);
+    expect(svc.runtimeQueue.add).toHaveBeenCalledTimes(1);
+    expect(svc.events.emitEvent).toHaveBeenCalledWith('run-1', 'approval.decided', { status: 'rejected', resumed: true });
+    expect(svc.events.emitEvent).not.toHaveBeenCalledWith('run-1', 'run.cancelled', expect.anything());
+    const log = events.rows('run-1');
+    expect(log.find((e) => e.type === 'approval_decided')!.payload).toMatchObject({ approvalId: 'a1', kind: 'run', status: 'rejected', decisionReason: 'Leave #26 to its own team' });
+  });
+
+  it('"Reject and stop run" records the rejection and cancels the run', async () => {
+    const messages = fakeRepository<Message>({ make: () => new Message(), seed: [placeholder()], idPrefix: 'm' });
+    const { svc, runs, events } = runtimeWith(messages, { id: 'run-1', conversationId: 'conv-1', organizationId: 'org-1', status: AgentRunStatus.WAITING_APPROVAL });
+    svc.approvals = { closeForRun: jest.fn(async () => undefined) };
+
+    await svc.handleApprovalDecided({
+      id: 'a1', runId: 'run-1', status: 'rejected', decidedBy: 'u-ana', decisionReason: 'Too large', toolCallId: 'tc-1', payload: { _stopRun: true },
     });
 
     const [result] = await messages.find({ where: { toolCallId: 'tc-1' } });
     expect(JSON.parse(result.content as string)).toMatchObject({ approved: false, decided_by: 'Ana Lind', decision_reason: 'Too large' });
     expect((await runs.findOne({ where: { id: 'run-1' } }))!.status).toBe(AgentRunStatus.CANCELLED);
     const log = events.rows('run-1');
-    expect(log.find((e) => e.type === 'approval_decided')!.payload).toMatchObject({ approvalId: 'a1', kind: 'run', status: 'rejected', decisionReason: 'Too large' });
+    expect(log.find((e) => e.type === 'approval_decided')!.payload).toMatchObject({ approvalId: 'a1', kind: 'run', status: 'rejected', stopRun: true });
     expect(log.find((e) => e.type === 'step_committed')!.payload).toMatchObject({ status: AgentRunStatus.CANCELLED, error: 'approval rejected: Too large' });
+    // Anything else the run waited on is closed with it.
+    expect(svc.approvals.closeForRun).toHaveBeenCalledWith('run-1', 'org-1', 'u-ana');
     // The run's live stream ends with why, so a waiting web chat visitor is told.
     expect(svc.events.emitEvent).toHaveBeenCalledWith('run-1', 'run.cancelled', {
       error: 'approval rejected: Too large',
       reasonCode: 'APPROVAL_REJECTED',
     });
+    expect(svc.runtimeQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('a rejected held tool call resumes the run, so the step tells the model and does not make the call', async () => {
+    const messages = fakeRepository<Message>({ make: () => new Message(), seed: [], idPrefix: 'm' });
+    const { svc, runs } = runtimeWith(messages, { id: 'run-1', conversationId: 'conv-1', status: AgentRunStatus.WAITING_APPROVAL });
+
+    await svc.handleApprovalDecided({
+      runId: 'run-1', status: 'rejected', decidedBy: 'u-ana', decisionReason: 'Not this PR', toolCallId: 'tc-1',
+      payload: { tool: 'Create a review', parameters: { pull_number: 19 }, _gate: { kind: 'tool_call', toolId: 't-1' } },
+    });
+
+    // No decision written here: the step that resumes writes the call's one result.
+    expect(await messages.find({ where: { toolCallId: 'tc-1' } })).toEqual([]);
+    expect((await runs.findOne({ where: { id: 'run-1' } }))!.status).toBe(AgentRunStatus.RUNNING);
+  });
+
+  it('the resumed step answers a rejected held call with the rejection instead of making it', () => {
+    const source = readFileSync(join(__dirname, '..', 'agent-step-processor.ts'), 'utf8');
+    expect(source).toMatch(/decided\.status === 'rejected' \|\| decided\.status === 'expired'\)\) \{\s*await this\.tellHeldCallRefused\(run, call, decided\);\s*return;/);
   });
 
   it('an expired approval ends the live stream as expired', async () => {

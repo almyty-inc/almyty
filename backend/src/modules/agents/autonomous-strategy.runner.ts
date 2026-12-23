@@ -257,6 +257,14 @@ export function checkTokens(panel: Pick<VerifyPanelResult, 'inputTokens' | 'outp
  * its own.
  */
 export const ANSWER_CHECK_ROLE: RoleStamp = { key: 'answer_check', name: 'Answer check', purpose: 'checker', kind: 'model' };
+/**
+ * What folding a long conversation into a summary costs (context compaction,
+ * agent-context-compactor.helper.ts), a line of its own in "Cost by role".
+ * It was added to the run's total and to no line, so the lines summed to half
+ * the header on a standing thread that compacts every step (run bb646519:
+ * $0.89 of $1.82).
+ */
+export const CONTEXT_SUMMARY_ROLE: RoleStamp = { key: 'context_summary', name: 'Context summaries', purpose: 'summariser', kind: 'model' };
 
 /** The request a model role makes: the base request on the role's model and sampling. */
 export function requestFor(role: ModelRoleCall, base: ChatRequest): ChatRequest {

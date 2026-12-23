@@ -2,7 +2,7 @@
  * A run that waits for a person in Approvals: a workflow Code step whose
  * changes need approving, or an autonomous run that asked. Not a failure,
  * so it is said in amber, in plain words, with the way to Approvals.
- * The run carries on (or ends, if they reject) once somebody decides.
+ * The run carries on once somebody decides (a rejection is handed to the agent), or ends if they reject and stop it.
  */
 import { Link } from 'react-router-dom'
 import { Clock } from 'lucide-react'

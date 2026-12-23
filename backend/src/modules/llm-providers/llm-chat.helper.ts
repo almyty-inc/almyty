@@ -26,7 +26,8 @@ import { ExecutionAccessService, type ExecutionPrincipal, asPrincipal } from '..
 import { resolveTimeZone, withCurrentTime } from '../../common/utils/current-time';
 import { getRequestContext } from '../../common/request-context';
 import { OrganizationTimeZoneService } from './organization-time-zone.service';
-import { Charge, chargeCosts, usdPart } from '../../common/money';
+import { Charge, Costs, chargeCosts, usdPart } from '../../common/money';
+import { AbortedModelCallError, isAbort, roughTokens } from './aborted-call';
 
 @Injectable()
 export class LlmChatHelper {
@@ -355,6 +356,17 @@ export class LlmChatHelper {
 
     const startTime = Date.now();
 
+    // What has streamed so far, so a call its run's cancel aborts records
+    // what it cost as far as it got (aborted-call.ts).
+    const streamed = { chars: 0, started: false };
+    const forward = onChunk;
+    onChunk = (chunk: StreamChunk) => {
+      if (chunk.content) streamed.chars += chunk.content.length;
+      if (chunk.toolCalls?.length) streamed.chars += JSON.stringify(chunk.toolCalls).length;
+      if (chunk.content || chunk.toolCalls?.length) streamed.started = true;
+      forward(chunk);
+    };
+
     const originalRequest = request;
     // The provider the stream went to, for a refusal of its output limit (below).
     let wireProvider: LlmProvider | undefined;
@@ -600,6 +612,24 @@ export class LlmChatHelper {
         ...(routing ? { routing } : {}),
       };
     } catch (error) {
+      // Its run was cancelled (the signal fired): not a provider failure, so
+      // nothing is marked on the provider. The call costs what it got to: the
+      // prompt and what streamed once the vendor had started answering,
+      // nothing before (aborted-call.ts).
+      if (isAbort(error, request.signal)) {
+        let spent = { cost: 0, costs: {} as Costs, tokens: 0, inputTokens: 0, outputTokens: 0 };
+        if (streamed.started && wireProvider) {
+          const inputTokens = roughTokens(request.messages);
+          const outputTokens = Math.ceil(streamed.chars / 4);
+          try {
+            const charge = priceWith(this.modelsHelper, wireProvider, inputTokens, outputTokens, request.model);
+            spent = { cost: usdPart(charge), costs: chargeCosts(charge), tokens: inputTokens + outputTokens, inputTokens, outputTokens };
+          } catch {
+            spent = { ...spent, tokens: inputTokens + outputTokens, inputTokens, outputTokens };
+          }
+        }
+        throw new AbortedModelCallError(spent);
+      }
       // A vendor that refuses the output limit says what it allows
       // ("max_tokens is too large: 1048576. This model supports at most
       // 262144 completion tokens", Mistral code 3058). Nothing has gone
