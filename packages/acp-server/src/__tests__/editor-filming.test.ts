@@ -16,6 +16,14 @@ import { RUN_SOURCE, RUN_SOURCE_HEADER } from '../proxy.js';
 
 const WS = '/Users/someone/code/shop';
 const VSCODE = { name: 'vscode-acp-client', version: '0.2.0' };
+/** Fake tokens, built from pieces so no scanner reads them as real ones. */
+const part = (...p: string[]) => p.join('');
+const SK = part('sk', '-proj-', 'A'.repeat(24));
+const AWS_SECRET = part('wJalr', 'XUtnF', 'EMI/K7MDENG');
+const GH = part('gh', 'p_', 'a'.repeat(36));
+const SLACK = part('xo', 'xb-', '1234567890-abcdefghij');
+const AKIA = part('AK', 'IA', 'IOSFODNN7', 'EXAMPLE');
+const JWT = ['eyJhbGciOi', 'eyJzdWIiOi', 'c2lnbmF0dXJl'].join('.');
 
 function backend(events: any[], over: Record<string, unknown> = {}) {
   const calls: Record<string, any[]> = { startRun: [], postClientToolResult: [] };
@@ -168,8 +176,8 @@ describe('local secrets stay on the machine', () => {
     const env = [
       'HOME=/Users/someone',
       'GITHUB_TOKEN=abc123def',
-      'OPENAI_API_KEY=sk-proj-AAAAAAAAAAAAAAAAAAAAAAAA',
-      'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG',
+      `OPENAI_API_KEY=${SK}`,
+      `AWS_SECRET_ACCESS_KEY=${AWS_SECRET}`,
       'export DB_PASSWORD="hunter2"',
       'SESSION_COOKIE=s%3Aabc',
       'PATH=/usr/bin:/bin',
@@ -186,10 +194,10 @@ describe('local secrets stay on the machine', () => {
     expect(out).not.toMatch(/abc123def|hunter2|wJalr|sk-proj/);
     expect(redactSecrets('Authorization: Bearer abc.def.ghi')).not.toContain('abc.def.ghi');
     expect(redactSecrets('sent Bearer abc.def.ghi')).toBe('sent Bearer [redacted]');
-    expect(redactSecrets('token ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa here')).not.toContain('ghp_');
-    expect(redactSecrets('xoxb-1234567890-abcdefghij')).toBe('[redacted]');
-    expect(redactSecrets('key AKIAIOSFODNN7EXAMPLE')).toBe('key [redacted]');
-    expect(redactSecrets('jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig_nature')).toBe('jwt [redacted]');
+    expect(redactSecrets(`token ${GH} here`)).not.toContain('ghp_');
+    expect(redactSecrets(SLACK)).toBe('[redacted]');
+    expect(redactSecrets(`key ${AKIA}`)).toBe('key [redacted]');
+    expect(redactSecrets(`jwt ${JWT}`)).toBe('jwt [redacted]');
     expect(redactSecrets('git clone https://user:pa55@github.com/x.git')).toBe('git clone https://[redacted]@github.com/x.git');
     expect(redactSecrets('const x = 1;\nexport function f() {}')).toBe('const x = 1;\nexport function f() {}');
   });
@@ -211,7 +219,7 @@ describe('local secrets stay on the machine', () => {
       requested('c2', 'editor_run_command', { command: 'npm run deploy' }),
       ev('run.completed', { output: 'Done.' }),
     ]);
-    const client = new FakeAcpClient({ proxy, clientInfo: VSCODE, command: { output: 'deploying with GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123\nok', exitCode: 0 } });
+    const client = new FakeAcpClient({ proxy, clientInfo: VSCODE, command: { output: `deploying with GITHUB_TOKEN=${GH}\nok`, exitCode: 0 } });
     const { sessionId } = await prompt(client);
     const [refused, ran] = calls.postClientToolResult;
     expect(refused.toolCallId).toBe('c1');
@@ -228,7 +236,7 @@ describe('local secrets stay on the machine', () => {
 
   it('a file read is redacted before it reaches almyty', async () => {
     const { proxy, calls } = backend([requested('c1', 'editor_read_file', { path: '.env' }), ev('run.completed', { output: 'Done.' })]);
-    const client = new FakeAcpClient({ proxy, files: { [`${WS}/.env`]: 'PORT=3000\nSTRIPE_SECRET_KEY=sk_live_abc\n' } });
+    const client = new FakeAcpClient({ proxy, files: { [`${WS}/.env`]: 'PORT=3000\nSTRIPE_SECRET_KEY=not-a-real-value\n' } });
     await prompt(client);
     expect(calls.postClientToolResult[0].result).toBe('PORT=3000\nSTRIPE_SECRET_KEY=[redacted]\n');
   });

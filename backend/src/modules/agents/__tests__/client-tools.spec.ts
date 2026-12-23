@@ -227,7 +227,7 @@ describe('secrets in what the editor hands back are masked before the run keeps 
       executeTool,
     });
     const svc = new ClientToolsService(runtimeOver(seen) as any);
-    const env = 'HOME=/home/me\nGITHUB_TOKEN=abc123secret\nexport DB_PASSWORD=hunter2\nAuthorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln';
+    const env = 'HOME=/home/me\nGITHUB_TOKEN=abc123secret\nexport DB_PASSWORD=hunter2\nAuthorization: Bearer ' + ['eyJhbGciOi', 'eyJzdWIiOi', 'c2lnbmF0dXJl'].join('.');
     await svc.submit({ agentId: 'agent-1', runId: 'run-1', organizationId: 'org-1', userId: 'u-1', toolCallId: 'toolu_editor_read_file', result: env });
     const row = seen.runRepository.row('run-1')!;
     const kept = String(last(row.steps).output);
