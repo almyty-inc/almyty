@@ -184,6 +184,7 @@ export function reduceStreamEvent(prev: StreamState, event: StreamEvent): Stream
 
     case 'tool.result': {
       const tool = str(d.tool) ?? 'tool';
+      const who = childRole(d.child);
       // The hosted machine is still starting, or another run is using the
       // workspace: the call did not fail, the run sleeps and makes it again.
       // A status, said once, not a red "failed" line per call.

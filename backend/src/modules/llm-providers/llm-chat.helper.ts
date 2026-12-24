@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, BadRequestException, Inject, Optional, forwardRef } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Inject, Optional, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -686,7 +686,7 @@ export class LlmChatHelper {
       // An account out of credits: the provider is marked unhealthy with the
       // reason, its models leave the lists, and the run fails saying so
       // (agent runs stream, so this path must do what callWithRetries does).
-      const noCredits = wireProvider ? this.runner.outOfCreditsFrom(wireProvider, error) : null;
+      const noCredits = wireProvider ? (this.runner.outOfCreditsFrom?.(wireProvider, error) ?? null) : null;
       if (noCredits) throw noCredits;
       throw error;
     }
