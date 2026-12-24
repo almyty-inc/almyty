@@ -190,6 +190,12 @@ describe('step sentences', () => {
     expect(modelCallReply(call({}, { status: 'waiting_input', question: 'Which city?' }))).toBe('Asked: Which city?')
     expect(modelCallReply(call({}, { status: 'waiting_approval', heldToolCalls: [{ tool: 'send_email' }] }))).toBe('Waiting for approval of send_email')
     expect(modelCallReply(call({}, { model: 'x' }))).toBeNull()
+    // A hosted workspace another run is using is not "starting".
+    expect(modelCallReply(call({}, { status: 'sleeping', reason: 'Waiting for the workspace (another run is using it)', waitingFor: 'workspace' }))).toBe(
+      'Waiting for the workspace (another run is using it)',
+    )
+    expect(modelCallReply(call({}, { status: 'sleeping', reason: 'the hosted workspace is starting', waitingFor: 'machine' }))).toBe('Waiting: the hosted workspace is starting')
+    expect(modelCallReply(call({}, { status: 'waiting_for_workspace' }))).toBe('Waiting for the workspace (another run is using it)')
   })
 
   it('reads a tool call and an output', () => {
