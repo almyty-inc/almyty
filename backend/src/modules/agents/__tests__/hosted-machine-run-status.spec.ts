@@ -92,6 +92,35 @@ describe('a run on a hosted machine that is waking or failed', () => {
     expect(sleeps).toHaveLength(8);
   });
 
+  it('records a workspace another run is using as waiting for the workspace, not as starting', async () => {
+    // Benchmark on staging, 2026-12-23: a run queued behind another run's
+    // lease read "sleeping: the hosted workspace is starting" for 30 minutes.
+    const busy = () => ({
+      ...waking(),
+      error: 'workspace_busy: Another job is working in this workspace; this one runs after it.',
+      metadata: { runnerErrorCode: 'workspace_busy', retryAfterMs: 15_000, retryable: true },
+    });
+    const executeTool = jest.fn().mockResolvedValueOnce(busy()).mockResolvedValueOnce(busy()).mockResolvedValueOnce(waking()).mockResolvedValueOnce(ran());
+    const result = await start(executeTool);
+
+    const steps = () => result.runRepository.row('run-1')!.steps as any[];
+    expect(steps().find((s) => s.type === 'tool_call')?.output).toEqual({ status: 'waiting_for_workspace', reason: 'Waiting for the workspace (another run is using it)' });
+    expect(steps().find((s) => s.type === 'llm_call')?.output).toMatchObject({ status: 'sleeping', reason: 'Waiting for the workspace (another run is using it)', waitingFor: 'workspace' });
+    expect(result.run.workingMemory.wakingToolCalls).toEqual([expect.objectContaining({ busy: true })]);
+
+    // Still busy on the retry: one entry, tried twice. Then the workspace is free but starting: a new, honest entry.
+    await result.drive();
+    await result.drive();
+    const sleepsOnTheList = steps().filter((s) => s.output?.status === 'sleeping' && s.output?.machine === true);
+    expect(sleepsOnTheList.map((s) => [s.output.reason, s.output.tries])).toEqual([
+      ['Waiting for the workspace (another run is using it)', 1],
+      ['the hosted workspace is starting', 1],
+    ]);
+    await result.drive();
+    expect(result.runRepository.row('run-1')!.status).toBe(AgentRunStatus.COMPLETED);
+    expect(JSON.stringify(steps())).not.toMatch(/"reason":"the hosted workspace is starting","waitingFor":"workspace"/);
+  });
+
   it('fails the run, naming the machine problem, when the machine does not come up', async () => {
     const executeTool = jest.fn().mockResolvedValueOnce(waking()).mockResolvedValueOnce(failed());
     const result = await start(executeTool);

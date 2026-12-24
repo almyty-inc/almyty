@@ -42,6 +42,6 @@ describe('the machine on a run step', () => {
     const processor = readFileSync(join(__dirname, '..', 'agent-step-processor.ts'), 'utf8');
     expect(processor).toContain('...stepMachine(toolResult),');
     expect(processor).toContain('...stepMachine(result, call.wakingSince),');
-    expect(processor).toContain('wakingSince: Date.now() });');
+    expect(processor).toContain('wakingSince: Date.now(), ...(busy ? { busy } : {}) });');
   });
 });

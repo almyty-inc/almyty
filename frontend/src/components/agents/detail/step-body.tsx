@@ -115,6 +115,8 @@ export function modelCallReply(step: Step, toolLabels: Record<string, string> = 
     case 'waiting_input':
       return typeof out.question === 'string' && out.question ? `Asked: ${out.question}` : 'Waiting for an answer'
     case 'sleeping':
+      // Another run has the hosted workspace: the reason is the whole sentence.
+      if (out.waitingFor === 'workspace' && typeof out.reason === 'string' && out.reason) return out.reason
       return typeof out.reason === 'string' && out.reason ? `Waiting: ${out.reason}` : 'Waiting'
     case 'waiting_approval': {
       const held = Array.isArray(out.heldToolCalls) ? out.heldToolCalls.map((h: any) => h?.tool).filter(Boolean) : []
@@ -122,6 +124,8 @@ export function modelCallReply(step: Step, toolLabels: Record<string, string> = 
     }
     case 'waiting_for_machine':
       return 'Waiting for the machine to start'
+    case 'waiting_for_workspace':
+      return 'Waiting for the workspace (another run is using it)'
     case 'waiting_client_tool': {
       const calls = Array.isArray(out.clientToolCalls) ? out.clientToolCalls.map((c: any) => c?.tool).filter(Boolean) : []
       return calls.length ? `Waiting for your editor to run ${calls.join(', ')}` : 'Waiting for your editor'
@@ -183,18 +187,23 @@ export function memoryLookupSummary(step: Step): string {
 }
 
 /**
- * What a recall_memory call found, for a person. The tool answers the model
- * ("No other memories: the relevant ones are already in your context
- * (Relevant Memories)..."): that sentence is written for the model, so the
- * step says what happened instead and keeps the answer under "Raw data".
- * Null for an answer it does not know, which is shown as it is.
+ * What a recall_memory call found, for a person. When everything it found
+ * was given to the run already, the tool answers
+ * `{ memories: [], alreadyInContext: 4, note }`, the note written for the
+ * model ("No other memories: the relevant ones are already in your
+ * context..."): the step says "No new memories found (4 already in
+ * context)" and keeps the note under "Raw data". Earlier runs answered with
+ * that sentence alone, which is read the same way. Null for an answer it
+ * does not know, which is shown as it is.
  */
 export function memoryLookupResult(step: Step): string | null {
   const texts = recalledByTool(step)
   if (texts) return `Found ${pluralized(texts.length, 'memory', 'memories')}`
+  const already = obj(step.output).alreadyInContext
+  if (typeof already === 'number') return already > 0 ? `No new memories found (${already} already in context)` : 'No memories found'
   const answer = outputText(step.output)
   if (!answer) return null
-  if (/already in your context/i.test(answer)) return 'Found nothing new: the memories it found were already recalled for this run'
+  if (/already in your context/i.test(answer)) return 'No new memories found (already in context)'
   if (/^no relevant memories found/i.test(answer.trim())) return 'No memories found'
   return null
 }

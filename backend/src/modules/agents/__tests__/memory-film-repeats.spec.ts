@@ -1,4 +1,5 @@
-import { ALREADY_RECALLED, AgentMemoryKeeper, RECALL_NOTE, recallBlock, withoutRecall } from '../agent-memory.keeper';
+import { ALREADY_RECALLED, AgentMemoryKeeper, RECALL_NOTE, alreadyRecalled, factsPrompt, recallBlock, withoutRecall } from '../agent-memory.keeper';
+import { PLAIN_SAVE_RULE, storeMemoryDescription } from '../agent-runtime-builders';
 import { sameMemory } from '../../memory/canonical/memory-dedupe.helper';
 
 /**
@@ -59,7 +60,8 @@ describe('recall_memory after the run recalled at its start', () => {
     const r = run();
     await k.recallAtStart(agent, r, async () => '');
     const again = await k.recall(agent, r, { query: 'pottery shop next step' });
-    expect(again.result).toBe(ALREADY_RECALLED);
+    expect(again.result).toEqual(alreadyRecalled(2));
+    expect(JSON.stringify(again.result)).toContain('already in your context');
   });
 
   it('returns only memories the run was not given yet, as plain lines, and not twice', async () => {
@@ -71,7 +73,35 @@ describe('recall_memory after the run recalled at its start', () => {
 
     const first = await k.recall(agent, r, { query: 'clay' });
     expect(first.result).toBe('- Clay comes from Brandt Supplies.');
-    expect(await k.recall(agent, r, { query: 'clay supplier' })).toEqual({ result: ALREADY_RECALLED });
+    expect(await k.recall(agent, r, { query: 'clay supplier' })).toEqual({ result: alreadyRecalled(2) });
+  });
+
+  it('answers with data the run view can count, the note for the model kept apart from it', async () => {
+    const { memoryAccounts } = account(['Lisbon trip: 9 January 2027.', 'Hotel: Alfama.', 'Flight TP123.', 'Purpose: conference.']);
+    const k = keeperWith(memoryAccounts, []);
+    const r = run();
+    await k.recallAtStart(agent, r, async () => '');
+    const again = await k.recall(agent, r, { query: 'Lisbon trip January 2027 details' });
+    expect(again.result).toEqual({ memories: [], alreadyInContext: 4, note: ALREADY_RECALLED });
+  });
+});
+
+describe('how a fact is worded when saved', () => {
+  it('tells the facts call to state facts plainly, dates resolved against today, no narration or hedging', () => {
+    const prompt = factsPrompt([], [], new Date('2026-12-23T10:00:00Z'));
+    expect(prompt).toContain('Today is 2026-12-23.');
+    expect(prompt).toContain('The user flies to Lisbon on 9 January 2027.');
+    expect(prompt).toMatch(/Resolve a relative or incomplete date .* into a full date with its year/);
+    expect(prompt).toMatch(/No narration about when or how it was said, and no hedging/);
+    expect(prompt).not.toMatch(/as the exchange gave them/);
+  });
+
+  it('gives store_memory the same rule', () => {
+    const description = storeMemoryDescription({ memoryConfig: { enabled: true, save: 'facts', neverSave: 'passwords' } } as any);
+    expect(description).toContain(PLAIN_SAVE_RULE);
+    expect(PLAIN_SAVE_RULE).toMatch(/resolved against today to a full date with its year/);
+    expect(PLAIN_SAVE_RULE).toMatch(/no narration .* and no hedging/);
+    expect(description).toMatch(/Never save: passwords\.$/);
   });
 });
 

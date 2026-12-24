@@ -19,12 +19,17 @@ import { WORKSPACE_BUSY, WORKSPACE_WAKING } from '../runner/hosted-dispatch';
  *      first after `RUN_UNKNOWN_WRITE_BACKOFF_MS` (1000) and each next one
  *      after twice as long, stopping at the first attempt with a definite
  *      outcome. Each attempt goes on the run's log (`tool_attempted`).
- *   2. The model is told plainly that an earlier attempt may already have
- *      happened, and how many attempts were made with what results.
- *   3. The run waits for a person (an approval of kind `unknown_outcome`)
- *      showing the call, its arguments with personal data hidden, and the
- *      attempts. Approved, the run carries on; rejected (or left to
- *      expire), the model is told to carry on without the action.
+ *   2. An attempt that got a definite answer (it succeeded, or the service
+ *      refused it) settles the call: the model gets that answer, told that
+ *      the cut-off attempt may have gone through too, and the run carries
+ *      on without asking anyone (settledByRetry).
+ *   3. Still unknown: the model is told plainly that an earlier attempt may
+ *      already have happened, and how many attempts were made with what
+ *      results, and the run waits for a person (an approval of kind
+ *      `unknown_outcome`) showing the call, its arguments with personal
+ *      data hidden, and the attempts. Approved, the run carries on;
+ *      rejected (or left to expire), the model is told to carry on without
+ *      the action.
  */
 
 /** Read from the environment each time, with defaults. */
@@ -200,6 +205,34 @@ export function tellModel(tool: string, attempts: WriteAttempt[], last: ToolExec
     lines.push(`What the last attempt returned: ${typeof last.data === 'string' ? last.data : JSON.stringify(last.data ?? null)}`);
   }
   lines.push('A person has been asked to check this before the run goes on. Do not make this call again yourself.');
+  return lines.join('\n');
+}
+
+/**
+ * Whether trying again settled it: the last attempt this worker made got
+ * a definite answer from the service (it succeeded, or the service refused
+ * it), so the run carries on with that answer and nobody is asked. Only an
+ * outcome still unknown after the retries -- or one a dead worker recorded
+ * whose answer this worker never saw -- waits for a person. Before, a run
+ * stopped for approval after a worker restart even when the retry had
+ * succeeded and its result was in hand.
+ */
+export function settledByRetry(attempts: WriteAttempt[], last: ToolExecutionResult | null): last is ToolExecutionResult {
+  const final = attempts[attempts.length - 1];
+  return !!last && !!final && !final.cutOff && (final.outcome === 'succeeded' || final.outcome === 'failed');
+}
+
+/** What the model reads when trying again settled the call: the answer, and that the cut-off attempt may have gone through too. */
+export function tellModelSettled(tool: string, attempts: WriteAttempt[], last: ToolExecutionResult): string {
+  const lines = [
+    `An earlier attempt at this ${tool} call was cut off when the worker running it stopped, and may already have gone through. ${attemptsInWords(attempts)}`,
+  ];
+  if (last.success) {
+    lines.push(`What the last attempt returned: ${typeof last.data === 'string' ? last.data : JSON.stringify(last.data ?? null)}`);
+  } else {
+    lines.push(`The service refused the last attempt${last.error ? `: ${last.error}` : ''}. That can mean the earlier attempt already did it.`);
+  }
+  lines.push('Do not make this call again just to be sure; if doing it twice would matter, check for a duplicate instead.');
   return lines.join('\n');
 }
 

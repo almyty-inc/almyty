@@ -8,7 +8,9 @@ import {
   decisionForModel,
   needsCareOnResume,
   reattempt,
+  settledByRetry,
   tellModel,
+  tellModelSettled,
   unknownWriteSettings,
 } from '../unknown-writes';
 import { piiFilterOn } from './pii-filter-on';
@@ -140,6 +142,22 @@ describe('unknown-writes: settings, outcomes and the retry loop', () => {
       'A person checked this and rejected it. Treat this action as not done, do not make this call again, and carry on without it. Their note: already sent',
     );
   });
+
+  it('a retry with a definite answer this worker holds settles the call; anything else waits for a person', () => {
+    const succeeded = { attempt: 1, outcome: 'succeeded' as const };
+    expect(settledByRetry([succeeded], ok({ id: 1 }) as any)).toBe(true);
+    expect(settledByRetry([{ attempt: 1, outcome: 'failed' }], http(409) as any)).toBe(true);
+    // Unknown after every retry, a call that did not run, or no answer in hand (a dead worker recorded it).
+    expect(settledByRetry([{ attempt: 1, outcome: 'unknown' }], http(503) as any)).toBe(false);
+    expect(settledByRetry([{ attempt: 1, outcome: 'not_run' }], { ...ok(null), success: false, approvalRequired: {} } as any)).toBe(false);
+    expect(settledByRetry([succeeded], null)).toBe(false);
+    expect(settledByRetry([], null)).toBe(false);
+
+    const told = tellModelSettled('notify_customer', [succeeded], ok({ messageId: 'm-9' }) as any);
+    expect(told).toContain('may already have gone through. It was tried again once: attempt 1 succeeded.');
+    expect(told).toContain('{"messageId":"m-9"}');
+    expect(told).not.toContain('A person');
+  });
 });
 
 describe('unknown-writes: a keyless write cut off mid-call, resumed', () => {
@@ -202,14 +220,67 @@ describe('unknown-writes: a keyless write cut off mid-call, resumed', () => {
   };
   const toolResultOf = (w: any, toolCallId: string) => w.messages.rows().find((m: any) => m.type === MessageType.TOOL_RESULT && m.toolCallId === toolCallId);
 
-  it('is tried again with backoff until an attempt is definite, the model is told, and the run waits for a person', async () => {
+  it('tried again until an attempt succeeds: the model gets its result and the run carries on, nobody asked', async () => {
+    // Benchmark on staging, 2026-12-23: after a worker restart runs stopped
+    // at "attempt 1 succeeded. Approve to let the agent carry on".
     const { runs, w } = await setup([callsTools([notify]), answers('Told her.')], [http(503, 'Service Unavailable'), ok({ messageId: 'm-1' })]);
+    const { worker, pause } = resumeWith(w);
+    expect(await drive(worker)).toBe('done');
+
+    // The cut-off call, then two more: the first got no clear answer, the second succeeded. Not made again after that.
+    expect(w.toolCalls.map((c) => c.toolId)).toEqual([TOOL_NOTIFY, TOOL_NOTIFY, TOOL_NOTIFY]);
+    expect(pause.mock.calls.map(([ms]) => ms)).toEqual([1000, 2000]);
+    const row = runs.row(RUN)! as AgentRun;
+    expect(row.status).toBe(AgentRunStatus.COMPLETED);
+    expect(row.output).toBe('Told her.');
+    expect(row.workingMemory.unknownOutcomeCalls).toBeUndefined();
+    expect(w.approvals.rows).toEqual([]);
+
+    // The model reads the result, and that the cut-off attempt may have gone through too.
+    expect(w.modelCalls).toHaveLength(2);
+    const seen = w.modelCalls[1].messages.find((m: any) => m.toolCallId === 'tc-n');
+    expect(seen.content).toContain('may already have gone through');
+    expect(seen.content).toContain('attempt 1 got no clear answer (HTTP 503: Service Unavailable); attempt 2 succeeded');
+    expect(seen.content).toContain('m-1');
+    expect(seen.content).not.toContain('A person has been asked');
+
+    // The call's step shows its result and the attempts.
+    const step = (row.steps as any[]).find((s) => s.type === 'tool_call' && s.input?.tool === 'notify_customer');
+    expect(step.output).toEqual({ messageId: 'm-1' });
+    expect(step.resumedAfterCutOff.attempts.map((a: any) => a.outcome)).toEqual(['unknown', 'succeeded']);
+
+    // Each attempt is on the log; no approval was asked for.
+    const log = expectSound(runs);
+    expect(ofType(log, 'tool_attempted').map((e) => [e.payload.phase, e.payload.attempt, e.payload.outcome ?? null, e.payload.key])).toEqual([
+      ['started', 1, null, `${RUN}:0:0`],
+      ['finished', 1, 'unknown', `${RUN}:0:0`],
+      ['started', 2, null, `${RUN}:0:0`],
+      ['finished', 2, 'succeeded', `${RUN}:0:0`],
+    ]);
+    expect(ofType(log, 'approval_requested')).toEqual([]);
+    // No live runtime event carries the arguments.
+    expect(JSON.stringify(w.events)).not.toContain(EMAIL);
+  });
+
+  it('a retry the service refuses is a known outcome too: the model is told, the run carries on', async () => {
+    const { runs, w } = await setup([callsTools([notify]), answers('She already had it.')], [http(409, 'already sent')]);
+    expect(await drive(resumeWith(w).worker)).toBe('done');
+    expect(w.toolCalls).toHaveLength(2);
+    expect(w.approvals.rows).toEqual([]);
+    expect(runs.row(RUN)!.status).toBe(AgentRunStatus.COMPLETED);
+    const seen = w.modelCalls[1].messages.find((m: any) => m.toolCallId === 'tc-n');
+    expect(seen.content).toContain('The service refused the last attempt: already sent');
+    expect(seen.content).toContain('the earlier attempt already did it');
+    expectSound(runs);
+  });
+
+  it('still unknown after every retry: the model is told, and the run waits for a person', async () => {
+    const { runs, w } = await setup([callsTools([notify]), answers('Told her.')], [http(503, 'Service Unavailable'), http(503, 'Service Unavailable'), http(503, 'Service Unavailable')]);
     const { worker, pause } = resumeWith(w);
     expect(await drive(worker)).toBe('waiting');
 
-    // The cut-off call, then two more: the first got no clear answer, the second succeeded.
-    expect(w.toolCalls.map((c) => c.toolId)).toEqual([TOOL_NOTIFY, TOOL_NOTIFY, TOOL_NOTIFY]);
-    expect(pause.mock.calls.map(([ms]) => ms)).toEqual([1000, 2000]);
+    expect(w.toolCalls.map((c) => c.toolId)).toEqual([TOOL_NOTIFY, TOOL_NOTIFY, TOOL_NOTIFY, TOOL_NOTIFY]);
+    expect(pause.mock.calls.map(([ms]) => ms)).toEqual([1000, 2000, 4000]);
     expect(w.modelCalls).toHaveLength(1);
 
     const row = runs.row(RUN)! as AgentRun;
@@ -223,7 +294,8 @@ describe('unknown-writes: a keyless write cut off mid-call, resumed', () => {
         approvalId: w.approvals.rows[0].id,
         attempts: [
           { attempt: 1, outcome: 'unknown', httpStatus: 503 },
-          { attempt: 2, outcome: 'succeeded' },
+          { attempt: 2, outcome: 'unknown', httpStatus: 503 },
+          { attempt: 3, outcome: 'unknown', httpStatus: 503 },
         ],
       },
     ]);
@@ -235,22 +307,16 @@ describe('unknown-writes: a keyless write cut off mid-call, resumed', () => {
     expect(approval).toMatchObject({ runId: RUN, toolCallId: 'tc-n', toolId: TOOL_NOTIFY, payload: { kind: 'unknown_outcome' } });
     expect(approval.payload.parameters.text).toBe('Your refund is on its way');
     expect(approval.payload.parameters.to).not.toContain('ana.lopez');
-    expect(approval.payload.attempts.map((a: any) => a.outcome)).toEqual(['unknown', 'succeeded']);
-    expect(approval.reason).toContain('It was tried again 2 times');
+    expect(approval.payload.attempts.map((a: any) => a.outcome)).toEqual(['unknown', 'unknown', 'unknown']);
+    expect(approval.reason).toContain('It was tried again 3 times');
 
     // The model is told, in the call's result.
     const told = toolResultOf(w, 'tc-n');
     expect(told.content).toContain('may already have gone through');
-    expect(told.content).toContain('attempt 1 got no clear answer (HTTP 503: Service Unavailable); attempt 2 succeeded');
+    expect(told.content).toContain('attempt 1 got no clear answer (HTTP 503: Service Unavailable)');
 
-    // Each attempt is on the log; the call as started keeps its real arguments.
     const log = expectSound(runs);
-    expect(ofType(log, 'tool_attempted').map((e) => [e.payload.phase, e.payload.attempt, e.payload.outcome ?? null, e.payload.key])).toEqual([
-      ['started', 1, null, `${RUN}:0:0`],
-      ['finished', 1, 'unknown', `${RUN}:0:0`],
-      ['started', 2, null, `${RUN}:0:0`],
-      ['finished', 2, 'succeeded', `${RUN}:0:0`],
-    ]);
+    expect(ofType(log, 'tool_attempted').filter((e) => e.payload.phase === 'finished').map((e) => e.payload.outcome)).toEqual(['unknown', 'unknown', 'unknown']);
     expect(ofType(log, 'tool_started').map((e) => e.payload.parameters.to)).toEqual([EMAIL, EMAIL]);
     expect(ofType(log, 'approval_requested').filter((e) => e.payload.kind === 'unknown_outcome').map((e) => e.payload)).toEqual([
       { approvalId: approval.id, kind: 'unknown_outcome', tool: 'notify_customer', toolCallId: 'tc-n' },
@@ -260,9 +326,9 @@ describe('unknown-writes: a keyless write cut off mid-call, resumed', () => {
   });
 
   it('approved: the run carries on, the model reads the decision, and the call is not made again', async () => {
-    const { runs, w } = await setup([callsTools([notify]), answers('Told her.')], [ok({ messageId: 'm-1' })]);
+    const { runs, w } = await setup([callsTools([notify]), answers('Told her.')], [http(503), http(503), http(503)]);
     expect(await drive(resumeWith(w).worker)).toBe('waiting');
-    expect(w.toolCalls).toHaveLength(2);
+    expect(w.toolCalls).toHaveLength(4);
 
     await w.decide(w.approvals.rows[0].id, 'approved');
     expect(runs.row(RUN)!.status).toBe(AgentRunStatus.RUNNING);
@@ -272,7 +338,7 @@ describe('unknown-writes: a keyless write cut off mid-call, resumed', () => {
     expect(row.status).toBe(AgentRunStatus.COMPLETED);
     expect(row.output).toBe('Told her.');
     expect(row.workingMemory.unknownOutcomeCalls).toBeUndefined();
-    expect(w.toolCalls).toHaveLength(2);
+    expect(w.toolCalls).toHaveLength(4);
     expect(w.modelCalls).toHaveLength(2);
     const seen = w.modelCalls[1].messages.find((m: any) => m.toolCallId === 'tc-n');
     expect(seen.content).toContain('may already have gone through');
@@ -318,7 +384,7 @@ describe('unknown-writes: a keyless write cut off mid-call, resumed', () => {
 
   it('a worker that dies again during the retries: the next carries on from the attempts on the log', async () => {
     const runs = seeded();
-    const script: Array<'die' | any> = ['die', http(503), 'die', ok({ messageId: 'm-2' })];
+    const script: Array<'die' | any> = ['die', http(503), 'die', http(504)];
     const w = await resumeWorkers({
       runs: runs as any,
       runId: RUN,
@@ -347,7 +413,7 @@ describe('unknown-writes: a keyless write cut off mid-call, resumed', () => {
     expect(w.approvals.rows[0].payload.attempts.map((a: any) => [a.attempt, a.outcome, !!a.cutOff])).toEqual([
       [1, 'unknown', false],
       [2, 'unknown', true],
-      [3, 'succeeded', false],
+      [3, 'unknown', false],
     ]);
     expect(w.approvals.rows[0].reason).toContain('attempt 2 was cut off too, with no answer');
     // This run's organization has no PII filter: the approval still hides the address.

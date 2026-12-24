@@ -11,7 +11,7 @@ import type { StreamEvent } from '@almyty/client';
 
 import { render } from './helpers/ink-render.js';
 import { Header, headerDescriptionLines, toolCount } from '../components.js';
-import { WAKING_LABEL, drain, initialStreamState, reduceStreamEvent, stepsFromRun } from '../stream.js';
+import { BUSY_LABEL, WAKING_LABEL, drain, initialStreamState, reduceStreamEvent, stepsFromRun } from '../stream.js';
 import { wrapAtWords, displayWidth } from '../viewport.js';
 import { runTurn, type TurnTarget } from '../turn.js';
 
@@ -59,6 +59,18 @@ describe('a hosted machine waking', () => {
   it('still says Sleeping for a wait the agent asked for', () => {
     const s = reduceStreamEvent(initialStreamState(), ev('step.completed', { status: 'sleeping' }));
     expect(s.label).toBe('Sleeping');
+  });
+
+  it('says the workspace is in use by another run, not that the machine is waking', () => {
+    let s = initialStreamState();
+    s = reduceStreamEvent(s, ev('tool.result', { tool: 'env.shop.shell.exec', success: false, waking: false, busy: true }));
+    expect(s.label).toBe(BUSY_LABEL);
+    s = reduceStreamEvent(s, ev('step.completed', { status: 'sleeping', reason: 'workspace_busy' }));
+    expect(s.label).toBe(BUSY_LABEL);
+    const lines = drain(s).activities;
+    expect(lines.filter((a) => a.text === WAKING_LABEL)).toEqual([]);
+    expect(lines.filter((a) => a.text === BUSY_LABEL)).toHaveLength(1);
+    expect(lines.filter((a) => a.role === 'error')).toEqual([]);
   });
 });
 

@@ -37,9 +37,27 @@ describe('a recall_memory step', () => {
     const step = recall('No other memories: the relevant ones are already in your context (Relevant Memories). There is no need to search memory again for them.')
     expect(recalledByTool(step as any)).toBeNull()
     renderWithProviders(<StepBody step={step as any} index={1} />)
-    expect(screen.getByTestId('run-step-1-result')).toHaveTextContent('Found nothing new: the memories it found were already recalled for this run')
+    expect(screen.getByTestId('run-step-1-result')).toHaveTextContent('No new memories found (already in context)')
     expect(screen.queryByTestId('run-step-1-output')).toBeNull()
-    expect(document.body.textContent).not.toMatch(/Relevant Memories|in your context/)
+    expect(document.body.textContent).not.toMatch(/Relevant Memories|in your context|no need to search/i)
+  })
+
+  it('counts the memories already in context from the tool’s structured answer, and hides its note (film 2026-12-23)', () => {
+    const step = {
+      type: 'tool_call',
+      input: { tool: 'recall_memory', parameters: { query: 'Lisbon trip January 2027 details duration, flight, hotel, purpose' } },
+      output: {
+        memories: [],
+        alreadyInContext: 4,
+        note: 'No other memories: the relevant ones are already in your context (Relevant Memories). There is no need to search memory again for them.',
+      },
+    }
+    renderWithProviders(<StepBody step={step as any} index={4} />)
+    expect(screen.getByTestId('run-step-4-summary')).toHaveTextContent('Looked up in memory: Lisbon trip January 2027')
+    expect(screen.getByTestId('run-step-4-result')).toHaveTextContent('No new memories found (4 already in context)')
+    expect(screen.queryByTestId('run-step-4-output')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/Relevant Memories|in your context|no need to search/i)
+    expect(memoryLookupResult({ ...step, output: { memories: [], alreadyInContext: 0 } } as any)).toBe('No memories found')
   })
 
   it('counts the memories a lookup found, and says when it found none', () => {

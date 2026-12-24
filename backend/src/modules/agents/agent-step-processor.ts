@@ -12,7 +12,7 @@ import { hidePersonalDataAlways } from './run-log-privacy';
 import { HideValues, resultDetails, startedDetails } from './tool-event-details';
 import { explorerCapReached, explorerToolCap, isReadOnlyRun, readOnlyAgent, readOnlyTools } from './read-only-run';
 import { settleMachineWait, startMachineWait } from './machine-wait';
-import { UnknownOutcomeCall, approvalReason, decisionForModel, needsCareOnResume, reattempt, rejectionForModel, tellModel, unknownWriteSettings } from './unknown-writes';
+import { UnknownOutcomeCall, approvalReason, decisionForModel, needsCareOnResume, reattempt, rejectionForModel, settledByRetry, tellModel, tellModelSettled, unknownWriteSettings } from './unknown-writes';
 import { Message, MessageRole, MessageType } from '../../entities/message.entity';
 import { AgentRuntimeService } from './agent-runtime.service';
 import { ChatRequest, ChatResponse } from '../llm-providers/llm-providers.service';
@@ -211,6 +211,8 @@ type WakingToolCall = {
   parameters: Record<string, any>;
   /** When the machine first answered "starting" for this call: its cold start, on the step (step-machine.ts). */
   wakingSince?: number;
+  /** The machine was up but another run held the workspace (`workspace_busy`), not starting. */
+  busy?: boolean;
 };
 
 /** Why a run's hosted machine could not start: a sentence, and its raw error with secrets masked. */
@@ -219,6 +221,25 @@ type MachineFailure = MachineProblem;
 /** A waking machine, or another job in the person's workspace: sleep and try the call again. */
 function isWaking(result: ToolExecutionResult): boolean {
   return !result.success && (result.metadata?.runnerErrorCode === WORKSPACE_WAKING || result.metadata?.runnerErrorCode === WORKSPACE_BUSY);
+}
+
+/** The workspace is up but another run holds it: the call waits its turn, nothing is starting. */
+function isBusy(result: ToolExecutionResult): boolean {
+  return !result.success && result.metadata?.runnerErrorCode === WORKSPACE_BUSY;
+}
+
+/**
+ * What a run that sleeps for its hosted workspace is waiting on, as the
+ * step records it and the run page shows it. A workspace another run is
+ * using is not starting: saying so sent people looking for a cold start
+ * that was a queue.
+ */
+export const WORKSPACE_STARTING_REASON = 'the hosted workspace is starting';
+export const WORKSPACE_BUSY_REASON = 'Waiting for the workspace (another run is using it)';
+
+/** The sleep's step output: busy only when every waiting call found the workspace in use. */
+export function workspaceWaitOutput(allBusy: boolean): { reason: string; waitingFor: 'workspace' | 'machine' } {
+  return allBusy ? { reason: WORKSPACE_BUSY_REASON, waitingFor: 'workspace' } : { reason: WORKSPACE_STARTING_REASON, waitingFor: 'machine' };
 }
 
 /** The machine behind the call failed to start or wake within the budget (HostedDispatchError's `machine`). */
@@ -1482,7 +1503,7 @@ export class AgentStepProcessor {
                 await this.abandonIfTerminal(run, expectedStep);
                 return 'done';
               }
-              unknown.push(settled);
+              if (settled !== 'carried_on') unknown.push(settled);
               toolCall.executionTime = Date.now() - toolExecStart;
               continue;
             }
@@ -1520,21 +1541,23 @@ export class AgentStepProcessor {
             // so it cannot answer "the machine is starting" and stop.
             if (isWaking(toolResult)) {
               wakeRetryMs = Math.max(wakeRetryMs ?? 0, Number(toolResult.metadata?.retryAfterMs) || 0);
-              waking.push({ toolCallId: toolCall.id, toolId: matchingTool.id, toolName: matchingTool.name, parameters: callParams, wakingSince: Date.now() });
+              const busy = isBusy(toolResult);
+              waking.push({ toolCallId: toolCall.id, toolId: matchingTool.id, toolName: matchingTool.name, parameters: callParams, wakingSince: Date.now(), ...(busy ? { busy } : {}) });
               toolCall.executionTime = toolResult.executionTime;
               this.s.emitEvent(runId, 'tool.result', {
                 step: run.currentStep,
                 toolCallId: toolCall.id,
                 tool: matchingTool.name,
                 success: false,
-                waking: true,
+                waking: !busy,
+                ...(busy ? { busy: true } : {}),
                 executionTime: toolResult.executionTime,
                 ...(await resultDetails({ waiting: true }, this.toolEventHide(run))),
               });
               run.steps.push({
                 type: 'tool_call',
                 input: { tool: matchingTool.name, toolId: matchingTool.id, parameters: callParams },
-                output: { status: 'waiting_for_machine' },
+                output: busy ? { status: 'waiting_for_workspace', reason: WORKSPACE_BUSY_REASON } : { status: 'waiting_for_machine' },
                 duration: toolResult.executionTime,
                 timestamp: new Date().toISOString(),
               });
@@ -1734,11 +1757,12 @@ export class AgentStepProcessor {
           await this.s.builtInTools.executeBuiltInTool('wait', { seconds: Math.max(1, Math.ceil(wakeRetryMs / 1000)) }, run, agent);
           run.workingMemory = { ...(run.workingMemory || {}), wakingToolCalls: waking };
           const stepDuration = Date.now() - stepStart;
+          const wait = workspaceWaitOutput(waking.every((c) => c.busy));
           run.steps.push({
             type: 'llm_call',
             role: stampOf(acting),
             input: { messageCount, toolCount: ownToolCount },
-            output: { status: 'sleeping', reason: 'the hosted workspace is starting', ...answeredBy(llmResponse, acting) },
+            output: { status: 'sleeping', ...wait, ...answeredBy(llmResponse, acting) },
             cost: stepCost,
             costs: stepCosts,
             tokens: { input: stepInputTokens, output: stepOutputTokens },
@@ -1750,7 +1774,7 @@ export class AgentStepProcessor {
           // The sleep counts in the run's duration when it is picked up (machine-wait.ts).
           startMachineWait(run);
           if (!(await this.commitStep(run, expectedStep))) return 'done';
-          this.s.emitEvent(runId, 'step.completed', { step: run.currentStep, status: 'sleeping', reason: 'machine' });
+          this.s.emitEvent(runId, 'step.completed', { step: run.currentStep, status: 'sleeping', reason: wait.waitingFor === 'workspace' ? 'workspace_busy' : 'machine' });
           return 'waiting';
         }
 
@@ -2972,7 +2996,7 @@ export class AgentStepProcessor {
             this.runHeldCall(run, agent, tools, resolvedLimits, call, undefined, journal.key(callIndex)),
           );
           if (!settled) return false;
-          unknown.push(settled);
+          if (settled !== 'carried_on') unknown.push(settled);
           return;
         }
         const result: ToolExecutionResult = await this.runHeldCall(run, agent, tools, resolvedLimits, call, undefined, journal.key(callIndex));
@@ -2981,7 +3005,7 @@ export class AgentStepProcessor {
           return;
         }
         if (isWaking(result)) {
-          still.push(call);
+          still.push({ ...call, busy: isBusy(result) });
           retryMs = Math.max(retryMs, Number(result.metadata?.retryAfterMs) || 0);
           return;
         }
@@ -3037,18 +3061,20 @@ export class AgentStepProcessor {
     if (failure) return this.failForMachine(run, failure, expectedStep, stepStart);
     if (still.length) {
       await this.s.builtInTools.executeBuiltInTool('wait', { seconds: Math.max(1, Math.ceil(retryMs / 1000)) }, run, agent);
+      const wait = workspaceWaitOutput(still.every((c) => c.busy));
       // One entry on the step list for the whole wake, however many times
       // the calls are tried: a retry every few seconds listed a "sleeping"
       // step each time, and a 30 s wake read as ten steps on the run page.
+      // A wait that changes from a start to a busy workspace (or back) is a new entry.
       const last = run.steps[run.steps.length - 1] as any;
-      if (last?.type === 'tool_call' && last.output?.status === 'sleeping' && last.output?.machine === true) {
+      if (last?.type === 'tool_call' && last.output?.status === 'sleeping' && last.output?.machine === true && last.output?.reason === wait.reason) {
         last.output = { ...last.output, tries: (Number(last.output.tries) || 1) + 1 };
         last.duration = (Number(last.duration) || 0) + (Date.now() - stepStart);
       } else {
         run.steps.push({
           type: 'tool_call',
           input: { tools: still.map((c) => c.toolName) },
-          output: { status: 'sleeping', reason: 'the hosted workspace is starting', machine: true, tries: 1 },
+          output: { status: 'sleeping', ...wait, machine: true, tries: 1 },
           duration: Date.now() - stepStart,
           timestamp: new Date().toISOString(),
         });
@@ -3069,7 +3095,7 @@ export class AgentStepProcessor {
     this.s.emitEvent(runId, 'step.completed', {
       step: run.currentStep,
       ...(status ? { status } : { total: run.maxSteps }),
-      ...(status === 'sleeping' ? { reason: 'machine' } : {}),
+      ...(status === 'sleeping' ? { reason: still.every((c) => c.busy) ? 'workspace_busy' : 'machine' } : {}),
     });
     return status ? 'waiting' : 'continue';
   }
@@ -3162,8 +3188,11 @@ export class AgentStepProcessor {
   /**
    * A write whose outcome a cut-off attempt lost, on a tool that takes no
    * idempotency key (unknown-writes.ts): try it again with backoff until an
-   * attempt has a definite outcome, each attempt on the log; tell the model
-   * plainly that an earlier attempt may already have happened, and what each
+   * attempt has a definite outcome, each attempt on the log. An attempt
+   * this worker made that got a definite answer settles it: the model gets
+   * the answer (told the cut-off attempt may have gone through too) and the
+   * run carries on ('carried_on'). Still unknown: tell the model plainly
+   * that an earlier attempt may already have happened, and what each
    * attempt came to; and ask a person, with the call, its arguments with
    * personal data hidden, and the attempts. The run waits for them
    * (`unknownOutcomeCalls`); runApprovedCalls tells the model the decision.
@@ -3176,7 +3205,7 @@ export class AgentStepProcessor {
     callIndex: number,
     call: { toolCallId: string; tool: Tool; parameters: Record<string, any> },
     attempt: () => Promise<ToolExecutionResult>,
-  ): Promise<UnknownOutcomeCall | null> {
+  ): Promise<UnknownOutcomeCall | 'carried_on' | null> {
     const started = Date.now();
     const name = readableToolName(call.tool as NamedTool);
     const { attempts, last, refused } = await reattempt({
@@ -3194,6 +3223,37 @@ export class AgentStepProcessor {
     });
     if (refused) return null;
 
+    // Trying again got a definite answer, and this worker has it: the run
+    // carries on with it, nobody is asked (unknown-writes.ts settledByRetry).
+    if (settledByRetry(attempts, last)) {
+      if (run.conversationId) {
+        const msg = Message.createToolResultMessage(run.conversationId, call.toolCallId, tellModelSettled(call.tool.name, attempts, last), last.success ? undefined : last.error);
+        msg.runId = run.id;
+        await this.s.messageRepository.save(msg);
+      }
+      this.s.emitEvent(run.id, 'tool.result', {
+        step: run.currentStep,
+        toolCallId: call.toolCallId,
+        tool: call.tool.name,
+        success: last.success,
+        attempts: attempts.length,
+        executionTime: Date.now() - started,
+        ...(await resultDetails({ result: last.data, error: last.success ? undefined : last.error }, this.toolEventHide(run))),
+      });
+      addSpend(run, { cost: Number(last.metadata?.cost) || 0, costs: last.metadata?.costs ?? null });
+      run.steps.push({
+        type: 'tool_call',
+        input: { tool: call.tool.name, toolId: call.tool.id, parameters: call.parameters },
+        output: last.data,
+        resumedAfterCutOff: { attempts },
+        cost: last.metadata?.cost || 0,
+        costs: spentCosts({ cost: last.metadata?.cost, costs: last.metadata?.costs }),
+        duration: Date.now() - started,
+        timestamp: new Date().toISOString(),
+        error: last.success ? undefined : last.error,
+      } as any);
+      return 'carried_on';
+    }
     // What the model reads as the call's result.
     if (run.conversationId) {
       const msg = Message.createToolResultMessage(run.conversationId, call.toolCallId, tellModel(call.tool.name, attempts, last));
@@ -3450,7 +3510,7 @@ export class AgentStepProcessor {
             this.runHeldCall(run, agent, tools, resolvedLimits, call, { approvalId: call.approvalId }, journal.key(callIndex)),
           );
           if (!settled) return false;
-          unknown.push(settled);
+          if (settled !== 'carried_on') unknown.push(settled);
           return;
         }
         const result: ToolExecutionResult = await this.runHeldCall(run, agent, tools, resolvedLimits, call, { approvalId: call.approvalId }, journal.key(callIndex));

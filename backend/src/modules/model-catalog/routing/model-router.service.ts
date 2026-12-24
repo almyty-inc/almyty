@@ -16,6 +16,7 @@ import { AccessPolicyService } from '../../../common/authorization/access-policy
 import { assertModelAllowed, providerAllowsModel } from '../../llm-providers/allowed-models';
 import { GONE_REASONS, MODEL_CHANGE_LISTENER, type ModelChangeListener } from '../notices/model-change';
 import { noCreditsError, withdrawCheckedCard } from '../readiness';
+import { outOfCreditsAt } from '../../llm-providers/model-errors';
 import { organizationCurrencyOf } from '../../agents/run-limits';
 
 /** Why a plan leaves out a model: its connection's owner unticked it. */
@@ -391,14 +392,17 @@ export class ModelRouterService {
    * error, and every model its check made usable goes back to waiting with
    * the reason "The provider's account has no credits.", the way a refused
    * key takes them out (docs/models.md, Readiness). The next passing key
-   * check brings them back. Never rejects.
+   * check brings them back. With the provider's name, its error leads with
+   * "Out of credits at <provider>." (what the Models page and the gate a
+   * later run hits show). Never rejects.
    */
-  async markProviderOutOfCredits(organizationId: string, providerId: string, error: string): Promise<void> {
+  async markProviderOutOfCredits(organizationId: string, providerId: string, error: string, providerName?: string): Promise<void> {
     if (!organizationId || !UUID_PATTERN.test(providerId ?? '')) return;
     try {
       const message = noCreditsError(error);
       const now = new Date();
-      await this.providers.update({ id: providerId, organizationId }, { isHealthy: false, lastHealthCheckAt: now, lastError: message, lastErrorAt: now });
+      const providerError = providerName ? `${outOfCreditsAt(providerName)} ${message}` : message;
+      await this.providers.update({ id: providerId, organizationId }, { isHealthy: false, lastHealthCheckAt: now, lastError: providerError, lastErrorAt: now });
       const cards = await this.models.find({ where: { organizationId, providerId } });
       const changed: Model[] = [];
       for (const card of cards) {
