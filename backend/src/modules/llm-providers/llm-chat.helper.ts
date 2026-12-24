@@ -18,7 +18,7 @@ import { ModelNotFoundError, isModelNotFoundResponse, vendorMessage } from './mo
 
 import { LlmProvidersService } from './llm-providers.service';
 import { ChatRequest, ChatResponse, StreamChunk } from './dto/llm-providers.dto';
-import { safeErrorBody, safeErrorMessage, extractUpstreamErrorMessage, LLM_HEALTH_GATE_MESSAGE } from './llm-providers.service';
+import { safeErrorBody, safeErrorMessage, extractUpstreamErrorMessage, healthGateError, isHealthGateMessage } from './llm-providers.service';
 import { EnvelopeCryptoService } from '../kms/envelope-crypto.service';
 import { preferredBinding, providerProfile } from './provider-profile';
 import { assertModelAllowed } from './allowed-models';
@@ -119,7 +119,7 @@ export class LlmChatHelper {
       // not verified) before the health gate would only say "not healthy".
       if (!request.routing) await this.runner.assertStarterUsable?.(provider, { countRate: false });
       if (!provider.isHealthy && !request.routing) {
-        throw new BadRequestException(LLM_HEALTH_GATE_MESSAGE);
+        throw healthGateError(provider);
       }
 
       // Get or create session
@@ -309,7 +309,7 @@ export class LlmChatHelper {
           cost: 0,
           success: false,
         });
-        if (upstreamMsg !== LLM_HEALTH_GATE_MESSAGE) {
+        if (!isHealthGateMessage(upstreamMsg)) {
           await this.llmProviderRepository.update(
             { id: providerId, organizationId },
             { lastError: upstreamMsg, lastErrorAt: new Date() },
@@ -386,7 +386,7 @@ export class LlmChatHelper {
       if (routed) {
         request = { ...request, model: routed.candidate.vendorModelId, routing: undefined };
       } else if (!provider.isHealthy) {
-        throw new BadRequestException(LLM_HEALTH_GATE_MESSAGE);
+        throw healthGateError(provider);
       }
       // Determine if the provider supports streaming
       // Every type whose dispatch has a streaming implementation. A type
@@ -661,7 +661,7 @@ export class LlmChatHelper {
           cost: 0,
           success: false,
         });
-        if (upstreamMsg !== LLM_HEALTH_GATE_MESSAGE) {
+        if (!isHealthGateMessage(upstreamMsg)) {
           await this.llmProviderRepository.update(
             { id: providerId, organizationId },
             { lastError: upstreamMsg, lastErrorAt: new Date() },
@@ -683,6 +683,11 @@ export class LlmChatHelper {
           vendorMessage(error.response?.data),
         );
       }
+      // An account out of credits: the provider is marked unhealthy with the
+      // reason, its models leave the lists, and the run fails saying so
+      // (agent runs stream, so this path must do what callWithRetries does).
+      const noCredits = wireProvider ? this.runner.outOfCreditsFrom(wireProvider, error) : null;
+      if (noCredits) throw noCredits;
       throw error;
     }
   }
