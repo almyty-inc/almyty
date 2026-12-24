@@ -60,14 +60,19 @@ export interface StreamState {
   done: boolean;
   failed?: string;
   cancelled: boolean;
-  /** The hosted machine is starting; its calls wait for it (said once, until a call goes through). */
+  /** The hosted machine is starting (or busy); its calls wait for it (said once, until a call goes through). */
   waking?: boolean;
+  /** Which wait it is: the machine starting, or another run using the workspace. */
+  waitLabel?: string;
 }
 
 export const INITIAL_LABEL = 'Thinking';
 
 /** What the CLI says while a hosted workspace wakes up. */
 export const WAKING_LABEL = 'Waking the machine…';
+
+/** What the CLI says while another run has the hosted workspace. */
+export const BUSY_LABEL = 'Waiting for the workspace (another run is using it)…';
 
 export function initialStreamState(): StreamState {
   return {
@@ -179,14 +184,15 @@ export function reduceStreamEvent(prev: StreamState, event: StreamEvent): Stream
 
     case 'tool.result': {
       const tool = str(d.tool) ?? 'tool';
-      const who = childRole(d.child);
-      // The hosted machine is still starting: the call did not fail, the
-      // run sleeps and makes it again once the machine is up. A status,
-      // said once, not a red "failed" line per call.
-      if (d.waking === true) {
-        if (!s.waking) s.emit.push({ role: 'info', text: `${who ? `${who}: ` : ''}${WAKING_LABEL}` });
+      // The hosted machine is still starting, or another run is using the
+      // workspace: the call did not fail, the run sleeps and makes it again.
+      // A status, said once, not a red "failed" line per call.
+      if (d.waking === true || d.busy === true) {
+        const label = d.busy === true ? BUSY_LABEL : WAKING_LABEL;
+        if (!s.waking || s.waitLabel !== label) s.emit.push({ role: 'info', text: `${who ? `${who}: ` : ''}${label}` });
         s.waking = true;
-        s.label = WAKING_LABEL;
+        s.waitLabel = label;
+        s.label = label;
         return s;
       }
       const ok = d.success !== false;
@@ -226,7 +232,9 @@ export function reduceStreamEvent(prev: StreamState, event: StreamEvent): Stream
       const status = str(d.status);
       if (status === 'waiting_input') s.label = 'Waiting for your input';
       // Asleep while the hosted machine starts: the calls are made again when it is up.
-      else if (status === 'sleeping') s.label = d.reason === 'machine' || s.waking ? WAKING_LABEL : 'Sleeping';
+      else if (status === 'sleeping') {
+        s.label = d.reason === 'workspace_busy' ? BUSY_LABEL : d.reason === 'machine' ? WAKING_LABEL : s.waking ? s.waitLabel ?? WAKING_LABEL : 'Sleeping';
+      }
       else if (status === 'revising') s.label = 'Revising';
       else s.label = 'Thinking';
       return s;
