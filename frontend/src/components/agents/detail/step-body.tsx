@@ -115,6 +115,8 @@ export function modelCallReply(step: Step, toolLabels: Record<string, string> = 
     case 'waiting_input':
       return typeof out.question === 'string' && out.question ? `Asked: ${out.question}` : 'Waiting for an answer'
     case 'sleeping':
+      // Another run has the hosted workspace: the reason is the whole sentence.
+      if (out.waitingFor === 'workspace' && typeof out.reason === 'string' && out.reason) return out.reason
       return typeof out.reason === 'string' && out.reason ? `Waiting: ${out.reason}` : 'Waiting'
     case 'waiting_approval': {
       const held = Array.isArray(out.heldToolCalls) ? out.heldToolCalls.map((h: any) => h?.tool).filter(Boolean) : []
@@ -122,6 +124,8 @@ export function modelCallReply(step: Step, toolLabels: Record<string, string> = 
     }
     case 'waiting_for_machine':
       return 'Waiting for the machine to start'
+    case 'waiting_for_workspace':
+      return 'Waiting for the workspace (another run is using it)'
     case 'waiting_client_tool': {
       const calls = Array.isArray(out.clientToolCalls) ? out.clientToolCalls.map((c: any) => c?.tool).filter(Boolean) : []
       return calls.length ? `Waiting for your editor to run ${calls.join(', ')}` : 'Waiting for your editor'

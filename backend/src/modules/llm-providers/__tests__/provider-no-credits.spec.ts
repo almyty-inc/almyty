@@ -8,6 +8,13 @@ import { ModelCatalogService } from '../../model-catalog/model-catalog.service';
 import { GONE_REASONS } from '../../model-catalog/notices/model-change';
 import { AgentVerifierHelper, NO_CREDITS_RULE, UNAVAILABLE_RULE } from '../../agents/agent-verifier.helper';
 import { unverifiedLine, unverifiedReason } from '../../agents/unverified-answer';
+import { LlmChatHelper } from '../llm-chat.helper';
+
+jest.mock('../providers', () => ({
+  ...jest.requireActual('../providers'),
+  callOpenAIStream: jest.fn(),
+}));
+const { callOpenAIStream } = require('../providers');
 
 /**
  * Founder's associate demo, staging 2026-11-24 (run daf10ea8): Gemini was
@@ -78,7 +85,7 @@ describe('a provider whose account has no credits', () => {
       const { runner, router } = build(dispatch);
       await expect(runner.callWithRetries(provider, { messages: [], model: 'gemini-2.5-pro' }, session, [])).rejects.toBeInstanceOf(ProviderOutOfCreditsError);
       expect(dispatch).toHaveBeenCalledTimes(1);
-      expect(router.markProviderOutOfCredits).toHaveBeenCalledWith('org', PROVIDER, expect.stringContaining('prepayment credits are depleted'));
+      expect(router.markProviderOutOfCredits).toHaveBeenCalledWith('org', PROVIDER, expect.stringContaining('prepayment credits are depleted'), 'Google Gemini');
     });
 
     it('a 429 insufficient_quota is not retried as a rate limit', async () => {
@@ -86,6 +93,79 @@ describe('a provider whose account has no credits', () => {
       const { runner } = build(dispatch);
       await expect(runner.callWithRetries(provider, { messages: [], model: 'gpt-5' }, session, [])).rejects.toMatchObject({ code: PROVIDER_NO_CREDITS });
       expect(dispatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('a 402 "Add usage credits" names the provider in what the run shows (benchmark, staging 2026-12-23)', () => {
+      const { runner, router } = build(jest.fn());
+      const anthropic = Object.assign(new LlmProvider(), { id: PROVIDER, organizationId: 'org', name: 'Anthropic', type: LlmProviderType.ANTHROPIC });
+      const err = runner.outOfCreditsFrom(anthropic, { response: { status: 402, data: { error: { message: 'Add usage credits to continue.' } } } })!;
+      expect(err).toBeInstanceOf(ProviderOutOfCreditsError);
+      expect(err.message).toBe("Out of credits at Anthropic. The provider's account has no credits (Add usage credits to continue.).");
+      expect(isOutOfCredits(err)).toBe(true);
+      expect(withNoCreditsReason(err.message)).toBe(err.message);
+      expect(router.markProviderOutOfCredits).toHaveBeenCalledWith('org', PROVIDER, 'Add usage credits to continue.', 'Anthropic');
+      // Anything else is not taken for it.
+      expect(runner.outOfCreditsFrom(anthropic, { response: { status: 503 } })).toBeNull();
+    });
+  });
+
+  describe('the streaming path agent runs take', () => {
+    it('marks the provider out of credits and fails the call with the reason; a later call is refused saying why', async () => {
+      callOpenAIStream.mockRejectedValue({ response: { status: 402, data: { error: { message: 'Add usage credits' } } } });
+      const provider = Object.assign(new LlmProvider(), { id: PROVIDER, organizationId: 'org', name: 'OpenRouter', type: LlmProviderType.OPENAI, status: LlmProviderStatus.ACTIVE, isHealthy: true, configuration: { model: 'm-1' } });
+      const router = { markProviderOutOfCredits: jest.fn().mockResolvedValue(undefined), markModelNotFound: jest.fn() };
+      const runner = new LlmChatRunnerHelper({} as any, {} as any, {} as any, { warmOrg: jest.fn().mockResolvedValue(undefined) } as any, { resolve: jest.fn(), invalidate: jest.fn() } as any, router as any);
+      Object.assign(runner, {
+        resolveProviderSecrets: jest.fn().mockResolvedValue(undefined),
+        resolveAttachments: jest.fn(async (_o: unknown, _p: unknown, r: unknown) => r),
+        resolveOutputLimit: jest.fn(async (_o: unknown, _p: unknown, r: unknown) => r),
+        prepareTools: jest.fn().mockResolvedValue([]),
+      });
+      const helper = new LlmChatHelper(
+        { update: jest.fn() } as any,
+        { save: jest.fn().mockResolvedValue({ id: 'conv-1', context: {} }), findOne: jest.fn() } as any,
+        { create: jest.fn((m: any) => m), save: jest.fn().mockResolvedValue({ id: 'msg-1' }) } as any,
+        { find: jest.fn().mockResolvedValue([]) } as any,
+        {} as any,
+        { log: jest.fn() } as any,
+        { calculateProviderCost: jest.fn(() => 0) } as any,
+        { getProvider: jest.fn().mockResolvedValue(provider) } as any,
+        { bumpSessionStats: jest.fn().mockResolvedValue(undefined), bumpProviderStats: jest.fn().mockResolvedValue(undefined) } as any,
+        runner as any,
+        { resolve: jest.fn(), invalidate: jest.fn() } as any,
+        { warmOrg: jest.fn().mockResolvedValue(undefined) } as any,
+      );
+      const err = await helper.chatStream(PROVIDER, { messages: [{ role: 'user', content: 'hi' }], model: 'm-1' } as any, 'org', 'u', () => undefined).catch((e: any) => e);
+      expect(err).toBeInstanceOf(ProviderOutOfCreditsError);
+      expect(err.message.startsWith('Out of credits at OpenRouter.')).toBe(true);
+      expect(router.markProviderOutOfCredits).toHaveBeenCalledWith('org', PROVIDER, 'Add usage credits', 'OpenRouter');
+
+      // Marked unhealthy with the reason: the next run is refused with it, not a bare "not healthy".
+      Object.assign(provider, { isHealthy: false, lastError: "Out of credits at OpenRouter. The provider's account has no credits. Add usage credits" });
+      const next = await helper.chatStream(PROVIDER, { messages: [{ role: 'user', content: 'hi' }], model: 'm-1' } as any, 'org', 'u', () => undefined).catch((e: any) => e);
+      expect(next.message).toBe("This provider is not healthy: Out of credits at OpenRouter. The provider's account has no credits. Add usage credits");
+    });
+  });
+
+  describe('a later key check', () => {
+    it('restores a provider marked out of credits from a call', async () => {
+      const models = fakeRepository<Model>({
+        make: () => new Model(),
+        seed: [{ id: 'pro', organizationId: 'org', name: 'card', providerId: PROVIDER, providerType: 'anthropic', vendorModelId: 'claude-x', endpointRef: null, capabilities: {}, privacyTier: 'public', status: 'active', validationStatus: 'passed', metadata: { checkedBy: 'provider_check' } } as any],
+      });
+      const providers = fakeRepository<LlmProvider>({
+        make: () => new LlmProvider(),
+        seed: [{ id: PROVIDER, organizationId: 'org', name: 'Anthropic', type: LlmProviderType.ANTHROPIC, status: LlmProviderStatus.ACTIVE, isHealthy: true, lastHealthCheckAt: new Date(), configuration: {} } as any],
+      });
+      const router = new ModelRouterService(models as any, providers as any, fakeRepository() as any, { log: jest.fn().mockResolvedValue(null) } as any);
+      await router.markProviderOutOfCredits('org', PROVIDER, 'Add usage credits', 'Anthropic');
+      expect(providers.row(PROVIDER)!.isHealthy).toBe(false);
+      expect(providers.row(PROVIDER)!.lastError).toBe("Out of credits at Anthropic. The provider's account has no credits. Add usage credits");
+      expect(models.row('pro')!.isSelectable()).toBe(false);
+
+      const svc = new ModelCatalogService(models as any, fakeRepository() as any, providers as any, {} as any, {} as any, {} as any, { lookup: jest.fn() } as any);
+      await svc.applyProviderCheck('org', PROVIDER, { passed: true });
+      expect(models.row('pro')!.isSelectable()).toBe(true);
     });
   });
 
