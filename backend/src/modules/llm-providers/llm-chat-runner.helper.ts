@@ -52,6 +52,12 @@ import { StarterModelService } from './starter-model.service';
 import { allowanceUsedMessage } from './starter-model.config';
 import { type ActingAs, type ExecutionPrincipal, asPrincipal, userPrincipal } from '../../common/authorization/execution-access.service';
 import { LLM_CALL_CEILING_MS, providerCallTimeout } from './call-timeout';
+import { getProviderDisplayName } from './llm-provider-catalog';
+
+/** The provider as its owner knows it: the name they gave it, else the vendor's. */
+export function providerDisplayName(provider: Pick<LlmProvider, 'name' | 'type'>): string {
+  return provider.name?.trim() || getProviderDisplayName(provider.type);
+}
 
 /**
  * Provider-call mechanics extracted from LlmChatHelper:
@@ -234,6 +240,32 @@ export class LlmChatRunnerHelper {
   }
 
   /**
+   * A vendor answer that says the account has no credits (402, "Add usage
+   * credits", insufficient_quota): the provider is marked unhealthy with
+   * "Out of credits at <provider>" and its checked models leave the lists,
+   * the way a refused key takes them out (readiness rule; the next passing
+   * key check restores them). Returns the typed error to throw, whose
+   * words the failed run shows; null when the answer says something else.
+   * Shared with the streaming path, which agent runs take.
+   */
+  outOfCreditsFrom(provider: LlmProvider, error: any): ProviderOutOfCreditsError | null {
+    if (error instanceof ProviderOutOfCreditsError) return error;
+    const body = error?.response?.data || error?.response?.body;
+    const statusCode = error?.response?.status || error?.status;
+    if (!isOutOfCreditsResponse(statusCode, body, provider.type) && !isOutOfCredits(error, provider.type)) return null;
+    const noCredits = new ProviderOutOfCreditsError(
+      provider.id,
+      provider.type,
+      vendorMessage(body) ?? (typeof error?.message === 'string' ? error.message.slice(0, 200) : undefined),
+      providerDisplayName(provider),
+    );
+    if (this.router && provider.organizationId) {
+      void this.router.markProviderOutOfCredits(provider.organizationId, provider.id, noCredits.vendorMessage ?? '', noCredits.providerName);
+    }
+    return noCredits;
+  }
+
+  /**
    * The request with the files its messages refer to resolved for this
    * provider and model (message-attachments.resolver.ts). Shared with the
    * streaming path, which dispatches without callWithRetries.
@@ -376,17 +408,8 @@ export class LlmChatRunnerHelper {
         // until it is topped up. Take them out of the lists with that
         // reason (the readiness rule), and surface a typed error whose
         // words say so, instead of retrying a 429 insufficient_quota.
-        if (isOutOfCreditsResponse(statusCode, error.response?.data || error.response?.body, provider.type) || isOutOfCredits(error, provider.type)) {
-          const noCredits = new ProviderOutOfCreditsError(
-            provider.id,
-            provider.type,
-            vendorMessage(error.response?.data || error.response?.body) ?? (typeof error?.message === 'string' ? error.message.slice(0, 200) : undefined),
-          );
-          if (this.router && provider.organizationId) {
-            void this.router.markProviderOutOfCredits(provider.organizationId, provider.id, noCredits.vendorMessage ?? '');
-          }
-          throw noCredits;
-        }
+        const noCredits = this.outOfCreditsFrom(provider, error);
+        if (noCredits) throw noCredits;
         // Retry only on retryable status codes (429, 500, 502, 503)
 
         const isRetryable = [429, 500, 502, 503].includes(statusCode) ||

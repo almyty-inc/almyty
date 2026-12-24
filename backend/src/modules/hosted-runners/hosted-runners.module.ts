@@ -8,6 +8,7 @@ import { RunnerEnrollmentToken } from '../../entities/runner-enrollment-token.en
 import { RunnerUsageInterval } from '../../entities/runner-usage-interval.entity';
 import { Runner } from '../../entities/runner.entity';
 import { Workspace } from '../../entities/workspace.entity';
+import { WorkspaceLeaseWaiter } from '../../entities/workspace-lease-waiter.entity';
 import { Credential } from '../../entities/credential.entity';
 import { AuthorizationModule } from '../../common/authorization/authorization.module';
 import { RunnerModule } from '../runner/runner.module';
@@ -62,6 +63,8 @@ import { HostedLimitsService } from './hosted-limits.service';
       // A job's runs, to tell whether it still holds its workspace.
       AgentRun,
       AgentExecution,
+      // The queue for a workspace another job holds (first come, first served).
+      WorkspaceLeaseWaiter,
     ]),
     BullModule.registerQueue({ name: HOSTED_RECONCILE_QUEUE }),
     AuthorizationModule,

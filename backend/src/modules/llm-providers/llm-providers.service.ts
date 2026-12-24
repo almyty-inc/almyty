@@ -20,7 +20,7 @@ import { LlmStatsHelper } from './llm-stats.helper';
 import { LlmChatRunnerHelper } from './llm-chat-runner.helper';
 import { LlmModelsHelper } from './llm-models.helper';
 import { DefaultModelResolver } from './default-model.resolver';
-import { findModelNotFound, isKeyRejection, isOutOfCredits, withNoCreditsReason } from './model-errors';
+import { NO_CREDITS_REASON, findModelNotFound, isKeyRejection, isOutOfCredits, withNoCreditsReason } from './model-errors';
 import { getProviderDisplayName, getProviderKeyUrl } from './llm-provider-catalog';
 import type { Model } from '../../entities/model.entity';
 import { ModelCatalogService } from '../model-catalog/model-catalog.service';
@@ -96,6 +96,23 @@ export function safeErrorBody(errorBody: any): string | null {
  * because it is not healthy".
  */
 export const LLM_HEALTH_GATE_MESSAGE = 'This provider is not healthy';
+
+/** The gate's wording, alone or with its reason after it: never written back as the provider's error. */
+export function isHealthGateMessage(message: unknown): boolean {
+  return typeof message === 'string' && message.startsWith(LLM_HEALTH_GATE_MESSAGE);
+}
+
+/**
+ * The refusal of a call to a provider marked unhealthy. When the provider
+ * was taken out for an account out of credits, the refusal says so
+ * ("This provider is not healthy: Out of credits at Anthropic. ..."), so
+ * every later run fails with the reason, not just the first one.
+ */
+export function healthGateError(provider: Pick<LlmProvider, 'lastError'>): BadRequestException {
+  const why = provider.lastError?.trim();
+  const noCredits = !!why && why.includes(NO_CREDITS_REASON.replace(/\.$/, '')) && !isHealthGateMessage(why);
+  return new BadRequestException(noCredits ? `${LLM_HEALTH_GATE_MESSAGE}: ${why}` : LLM_HEALTH_GATE_MESSAGE);
+}
 
 /**
  * Extract the human-useful upstream provider error from an axios-style
@@ -1040,7 +1057,7 @@ export class LlmProvidersService {
       // Record a failed health check on the provider row (still
       // org-scoped so we don't touch a foreign provider on errors
       // either). Partial UPDATE for the same race reason.
-      if (upstreamMessage !== LLM_HEALTH_GATE_MESSAGE) {
+      if (!isHealthGateMessage(upstreamMessage)) {
         void this.secrets.recordHealth({ organizationId, credentialId: provider?.credentialId ?? null }, false, upstreamMessage);
         try {
           await this.llmProviderRepository.update(

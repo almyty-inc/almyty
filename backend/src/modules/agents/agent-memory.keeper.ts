@@ -88,12 +88,27 @@ export function screenPrompt(rules: string[]): string {
   );
 }
 
-export function factsPrompt(rules: string[], known: string[] = []): string {
+/**
+ * How a fact is written: plainly and resolved. A film (2026-12-23) saved
+ * "On 23 December 2026, user said they fly to Lisbon on 9 January; this
+ * likely means 9 January 2027, though the year was not explicitly stated."
+ * instead of "The user flies to Lisbon on 9 January 2027."
+ */
+export function plainFactRule(today: Date = new Date()): string {
+  return (
+    `Today is ${today.toISOString().slice(0, 10)}. State each fact plainly, as it is true now: ` +
+    '"The user flies to Lisbon on 9 January 2027.", never "On 23 December the user said they fly to Lisbon on 9 January". ' +
+    'Resolve a relative or incomplete date (tomorrow, next Friday, 9 January) against today into a full date with its year. ' +
+    'No narration about when or how it was said, and no hedging ("likely", "probably", "though not stated").'
+  );
+}
+
+export function factsPrompt(rules: string[], known: string[] = [], today: Date = new Date()): string {
   return (
     'You pick out what is worth remembering from one exchange between a person and an assistant: lasting facts, ' +
     'preferences and decisions that would help in a later conversation. Each fact is one short sentence that makes ' +
-    'sense on its own and keeps the specifics: names, ids, versions, dates and numbers as the exchange gave them. ' +
-    'A fact too vague to act on later ("the user is interested in a topic") is not worth keeping, and neither is ' +
+    'sense on its own and keeps the specifics: names, ids, versions, dates and numbers. ' +
+    `${plainFactRule(today)} ` +
     'a guess or a conclusion the exchange does not back. ' +
     'Never keep the state of a tool, a service or a call as a fact: an error, a timeout, an outage, a rate limit, ' +
     'a search that failed or found nothing, or what the assistant could not do. It was true for a moment, and a later ' +
@@ -220,9 +235,19 @@ export function recalledByToolOf(run: Pick<AgentRun, 'workingMemory'>): string[]
   return Array.isArray(texts) ? texts.filter((t: unknown): t is string => typeof t === 'string' && t.trim().length > 0) : [];
 }
 
-/** recall_memory's answer when it found nothing the run was not given already. */
+/**
+ * The note recall_memory gives the model when it found nothing the run was
+ * not given already. It is for the model only: the answer is structured
+ * (alreadyRecalled) so the run view says "No new memories found (4 already
+ * in context)" and never shows this sentence.
+ */
 export const ALREADY_RECALLED =
   'No other memories: the relevant ones are already in your context (Relevant Memories). There is no need to search memory again for them.';
+
+/** recall_memory's answer when every memory it found was given to the run already. */
+export function alreadyRecalled(count: number): { memories: string[]; alreadyInContext: number; note: string } {
+  return { memories: [], alreadyInContext: count, note: ALREADY_RECALLED };
+}
 
 /** The line under a "Relevant Memories" heading: these were looked up already. */
 export const RECALL_NOTE = 'Looked up in memory for this request already; call recall_memory only for something these do not cover.';
@@ -473,7 +498,7 @@ export class AgentMemoryKeeper {
       if (ranked.length === 0) return { result: 'No relevant memories found.' };
       const given = recalledMemoriesOf(run);
       const fresh = ranked.map((r) => recallText(r.item)).filter((t) => t && !given.some((g) => sameMemory(g, t)));
-      if (fresh.length === 0) return { result: ALREADY_RECALLED };
+      if (fresh.length === 0) return { result: alreadyRecalled(ranked.length) };
       run.workingMemory = { ...(run.workingMemory ?? {}), recalledByTool: [...recalledByToolOf(run), ...fresh] };
       return { result: fresh.map((t) => `- ${t}`).join('\n') };
     } catch (err: any) {

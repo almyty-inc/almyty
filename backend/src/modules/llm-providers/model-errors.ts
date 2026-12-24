@@ -128,6 +128,12 @@ export const PROVIDER_NO_CREDITS = 'PROVIDER_NO_CREDITS' as const;
 /** The reason, in plain words, a provider's models are unusable when its account is out of credits. */
 export const NO_CREDITS_REASON = "The provider's account has no credits.";
 
+/** The lead a run and the provider show for an account out of credits: which provider it is. */
+export function outOfCreditsAt(providerName?: string | null): string {
+  const name = (providerName ?? '').trim();
+  return name ? `Out of credits at ${name}.` : 'Out of credits.';
+}
+
 /**
  * `text` led by the plain reason, once: the vendor's words after it, and
  * nothing added when the text already says it (the typed error's message
@@ -136,7 +142,7 @@ export const NO_CREDITS_REASON = "The provider's account has no credits.";
 export function withNoCreditsReason(text?: string): string {
   const words = (text ?? '').trim();
   if (!words) return NO_CREDITS_REASON;
-  return words.startsWith(NO_CREDITS_REASON.replace(/\.$/, '')) ? words : `${NO_CREDITS_REASON} ${words}`;
+  return words.includes(NO_CREDITS_REASON.replace(/\.$/, '')) ? words : `${NO_CREDITS_REASON} ${words}`;
 }
 
 /**
@@ -145,7 +151,9 @@ export function withNoCreditsReason(text?: string): string {
  * credits are depleted", OpenAI's `insufficient_quota`, Anthropic's
  * "credit balance is too low". Not a per-minute rate limit: a 429 counts
  * only when its words say the money ran out, since a rate limit clears on
- * its own and must not take every model away.
+ * its own and must not take every model away. With the provider's name,
+ * the message leads with "Out of credits at <provider>.", which is what a
+ * failed run shows.
  */
 export class ProviderOutOfCreditsError extends Error {
   readonly code = PROVIDER_NO_CREDITS;
@@ -155,8 +163,14 @@ export class ProviderOutOfCreditsError extends Error {
     readonly providerId: string | undefined,
     readonly providerType: string | undefined,
     readonly vendorMessage?: string,
+    readonly providerName?: string,
   ) {
-    super(NO_CREDITS_REASON.replace(/\.$/, '') + (vendorMessage ? ` (${vendorMessage})` : '') + '.');
+    super(
+      (providerName ? `${outOfCreditsAt(providerName)} ` : '') +
+        NO_CREDITS_REASON.replace(/\.$/, '') +
+        (vendorMessage ? ` (${vendorMessage})` : '') +
+        '.',
+    );
     this.name = 'ProviderOutOfCreditsError';
   }
 }
