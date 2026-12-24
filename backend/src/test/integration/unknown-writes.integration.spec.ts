@@ -156,34 +156,50 @@ describeIfDb('durable runs step 4: a keyless write whose outcome was lost (real 
   const ofType = (log: AgentRunEvent[], type: string) => log.filter((e) => e.type === type);
   const toolResult = (w: any, id: string) => w.messages.rows().find((m: any) => m.toolCallId === id && m.type === 'tool_result');
 
-  it('killed mid-call on a keyless write: the resume tries it again with backoff, tells the model, and pauses for a person', async () => {
+  it('killed mid-call on a keyless write: the resume tries it again, and a retry that succeeds carries the run on with nobody asked', async () => {
     const { runId, w } = await start([callsTools([notify]), answers('Told her.')], [unavailable, ok({ messageId: 'm-1' })]);
-    expect(await drive(w.worker(), runId)).toBe('waiting');
+    expect(await drive(w.worker(), runId)).toBe('done');
 
     expect(w.toolCalls.map((c) => c.toolId)).toEqual([TOOL_NOTIFY, TOOL_NOTIFY, TOOL_NOTIFY]);
+    expect(w.modelCalls).toHaveLength(2);
+    const { log, row } = await expectSound(runId);
+    expect(row).toMatchObject({ status: AgentRunStatus.COMPLETED, output: 'Told her.' });
+    expect(row.workingMemory.unknownOutcomeCalls).toBeUndefined();
+    expect(w.approvals.rows).toEqual([]);
+    expect(ofType(log, 'tool_attempted').filter((e) => e.payload.phase === 'finished').map((e) => [e.payload.attempt, e.payload.outcome])).toEqual([
+      [1, 'unknown'],
+      [2, 'succeeded'],
+    ]);
+    expect(ofType(log, 'approval_requested')).toEqual([]);
+    // The model reads the result, and that the cut-off attempt may have gone through too.
+    expect(toolResult(w, 'tc-n').content).toContain('may already have gone through');
+    expect(toolResult(w, 'tc-n').content).toContain('It was tried again 2 times');
+    expect(toolResult(w, 'tc-n').content).toContain('m-1');
+  });
+
+  it('still unknown after every retry: the resume pauses for a person', async () => {
+    const { runId, w } = await start([callsTools([notify]), answers('Told her.')], [unavailable, unavailable, unavailable]);
+    expect(await drive(w.worker(), runId)).toBe('waiting');
+
+    expect(w.toolCalls).toHaveLength(4);
     expect(w.modelCalls).toHaveLength(1);
     const { log, row } = await expectSound(runId);
     expect(row.status).toBe(AgentRunStatus.WAITING_APPROVAL);
     expect(row.workingMemory.unknownOutcomeCalls).toEqual([
-      expect.objectContaining({ toolCallId: 'tc-n', toolId: TOOL_NOTIFY, approvalId: w.approvals.rows[0].id, attempts: [{ attempt: 1, outcome: 'unknown', httpStatus: 503 }, { attempt: 2, outcome: 'succeeded' }] }),
-    ]);
-    expect(ofType(log, 'tool_attempted').filter((e) => e.payload.phase === 'finished').map((e) => [e.payload.attempt, e.payload.outcome])).toEqual([
-      [1, 'unknown'],
-      [2, 'succeeded'],
+      expect.objectContaining({ toolCallId: 'tc-n', toolId: TOOL_NOTIFY, approvalId: w.approvals.rows[0].id }),
     ]);
     expect(ofType(log, 'approval_requested').some((e) => e.payload.kind === 'unknown_outcome')).toBe(true);
     // The approval shows the call with its personal data hidden, and the attempts.
     const [approval] = w.approvals.rows;
     expect(approval.payload).toMatchObject({ kind: 'unknown_outcome', tool: 'Send the customer a message', parameters: { text: 'Your refund is on its way' } });
     expect(JSON.stringify(approval.payload)).not.toContain(EMAIL);
-    expect(approval.payload.attempts.map((a: any) => a.outcome)).toEqual(['unknown', 'succeeded']);
-    // The model is told.
+    expect(approval.payload.attempts.map((a: any) => a.outcome)).toEqual(['unknown', 'unknown', 'unknown']);
     expect(toolResult(w, 'tc-n').content).toContain('may already have gone through');
-    expect(toolResult(w, 'tc-n').content).toContain('It was tried again 2 times');
+    expect(toolResult(w, 'tc-n').content).toContain('It was tried again 3 times');
   });
 
   it('approved: the run carries on to the end, and the call is not made again', async () => {
-    const { runId, w } = await start([callsTools([notify]), answers('Told her.')], [ok({ messageId: 'm-1' })]);
+    const { runId, w } = await start([callsTools([notify]), answers('Told her.')], [unavailable, unavailable, unavailable]);
     expect(await drive(w.worker(), runId)).toBe('waiting');
 
     await w.decide(w.approvals.rows[0].id, 'approved');
@@ -193,7 +209,7 @@ describeIfDb('durable runs step 4: a keyless write whose outcome was lost (real 
     const { log, row } = await expectSound(runId);
     expect(row).toMatchObject({ status: AgentRunStatus.COMPLETED, output: 'Told her.' });
     expect(row.workingMemory.unknownOutcomeCalls).toBeUndefined();
-    expect(w.toolCalls).toHaveLength(2);
+    expect(w.toolCalls).toHaveLength(4);
     expect(w.modelCalls).toHaveLength(2);
     expect(w.modelCalls[1].messages.find((m: any) => m.toolCallId === 'tc-n').content).toContain('A person checked this and approved carrying on.');
     expect(ofType(log, 'approval_decided').map((e) => [e.payload.kind, e.payload.status])).toEqual([['unknown_outcome', 'approved']]);
@@ -226,7 +242,7 @@ describeIfDb('durable runs step 4: a keyless write whose outcome was lost (real 
       ),
     );
     try {
-      const { runId, w } = await start([callsTools([notify]), answers('Told her.')], [ok({ messageId: 'm-1' })]);
+      const { runId, w } = await start([callsTools([notify]), answers('Told her.')], [unavailable, unavailable, unavailable]);
       // A viewer on the run's SSE stream from its first event, as /agents/:id/runs/:runId/stream writes it.
       const chunks: string[] = [];
       const abort = new AbortController();
@@ -238,7 +254,7 @@ describeIfDb('durable runs step 4: a keyless write whose outcome was lost (real 
       await viewing;
 
       // Every attempt was sent the real address.
-      expect(w.toolCalls.map((c) => c.parameters.to)).toEqual([EMAIL, EMAIL]);
+      expect(w.toolCalls.map((c) => c.parameters.to)).toEqual([EMAIL, EMAIL, EMAIL, EMAIL]);
       const { log } = await expectSound(runId);
       // The log keeps it where the resume reads it.
       expect(ofType(log, 'model_answered')[0].payload.response.message.toolCalls[0].parameters.to).toBe(EMAIL);
