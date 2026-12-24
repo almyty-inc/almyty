@@ -22,6 +22,7 @@ import { User } from '../../entities/user.entity';
 import { UserOrganization, OrganizationRole } from '../../entities/user-organization.entity';
 import { UserTeam } from '../../entities/user-team.entity';
 import { Workspace, WorkspaceStatus } from '../../entities/workspace.entity';
+import { WorkspaceLeaseWaiter } from '../../entities/workspace-lease-waiter.entity';
 import { Credential, CredentialType } from '../../entities/credential.entity';
 import { LlmProvider, LlmProviderStatus } from '../../entities/llm-provider.entity';
 import { LlmProviderType } from '../../entities/llm-provider-type';
@@ -155,7 +156,7 @@ describeIfDb('hosted runners follow-ups (real Postgres)', () => {
     notifications = { emit: jest.fn(async () => undefined) };
     queue = { add: jest.fn(async () => undefined), getRepeatableJobs: jest.fn(async () => []) };
     audit = new AuditLogService(repo(AuditLog), repo(User));
-    leases = new WorkspaceLeaseService(repo(Workspace), settings, repo(AgentRun), repo(AgentExecution));
+    leases = new WorkspaceLeaseService(repo(Workspace), settings, repo(AgentRun), repo(AgentExecution), repo(WorkspaceLeaseWaiter));
     hosted = new HostedRunnersService(
       repo(HostedRunner), repo(Environment), repo(Workspace), repo(Runner), queue as any, ds, settings, accessPolicy,
       { capacityFor: async () => ({ maxConcurrentRunners: 10, maxWorkspaces: 50, resourceClasses: null }) },
@@ -559,6 +560,47 @@ describeIfDb('hosted runners follow-ups (real Postgres)', () => {
       expect(await call(jobB)).toMatchObject({ kind: 'ready', lease: { holder: jobB } });
       expect(await leaseOf()).toMatchObject({ leaseHolder: jobB, leaseJob: true });
       await repo(AgentRun).update({ id: jobB }, { status: AgentRunStatus.COMPLETED });
+    });
+
+    it('hands the workspace to the job that has waited longest, not to whoever polls first', async () => {
+      // Benchmark on staging, 2026-12-23: a run waited 30 minutes (20 tries)
+      // while runs that started after it got the workspace.
+      const waiters = repo(WorkspaceLeaseWaiter);
+      const [jobA, jobB, jobC] = [await run(organizationId, owner), await run(organizationId, owner), await run(organizationId, owner)];
+      expect(await call(jobA)).toMatchObject({ kind: 'ready', lease: { holder: jobA } });
+      expect(await call(jobB)).toMatchObject({ kind: 'busy' });
+      expect(await call(jobC)).toMatchObject({ kind: 'busy' });
+      expect((await waiters.find({ where: { workspaceId }, order: { firstWaitAt: 'ASC' } })).map((w) => w.holder)).toEqual([jobB, jobC]);
+
+      // A ends. C happens to try first: B has waited longer, so C keeps waiting.
+      await repo(AgentRun).update({ id: jobA }, { status: AgentRunStatus.COMPLETED });
+      expect(await call(jobC)).toMatchObject({ kind: 'busy' });
+      // B keeps its place across tries (its first wait does not move).
+      expect(await call(jobB)).toMatchObject({ kind: 'ready', lease: { holder: jobB } });
+      expect((await waiters.find({ where: { workspaceId } })).map((w) => w.holder)).toEqual([jobC]);
+      await repo(AgentRun).update({ id: jobB }, { status: AgentRunStatus.COMPLETED });
+      expect(await call(jobC)).toMatchObject({ kind: 'ready', lease: { holder: jobC } });
+      expect(await waiters.count({ where: { workspaceId } })).toBe(0);
+      await repo(AgentRun).update({ id: jobC }, { status: AgentRunStatus.COMPLETED });
+    });
+
+    it('passes over a waiter that stopped trying or whose job ended', async () => {
+      const waiters = repo(WorkspaceLeaseWaiter);
+      const [holder, gone, quiet, next] = [await run(organizationId, owner), await run(organizationId, owner), await run(organizationId, owner), await run(organizationId, owner)];
+      expect(await call(holder)).toMatchObject({ kind: 'ready' });
+      expect(await call(gone)).toMatchObject({ kind: 'busy' });
+      expect(await call(quiet)).toMatchObject({ kind: 'busy' });
+      expect(await call(next)).toMatchObject({ kind: 'busy' });
+      // `gone` was cancelled while it waited; `quiet` has not tried in ten minutes (waiting on a person).
+      await repo(AgentRun).update({ id: gone }, { status: AgentRunStatus.CANCELLED });
+      await ds.query(`UPDATE workspace_lease_waiters SET "lastSeenAt" = now() - interval '10 minutes' WHERE holder = $1`, [quiet]);
+      await repo(AgentRun).update({ id: holder }, { status: AgentRunStatus.COMPLETED });
+      expect(await call(next)).toMatchObject({ kind: 'ready', lease: { holder: next } });
+      // The ended job left the queue; the quiet one keeps its row and its place for when it comes back.
+      expect((await waiters.find({ where: { workspaceId } })).map((w) => w.holder)).toEqual([quiet]);
+      await repo(AgentRun).update({ id: next }, { status: AgentRunStatus.COMPLETED });
+      expect(await call(quiet)).toMatchObject({ kind: 'ready', lease: { holder: quiet } });
+      await repo(AgentRun).update({ id: quiet }, { status: AgentRunStatus.COMPLETED });
     });
 
     it('lets two lone calls run one after the other, never at once', async () => {
