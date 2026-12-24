@@ -20,11 +20,21 @@ import { UNFINISHED_RUN_STATUSES, actionsOf, leaveOutRuns, unfinishedWakesNote }
 import { toolIdsOf } from './run-actions';
 
 /**
+ * How a save is written: a plain statement that is true now, dates resolved.
+ * A film (2026-12-23) saved "On 23 December 2026, user said they fly to
+ * Lisbon on 9 January; this likely means 9 January 2027, though the year
+ * was not explicitly stated."
+ */
+export const PLAIN_SAVE_RULE =
+  'Write it as a plain statement that is true now, with any relative or incomplete date resolved against today to a full date with its year ' +
+  '("The user flies to Lisbon on 9 January 2027."): no narration of when or how it was said, and no hedging.';
+
+/**
  * What the store_memory tool tells the model: when to save (every time it
  * learns something lasting, or only when the person asks it to remember
- * something) and what never to save. The rules are enforced too: every
- * save is screened against them (AgentMemoryKeeper), so this is guidance,
- * not the guard.
+ * something), how to word it, and what never to save. The rules are
+ * enforced too: every save is screened against them (AgentMemoryKeeper),
+ * so this is guidance, not the guard.
  */
 export function storeMemoryDescription(agent: Pick<Agent, 'memoryConfig'>): string {
   const s = memorySettings(agent.memoryConfig as AgentMemoryConfig);
@@ -32,7 +42,8 @@ export function storeMemoryDescription(agent: Pick<Agent, 'memoryConfig'>): stri
     s.save === 'asked'
       ? 'Save something to your memory, only when the person asks you to remember it.'
       : 'Save an important fact, preference, or piece of context to your memory for later conversations.';
-  return s.neverSave.length ? `${when} Never save: ${s.neverSave.join('; ')}.` : when;
+  const what = `${when} ${PLAIN_SAVE_RULE}`;
+  return s.neverSave.length ? `${what} Never save: ${s.neverSave.join('; ')}.` : what;
 }
 
 /**
