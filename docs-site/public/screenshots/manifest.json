@@ -6970,6 +6970,444 @@
       ],
       "sourceDigest": "0fddaad3742eaf6e7e0710a1cdf341097c86ea54328e161bfbe5154edbde44c7",
       "notes": "Local seeded Northwind AI demo stack (scripts/demo-seed), fake model vendors and company APIs; not staging or production data."
+    },
+    {
+      "id": "examples-open-weight-coding-agent-01-work-mode",
+      "title": "Open coder: work mode Single with DeepSeek V4.1 Flash",
+      "path": "screenshots/examples/open-weight-coding-agent/01-work-mode.png",
+      "capturedAt": "2026-12-23T08:06:13.000Z",
+      "status": "current",
+      "sha256": "643f27eec4f13282ada4d435c36f563cd69d95d21fe4630849e2b3964af66d90",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id/edit"
+      },
+      "sources": [
+        "frontend/src/pages/agent-builder.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "6862dd1ec1a3fbd521f03b72b4744b6be0395f7070953ac83d309cda0c9295c6",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-open-weight-coding-agent-02-shell-tool",
+      "title": "Open coder: the one shell tool under Capabilities",
+      "path": "screenshots/examples/open-weight-coding-agent/02-shell-tool.png",
+      "capturedAt": "2026-12-23T08:06:13.000Z",
+      "status": "current",
+      "sha256": "cef667872be507d827548031fd97e3618fed3bf220666292e745a78b71563f73",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id/edit"
+      },
+      "sources": [
+        "frontend/src/pages/agent-builder.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "6862dd1ec1a3fbd521f03b72b4744b6be0395f7070953ac83d309cda0c9295c6",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-open-weight-coding-agent-03-answer",
+      "title": "Open coder: the answer in almyty-chat with the PR and cost",
+      "path": "screenshots/examples/open-weight-coding-agent/03-answer.png",
+      "capturedAt": "2026-12-23T08:06:12.000Z",
+      "status": "current",
+      "sha256": "9e7a01761e8df256747aff064ff7b2f9d61bbe239f9cd033c8bab97af5575aff",
+      "source": {
+        "kind": "published-cli",
+        "package": "@almyty/chat",
+        "command": "almyty-chat northwind-ai/open-coder-deepseek"
+      },
+      "sources": [
+        "packages/chat-cli/src",
+        "packages/chat-cli/package.json"
+      ],
+      "sourceDigest": "3d31bfd21f66e01f2614065264e85a6c05e8b3844fe4ad4aa14469e4ec342be2",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-open-weight-coding-agent-04-run",
+      "title": "Open coder: the run, 58 s and $0.027",
+      "path": "screenshots/examples/open-weight-coding-agent/04-run.png",
+      "capturedAt": "2026-12-23T08:06:16.000Z",
+      "status": "current",
+      "sha256": "739facc3dbdbf9094420172a7bca79d750e3f92b55a8136cf90c7fcfb85e28af",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-open-weight-coding-agent-05-hidden-checks",
+      "title": "Open coder: hidden acceptance checks passing on the fix branch",
+      "path": "screenshots/examples/open-weight-coding-agent/05-hidden-checks.png",
+      "capturedAt": "2026-12-23T08:06:15.000Z",
+      "status": "historical",
+      "reason": "Terminal output of a program outside almyty (git and node test runner, or the calling partner agent) during a recorded staging run; kept as evidence of that run, nothing in almyty to recapture.",
+      "sha256": "2607d3e66aedd6df1151d7d7f0f686a0f1946fb92522945dab697f4849584f73",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-pr-review-bot-10-panel-woken",
+      "title": "Review panel: a run woken by GitHub",
+      "path": "screenshots/examples/pr-review-bot/10-panel-woken.png",
+      "capturedAt": "2026-12-23T08:25:05.000Z",
+      "status": "current",
+      "sha256": "821688bc26e326c13e364a042bb21ba7454fcf8a6610d75f47a079eca25bbab5",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-pr-review-bot-11-panel-findings",
+      "title": "Review panel: DeepSeek and Moonshot reviewers answering",
+      "path": "screenshots/examples/pr-review-bot/11-panel-findings.png",
+      "capturedAt": "2026-12-23T08:25:06.000Z",
+      "status": "current",
+      "sha256": "cb761f413065e61662dc2fb9d0f4e6d993cbac79f2b4bbbda9f8433cf53de7a4",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-pr-review-bot-12-panel-confirms",
+      "title": "Review panel: the second opinion confirms a finding",
+      "path": "screenshots/examples/pr-review-bot/12-panel-confirms.png",
+      "capturedAt": "2026-12-23T08:25:06.000Z",
+      "status": "current",
+      "sha256": "a17c3101860fd7841bf7e36be9193e43ba4c37bacab471c670ff4f0572b49fd5",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-pr-review-bot-13-panel-drafted-review",
+      "title": "Review panel: the drafted review in Approvals",
+      "path": "screenshots/examples/pr-review-bot/13-panel-drafted-review.png",
+      "capturedAt": "2026-12-23T08:25:07.000Z",
+      "status": "current",
+      "sha256": "5119f5470b1f1ee376c7f82decfc408dd67080c0f4bcbee8ae4a5e4d3decc333",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/approvals"
+      },
+      "sources": [
+        "frontend/src/pages/approvals.tsx",
+        "frontend/src/components/approvals"
+      ],
+      "sourceDigest": "54ffa38fd88b7d58c45b88dcef86e8d851892349ecb4db2037e2a8d0c20f7f76",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-github-issue-triage-11-woken-by-github",
+      "title": "Issue triage: runs woken by GitHub",
+      "path": "screenshots/examples/github-issue-triage/11-woken-by-github.png",
+      "capturedAt": "2026-12-23T17:03:51.000Z",
+      "status": "current",
+      "sha256": "259ef0886293d0b04545daf5c4c600770944133d740e467855c8fd739e05ae32",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-github-issue-triage-12-approval",
+      "title": "Issue triage: a drafted comment waiting for approval",
+      "path": "screenshots/examples/github-issue-triage/12-approval.png",
+      "capturedAt": "2026-12-23T17:03:53.000Z",
+      "status": "current",
+      "sha256": "a03b477e372ae768c2d96b3174b9d801c3b0df69b21422b6c4bf84ca3d1244c9",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-github-issue-triage-13-output",
+      "title": "Issue triage: the run output",
+      "path": "screenshots/examples/github-issue-triage/13-output.png",
+      "capturedAt": "2026-12-23T17:03:54.000Z",
+      "status": "current",
+      "sha256": "ed9c3f5f10a2ee8cdd4869b8dde3af97117cb2d57a697bfc8f0d4aece36e9509",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-your-api-in-a-coding-assistant-01-run-from-mcp",
+      "title": "A run started from Claude Code over MCP",
+      "path": "screenshots/examples/your-api-in-a-coding-assistant/01-run-from-mcp.png",
+      "capturedAt": "2026-12-23T08:22:48.000Z",
+      "status": "current",
+      "sha256": "121882d7afebe7809835b63de8cb584c7d9c2b9f3491e4a8ee75de6778b24f12",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-your-api-in-a-coding-assistant-02-acp-permission",
+      "title": "VS Code asks before the almyty agent edits a file (ACP)",
+      "path": "screenshots/examples/your-api-in-a-coding-assistant/02-acp-permission.png",
+      "capturedAt": "2026-12-23T08:08:11.000Z",
+      "status": "current",
+      "sha256": "a51b4fa47069f93a519a00ddaa89b8a9bae192423108dc2135329911157831e9",
+      "source": {
+        "kind": "published-cli",
+        "package": "@almyty/acp-server@1.6.1",
+        "command": "npx -y @almyty/acp-server@1.6.1 northwind-ai/<agent> (in VS Code with the ACP Client extension)"
+      },
+      "sources": [
+        "packages/acp-server/src",
+        "packages/acp-server/package.json"
+      ],
+      "sourceDigest": "11913bc7dfe7a38e05f0bb7b676e6be21e3cece1954f9f60ad8f2a42a28d9678",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-your-api-in-a-coding-assistant-03-acp-run",
+      "title": "A run started from VS Code over ACP",
+      "path": "screenshots/examples/your-api-in-a-coding-assistant/03-acp-run.png",
+      "capturedAt": "2026-12-23T08:08:14.000Z",
+      "status": "current",
+      "sha256": "be166a852f93ddb2d0a72483971ce6e489a400f539c638a3dea1fe355745efc9",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-agent-that-remembers-06-told-on-kimi",
+      "title": "Model switch: the facts told on Kimi K3.1 Pro",
+      "path": "screenshots/examples/agent-that-remembers/06-told-on-kimi.png",
+      "capturedAt": "2026-12-23T08:02:29.000Z",
+      "status": "current",
+      "sha256": "d8b28df607655dcb0a28dc66c745a9701931a24bf05668e25251367175c7f4df",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-agent-that-remembers-07-recalled-saved-by-run",
+      "title": "Model switch: recalled memories with saved by run",
+      "path": "screenshots/examples/agent-that-remembers/07-recalled-saved-by-run.png",
+      "capturedAt": "2026-12-23T08:02:32.000Z",
+      "status": "current",
+      "sha256": "f0d1c5bb3f6fa7098728df6f03ad93601f98dd53fc15b06c0fcdb49dd08cd5c9",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-agent-that-remembers-08-answer-deepseek",
+      "title": "Model switch: the DeepSeek answer uses the facts",
+      "path": "screenshots/examples/agent-that-remembers/08-answer-deepseek.png",
+      "capturedAt": "2026-12-23T08:02:30.000Z",
+      "status": "current",
+      "sha256": "23229fcdb61a0e2f9cd660723fce32dd0aa10d28c3b84b860f4f004ea22eb73c",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-agent-that-remembers-09-answer-mistral",
+      "title": "Model switch: the Mistral answer uses the facts",
+      "path": "screenshots/examples/agent-that-remembers/09-answer-mistral.png",
+      "capturedAt": "2026-12-23T08:02:31.000Z",
+      "status": "current",
+      "sha256": "d58f3f3dc21f701403ce09ef213c0704a750b4a5ed1bac239e4158db2d49694b",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-supplier-agent-over-a2a-01-approval-rule",
+      "title": "Trade desk: the discount approval rule",
+      "path": "screenshots/examples/supplier-agent-over-a2a/01-approval-rule.png",
+      "capturedAt": "2026-12-23T01:07:29.000Z",
+      "status": "current",
+      "sha256": "2f461672b9ed18d2991607116b596cb6481d455d0fc651d9f46d858e271699d8",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/settings/approvals/rules/new"
+      },
+      "sources": [
+        "frontend/src/pages/approval-rule.tsx",
+        "frontend/src/components/approvals"
+      ],
+      "sourceDigest": "9a935e44c106005600a6976babcbd6967a2e4f51989833648d0d663eb3bd7806",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-supplier-agent-over-a2a-02-a2a-channel",
+      "title": "Trade desk: the A2A channel, live",
+      "path": "screenshots/examples/supplier-agent-over-a2a/02-a2a-channel.png",
+      "capturedAt": "2026-12-23T01:08:31.000Z",
+      "status": "current",
+      "sha256": "6cbbce4e996e3078e152e05bb5a5954377a6af7f03e6ca9af2348e3545588c36",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id/channels/:channelId"
+      },
+      "sources": [
+        "frontend/src/pages/agent-channel.tsx",
+        "frontend/src/components/channels"
+      ],
+      "sourceDigest": "69facdb58cc19426f628b80187e8ec064c96294a05014a7560d731df47fddef4",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-supplier-agent-over-a2a-03-approval",
+      "title": "Trade desk: the discounted quote in Approvals",
+      "path": "screenshots/examples/supplier-agent-over-a2a/03-approval.png",
+      "capturedAt": "2026-12-23T01:14:05.000Z",
+      "status": "current",
+      "sha256": "1ad50433ab8b17b67a5e34e259f1c4250c742b682866037fa51f9d36a0243c77",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/approvals"
+      },
+      "sources": [
+        "frontend/src/pages/approvals.tsx",
+        "frontend/src/components/approvals"
+      ],
+      "sourceDigest": "54ffa38fd88b7d58c45b88dcef86e8d851892349ecb4db2037e2a8d0c20f7f76",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-supplier-agent-over-a2a-04-run",
+      "title": "Trade desk: the run started from A2A",
+      "path": "screenshots/examples/supplier-agent-over-a2a/04-run.png",
+      "capturedAt": "2026-12-23T01:16:10.000Z",
+      "status": "current",
+      "sha256": "602d9453101e418fa98f43185b1df73ee5986ec30aa1d169379625c63c93e35f",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/agents/:id"
+      },
+      "sources": [
+        "frontend/src/pages/agent-detail.tsx",
+        "frontend/src/components/agents"
+      ],
+      "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+    },
+    {
+      "id": "examples-supplier-agent-over-a2a-05-buyer-accepts",
+      "title": "Trade desk: the purchasing agent accepts the quote",
+      "path": "screenshots/examples/supplier-agent-over-a2a/05-buyer-accepts.png",
+      "capturedAt": "2026-12-23T01:15:47.000Z",
+      "status": "historical",
+      "reason": "Terminal output of a program outside almyty (git and node test runner, or the calling partner agent) during a recorded staging run; kept as evidence of that run, nothing in almyty to recapture.",
+      "sha256": "033a4031654245235e24e2cbfdaa4ed5aa2672326712cd6ecdad43d72310b4d5",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
     }
   ]
 }

@@ -135,7 +135,7 @@ describe('A2A streams follow the run through Redis, across pods', () => {
     expect(frames(res).map(describeFrame)).toEqual([
       'task TASK_STATE_SUBMITTED',
       'status TASK_STATE_WORKING',
-      'status TASK_STATE_WORKING "Waiting for approval by Northwind"',
+      'status TASK_STATE_WORKING "Waiting for approval from the Northwind team"',
       'status TASK_STATE_WORKING',
       'artifact text+data',
       `status TASK_STATE_COMPLETED "${QUOTE}"`,
@@ -168,7 +168,7 @@ describe('A2A streams follow the run through Redis, across pods', () => {
 
     expect(frames(res).map(describeFrame)).toEqual([
       'task TASK_STATE_WORKING',
-      'status TASK_STATE_WORKING "Waiting for approval by Northwind"',
+      'status TASK_STATE_WORKING "Waiting for approval from the Northwind team"',
       'artifact text',
       'status TASK_STATE_COMPLETED "Done."',
     ]);
@@ -190,6 +190,56 @@ describe('A2A streams follow the run through Redis, across pods', () => {
     await done;
     expect(frames(res).map(describeFrame).slice(-1)).toEqual(['status TASK_STATE_INPUT_REQUIRED "How many units?"']);
     expect(res.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('a rejection that stops the run ends the stream REJECTED, without the approver note', async () => {
+    const { svc } = serverOnPodB();
+    const res = makeRes();
+    const done = svc.handleJsonRpc(
+      gateway,
+      { on: jest.fn() } as any,
+      { jsonrpc: '2.0', method: 'SendStreamingMessage', id: 4, params: { message: { parts: [{ text: 'Quote at 20% off?' }] } } },
+      res as any,
+      { org, agent: {}, baseUrl: 'https://api.example.com', policy: null },
+    );
+    await until(() => frames(res).length >= 2);
+    current = makeRun({ status: 'waiting_approval' });
+    podA.emitEvent(RUN_ID, 'step.completed', { step: 1, status: 'waiting_approval' });
+    await until(() => frames(res).length >= 3);
+    current = makeRun({ status: 'cancelled', error: 'approval rejected: never above 5% for a new account' });
+    podA.emitEvent(RUN_ID, 'run.cancelled', { error: current.error, reasonCode: 'APPROVAL_REJECTED' });
+    await done;
+
+    expect(frames(res).map(describeFrame)).toEqual([
+      'task TASK_STATE_SUBMITTED',
+      'status TASK_STATE_WORKING',
+      'status TASK_STATE_WORKING "Waiting for approval from the Northwind team"',
+      'status TASK_STATE_REJECTED "Declined by the Northwind team."',
+    ]);
+    expect(res.writes.join('')).not.toContain('never above 5%');
+    expect(res.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('GetTask while the run waits for approval, then after it is approved', async () => {
+    current = makeRun({ status: 'waiting_approval', createdAt: new Date(Date.now() - 60_000) });
+    const { svc } = serverOnPodB();
+    const ctx = { org, agent: {}, baseUrl: 'https://api.example.com', policy: null };
+    const get = async () => {
+      const res = makeRes();
+      await svc.handleJsonRpc(gateway, { on: jest.fn() } as any, { jsonrpc: '2.0', method: 'GetTask', id: 5, params: { id: RUN_ID } }, res as any, ctx);
+      return (res.json as jest.Mock).mock.calls[0][0].result;
+    };
+    const waiting = await get();
+    expect(waiting.status.state).toBe('TASK_STATE_WORKING');
+    expect(waiting.status.message.parts).toEqual([{ text: 'Waiting for approval from the Northwind team' }]);
+
+    current = makeRun({ status: 'running', createdAt: new Date(Date.now() - 60_000) });
+    expect((await get()).status).toEqual({ state: 'TASK_STATE_WORKING', timestamp: expect.any(String) });
+
+    current = makeRun({ status: 'completed', output: 'Quote NWQ-1.', createdAt: new Date(Date.now() - 60_000) });
+    const completed = await get();
+    expect(completed.status.state).toBe('TASK_STATE_COMPLETED');
+    expect(completed.artifacts[0].parts).toEqual([{ text: 'Quote NWQ-1.' }]);
   });
 
   it('a stream reads the caller message.contextId and stamps it on the run, as SendMessage does', async () => {
@@ -300,7 +350,7 @@ describe('what a task shows an external caller', () => {
   it('a run waiting for approval is WORKING with a message naming who approves, never INPUT_REQUIRED', () => {
     const task = agentRunToTask(makeRun({ status: 'waiting_approval', output: 'internal draft' }) as any, [], { providerName: 'Northwind' });
     expect(task.status.state).toBe('TASK_STATE_WORKING');
-    expect(task.status.message!.parts).toEqual([{ text: 'Waiting for approval by Northwind' }]);
+    expect(task.status.message!.parts).toEqual([{ text: 'Waiting for approval from the Northwind team' }]);
   });
 
   it('adds a DataPart beside the text when the answer carries a JSON object', () => {

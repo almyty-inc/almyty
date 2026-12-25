@@ -363,8 +363,9 @@ export class A2AMessageHandler {
    * Each lifecycle event (a step ended, an approval was decided, the run
    * ended) is answered with the task as it now stands: a statusUpdate when
    * its state or status message changed (WORKING, WORKING "Waiting for
-   * approval by ...", INPUT_REQUIRED), and at the end the artifact, then the
-   * terminal statusUpdate. Frames go out one at a time in order, and the
+   * approval from ...", INPUT_REQUIRED), and at the end the artifact, then the
+   * terminal statusUpdate (COMPLETED, or REJECTED when a person turned the
+   * approval down and the run stopped). Frames go out one at a time in order, and the
    * response ends only after the last one is written: the old handler wrote
    * from an async listener that raced a synchronous end().
    *

@@ -28,6 +28,8 @@ export default {
   'oncall-alert-triage': 'On-call summaries from PagerDuty',
   'modernize-legacy-soap': 'An old SOAP service as tools',
   'multi-vendor-coding-fleet': 'Several coding assistants',
+  'open-weight-coding-agent': 'A coding agent on open-weight models',
+  'supplier-agent-over-a2a': 'A supplier agent other agents can ask',
 
   'support-separator': { type: 'separator', title: 'Support and sales' },
   'support-ticket-triage': 'Sort tickets, draft replies',
@@ -40,7 +42,7 @@ export default {
   'air-gapped-self-host': 'Inside your own network',
 
   'engineering-separator': { type: 'separator', title: 'Engineering' },
-  'your-api-in-a-coding-assistant': 'Your API in a coding assistant',
+  'your-api-in-a-coding-assistant': 'Your API or agent in a coding assistant',
   'npm-package-tools': 'A code library as tools',
   'expose-any-machine': 'Work on one of your machines',
 }

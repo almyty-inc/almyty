@@ -1,0 +1,143 @@
+# A coding agent on open-weight models
+
+## What you'll build
+
+A coding agent that fixes GitHub issues on its own. You give it an issue number. It reads the issue and the code on a machine almyty runs for you, changes the code, writes tests, runs them, pushes a branch and opens a pull request. It runs on one open-weight model, DeepSeek V4.1 Flash.
+
+![The agent's answer in the terminal: the pull request, the test summary, cause, fix and tests, and what the run cost](/screenshots/examples/open-weight-coding-agent/03-answer.png)
+
+The run above fixed issue #16 in our demo shop repository: two customers could buy the last mug at the same time, and the stock went to -1. The fix touched two files. The run took 58 seconds and cost $0.027 (69,694 tokens). The agent's own tests passed 19 of 19, and the fix passed all 6 of the checks we wrote for the issue and never showed the agent.
+
+Then we tried the same agent on 13 issues, against the same agent on other models. The [results](#what-we-measured) are below, with what they do and do not show. The short version: on these 13 issues, this one open-weight model passed as often as our baseline, at about a quarter of the cost.
+
+Everything here was built and run in the almyty UI on our staging installation, on 23 and 24 December 2026, in the demo organization Northwind AI. The repository, `almyty-inc/northwind-shop-demo`, is a small TypeScript shop with bugs written in on purpose.
+
+## What you need
+
+- **An almyty account** with hosted machines available (see [Hosted machines](/hosted-machines)).
+- **A provider that serves DeepSeek V4.1 Flash**, connected under **Models**. In our runs it came from Ollama Cloud (`deepseek-v4.1-flash:1214`).
+- **A GitHub token** that may read the repository, push branches and open pull requests, saved under **Credentials**.
+
+## 1. Give it a machine with your repository
+
+Open **Runners**, choose the **Hosted** tab and click **New environment**.
+
+1. **Name:** `northwind-shop`. The machine's tools are named after it.
+2. **Repository:** the https address of your repository.
+3. **Setup script:** what the project needs, for example `npm ci`.
+4. **Allowed sites:** `github.com` and `api.github.com`, plus your package registry if the setup script installs anything.
+5. **Secret variables:** add `GH_TOKEN`, **From credential**: your GitHub token. The value stays in **Credentials**; the machine reads it when it starts.
+6. Click **Create environment**.
+
+Nothing starts yet. The machine starts the first time the agent uses it.
+
+## 2. Create the agent
+
+Open **Agents**, click **Create agent** and pick **Autonomous**. Name it, for example `Open coder (DeepSeek)`.
+
+Under **Work mode**, keep **Single** ("One model does everything") and pick **DeepSeek V4.1 Flash** as the model.
+
+![Work mode Single, with DeepSeek V4.1 Flash as the one model](/screenshots/examples/open-weight-coding-agent/01-work-mode.png)
+
+Under **Capabilities**, pick the environment in **Runs on** and tick its shell tool, `env.northwind-shop.shell.exec`. It is the only tool the agent needs. In the builder it reads "Execute a one-shot shell command on the runner host".
+
+![The one shell tool, picked under Capabilities](/screenshots/examples/open-weight-coding-agent/02-shell-tool.png)
+
+Under **Run limits**, open **Advanced** and set **Max steps** to `40` and **Spending cap ($)** to `1.50`. A run that goes in circles then stops on its own (see [Run limits](/run-limits)).
+
+## 3. Tell it how to work
+
+The instructions do most of the work. These are the ones we used, word for word. Change the repository, the machine name and the paths to yours:
+
+```
+You are a coding agent for the GitHub repository almyty-inc/northwind-shop-demo (Node 22+, TypeScript run natively, tests with node:test via `npm test`, no dependencies). Someone asks you to fix a GitHub issue, by number, and names the branch to use. You do the whole job yourself: read the code, change it, run the tests, push the branch and open a pull request.
+
+Your only tool is env.northwind-shop.shell.exec, a shell on the hosted machine northwind-shop. GH_TOKEN there is a GitHub token for the repository. Never print or echo $GH_TOKEN. The repository is checked out in /workspace/repo. Other runs use that checkout at the same time, so never write a file, switch a branch or run `git checkout` there: you change code only in your own worktree, /workspace/wt/W, where W is the branch name with every "/" replaced by "-" (branch sb/x-9 -> worktree /workspace/wt/sb-x-9). Below, B is the branch name from the request and N the issue number.
+
+Read the issue:
+  curl -s -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/almyty-inc/northwind-shop-demo/issues/N | jq '{number,title,body}'
+
+Read the code without changing anything (always works, from any directory):
+  git -C /workspace/repo fetch -q origin && git -C /workspace/repo ls-tree -r --name-only origin/main
+  git -C /workspace/repo show origin/main:src/cart.ts
+
+Making the change:
+1. Create your worktree once: `mkdir -p /workspace/wt; rm -rf /workspace/wt/W; git -C /workspace/repo worktree prune; git -C /workspace/repo fetch -q origin && git -C /workspace/repo worktree add -B B /workspace/wt/W origin/main`. Pass cwd "/workspace/wt/W" on every later call.
+2. Write a whole file by calling shell.exec with command `cat > path/to/file` and input set to the full new file content. Read a file back with `cat -n path` before changing it again. Keep the existing style; change only what the issue needs.
+3. Add tests in test/ for every rule the issue states. Run `npm test` and read the output. Fix and rerun until everything passes. Do not stop on a failing test.
+4. `git add -A && git commit -q -m "<short message> (fixes #N)" && git push -q -f -u origin B 2>&1 | tail -3`
+5. Open the pull request:
+   jq -n --arg t "<title>" --arg b "<body>" --arg h "B" '{title:$t, head:$h, base:"main", body:$b}' | curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/almyty-inc/northwind-shop-demo/pulls -d @- | jq -r '.html_url // .message'
+   The body says what was wrong, what changed and how it was tested (paste the `npm test` summary lines), and ends with "Fixes #N". If a pull request for B already exists, push to the branch and give its link instead.
+6. Answer with the pull request link, the `npm test` summary (tests/pass/fail counts) and three short lines: cause, fix, tests.
+```
+
+Why each worktree gets its own folder: several runs can use the same machine. Each one works on its own copy, so two fixes never get in each other's way.
+
+Click **Save** and **Activate**.
+
+## 4. Give it an issue
+
+Under **Try it**, or from the terminal with `npx @almyty/chat <your-org>/<agent>`, write the issue and the branch to use:
+
+```
+Fix issue #16 in almyty-inc/northwind-shop-demo and open a pull request. Use branch fix/issue-16.
+```
+
+The run's page shows every shell call it made, what it cost, how many tokens it used and how long it took.
+
+![The run: 58 seconds, $0.027, 69,694 tokens](/screenshots/examples/open-weight-coding-agent/04-run.png)
+
+Do not take its word for it. Check the fix with tests the agent never saw. For issue #16 we wrote six: concurrent orders for the last item, lost updates, an order that must reserve all or nothing. Five of the six failed on `main`. On the agent's branch all six passed.
+
+![The checks the agent never saw: 6 passed, 0 failed](/screenshots/examples/open-weight-coding-agent/05-hidden-checks.png)
+
+## What we measured
+
+One good run proves little. So we wrote 13 issues for the same repository, from a simple aliasing bug to payment webhooks that arrive twice and delivery dates across time zones, holidays and daylight saving. For each issue we wrote checks the agents never saw. Each check fails on `main` and passes with a correct fix.
+
+Every setup got the same instructions, the same one shell tool, identical hosted machines, the same request and the same limits (40 steps, $1.50). Only the models changed. A run counts as passed when it finished, opened a pull request, and every hidden check passed.
+
+| Setup | Issues tried | Runs that passed | Average cost per fix | Compared with the baseline |
+|---|---|---|---|---|
+| Claude Sonnet 5.6, one model (baseline) | 13 | 26 of 26 | $0.137 | 100% |
+| DeepSeek V4.1 Flash, one model | 13 | 23 of 23 | $0.032 | 24% |
+| Cascade: DeepSeek V4.1 Flash drafts, Mistral Large 4 reviews and checks, Kimi K3.1 Pro takes over when a check fails | 13 | 26 of 26 | $0.095 | 69% |
+| Kimi K3.1 Pro, one model | 7 | 7 of 7 | $0.388 | 284% |
+| Amazon Ergo, one model | 5 | 4 of 5 | $0.340 | 249% |
+
+Cost is what almyty recorded for each run, at the providers' list prices. The whole test cost $12.46.
+
+What this shows, and what it does not:
+
+- **One open-weight model matched the baseline's pass rate, at about a quarter of the cost, on this set.** DeepSeek V4.1 Flash passed every run it finished. It used more tokens than Claude (usually 9 to 16 tool calls per fix, against Claude's 4 to 6), but each token cost much less. Both spent about 90 seconds of work per fix. On one of the hardest issues, the payment webhooks (#68), DeepSeek cost $0.0724 per fix and Claude $0.1497.
+- **The cascade added nothing we could measure here.** In 30 cascade runs the checker never failed an answer, so Kimi never took over. The reviewer asked for changes in most runs and DeepSeek made them, but DeepSeek alone already passed every issue. The cascade cost three times as much as DeepSeek alone, and took about four times as long.
+- **The set did not separate the contenders.** Every setup that finished a run passed it. So this shows parity on these 13 issues, not that one model equals another in general. Harder issues, or yours, may tell them apart.
+- **Some runs are missing.** DeepSeek has 23 runs rather than 26 because our account at the provider ran out of credits during the test; those runs never reached the model and are left out, not counted as failures. Kimi and Ergo were tried on fewer issues to stay within our test budget. The one Ergo failure used more than its 500,000-token budget.
+- **More tokens can cost more.** Kimi K3.1 Pro and Ergo cost more per fix than the baseline at that provider's prices, because they used three to eight times as many tokens.
+
+## Try a cheaper model on your own issues
+
+A table like this one tells you what happened on our 13 issues. Before you move your own work to a cheaper model, test it on yours. In almyty that takes minutes, because the model is one setting of the agent:
+
+1. On the agent's page, click **Duplicate**. Open the copy, click **Edit** and pick the other model under **Work mode**. Keep everything else the same: instructions, tools, limits.
+2. Pick a few closed issues from your own repository, with the fix you merged. Your existing tests, or a few new ones you keep out of the agent's reach, tell you whether a fix is right.
+3. Give both agents the same issues with the same request.
+4. Open each agent's **Runs** tab. Every run shows its cost, tokens, steps and duration, and the header shows **Total cost** and **Avg run time**. Check each pull request against your tests.
+
+If the cheaper model passes your checks as often, you have your answer. If it does not, you spent a few cents to find out.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| The first shell calls wait, and the run shows the machine waking | The machine was parked and is starting. The agent waits for it and carries on. |
+| **cwd is outside allowedCwdRoots** | The agent tried to work in a folder the environment does not allow. Tell it in the instructions which folders to use, as above. |
+| The run stops at **Max steps** or the spending cap | Look at the steps on the run's page. If it was going in circles, sharpen the instructions; if the job is simply big, raise the limit. |
+| The provider answers **402** | Your account at the model provider is out of credits. Add credits there; almyty shows the provider's message on the run. |
+
+## Related
+
+- [Hosted machines](/hosted-machines) · [Autonomous agents](/agents/autonomous) · [Run limits](/run-limits)
+- [A first pass on pull requests](/examples/pr-review-bot), to review what the agent opens
+- [Your agent in a coding assistant](/examples/your-api-in-a-coding-assistant), to use the same agent from your editor
