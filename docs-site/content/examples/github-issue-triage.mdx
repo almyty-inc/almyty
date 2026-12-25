@@ -8,6 +8,8 @@ An assistant that goes through the new issues in a GitHub repository every hour.
 
 This guide builds it for Tidewater Labs, a made-up company that makes the invoicing app Ledgerly, with its code in the repository `tidewater-labs/ledgerly`. The screenshots come from a test installation, so web addresses in them start with `http://localhost`. It takes about 20 minutes.
 
+[Step 8](#8-wake-it-the-moment-an-issue-opens) makes it react within seconds instead: GitHub wakes it when an issue is opened, and every comment waits for your approval. It shows a real run on our staging installation.
+
 ## What you need
 
 - **An almyty account** and a key for an AI model, for example from OpenAI.
@@ -137,6 +139,56 @@ On the **Overview** tab, under **Schedule**, click **Set up a schedule**.
 ![The schedule: every hour](/screenshots/examples/github-issue-triage/10-schedule.png)
 
 Because it only picks up issues that have no labels yet, running it every hour never labels the same issue twice. Each run is kept under **Runs**, with its cost.
+
+## 8. Wake it the moment an issue opens
+
+An hourly schedule means a new issue can wait up to an hour. To answer within seconds, make the assistant [always on](/agents/always-on) and let GitHub wake it whenever an issue is opened. It also helps to let it comment only after you approve, at least at first.
+
+We built this on our staging installation, for our demo shop repository `almyty-inc/northwind-shop-demo`, with Kimi K3.1 Pro as the model. The screenshots and numbers below come from that run.
+
+### In almyty
+
+On the assistant's page, find the **Always on** card and click **Set up always on**.
+
+1. **What it keeps doing:** the standing job. Ours started with: `Keep the issue tracker of almyty-inc/northwind-shop-demo tidy. Whenever you wake, triage every open issue that has no label yet.`
+2. **What wakes it:** click **Add a service** and choose **Another service that pushes changes**. Fill in:
+   - **Name:** `GitHub`.
+   - **How a push proves it came from the service:** **An HMAC signature over each push**. **Signature header:** `X-Hub-Signature-256`. **Algorithm:** **SHA-256**. **Encoding:** **hex**. **Before the signature:** `sha256=`.
+   - **Signing key:** a long random value you make up. You give GitHub the same value below.
+   - **Only wake when:** the body field `action` is `opened, reopened`. GitHub also sends a push when an issue is labelled or commented on, including by the assistant itself; this rule keeps those from waking it.
+   - **The line the wake shows:** for example `new issue on {{body.repository.name}}`. It appears as the run's input, so you can see why it woke.
+3. **What it may do on its own:** **Does things, and asks you first only before what you pick**. Take everything off the list except `github_issues_create_comment`. It then labels on its own and waits for you before every comment.
+4. Save. Copy the address shown under **Address and setup**.
+
+### In GitHub
+
+In the repository, open **Settings**, **Webhooks**, **Add webhook**.
+
+1. **Payload URL:** the address you copied. **Content type:** `application/json`. **Secret:** the same signing key.
+2. **Which events:** **Let me select individual events**, and tick only **Issues**.
+3. Click **Add webhook**.
+
+Pushes that do not carry a valid signature are refused, and the reason shows on the wake in almyty.
+
+### What happened
+
+When issue #30 was opened, the assistant woke 13 seconds later. Its runs show what woke them.
+
+![The Runs tab: runs woken by GitHub, the newest still running](/screenshots/examples/github-issue-triage/11-woken-by-github.png)
+
+In the run below it triaged two new reports. #30: signup refused an email address with an apostrophe. #31: an account was gone after the weekend, and the person could sign up again. It read the repository's code to find the cause of each, labelled both `bug`, and drafted one comment per issue. Our assistant also had GitHub's operation for reading a file, so it could point at the line; the cut-down file in step 3 does not include it.
+
+Both comments waited in **Approvals**, with the issue and the full text.
+
+![A drafted comment waiting for approval: Ask before "Create an issue comment"](/screenshots/examples/github-issue-triage/12-approval.png)
+
+After **Approve**, this went on #30:
+
+> Thanks for the clear reproduction, and sorry for the frustration. This is a bug: `src/validate.ts:14` limits the local part of an email address to letters, digits, dots, underscores, and hyphens, so the apostrophe in your address can never match. I've labelled this `bug`; the next step is to update the signup validation and add a regression test for valid addresses containing apostrophes. Northwind triage bot
+
+Both diagnoses were right, with the right file and line: the email check on line 14 of `src/validate.ts`, and accounts kept in memory on line 5 of `src/server.ts`, so a restart loses them. It found no earlier duplicates, and closed nothing. The run took 27 steps, 1 minute 3 seconds and $0.22.
+
+![The run's output: both issues labelled bug, one comment each, both still open](/screenshots/examples/github-issue-triage/13-output.png)
 
 ## Make it yours
 

@@ -8,6 +8,8 @@ An account notes assistant for your account managers. On Monday, Daniel tells it
 
 This guide builds it for Parcelwise, a made-up company that sells shipping software to online shops, and its made-up customer Kestrel Coffee Co. The screenshots come from a test installation, so web addresses in them start with `http://localhost`. It takes about 15 minutes, and you need nothing but almyty: it keeps the memory itself.
 
+The memory stays when you switch the AI model, even to one from another company: [step 7](#7-switch-the-model-keep-the-memory) shows a real run on our staging installation.
+
 ## What you need
 
 - **An almyty account** with an AI model connected (**Models**, **Connect a provider**; see step 1 of [Answer product questions from your help center](/examples/docs-deflection-bot#1-connect-an-ai-model)).
@@ -106,6 +108,41 @@ Ask it about a customer it knows nothing about, and it says so instead of making
 ![Memory in the sidebar: the three shared facts, each with a delete button](/screenshots/examples/agent-that-remembers/05-org-memory.png)
 
 See [Memory](/memory) for how long each kind of memory is kept.
+
+## 7. Switch the model, keep the memory
+
+The memory belongs to the agent, not to the AI model. Switch the model, even to one from another company, and the new model uses what the old one saved. We tried this on our staging installation in December 2026 with a personal assistant: memory on, **This agent's own**, **Facts it learns**, no tools, and one line of instructions, `You're my personal assistant. Answer straight away.`
+
+**On Kimi K3.1 Pro (Moonshot)**, in the first conversation, we told it four things:
+
+> Quick things to remember about me: I'm allergic to peanuts. My daughter Mia has football on Tuesdays at 17:00. I hate long lists, so keep it short. And I fly to Lisbon on 9 January.
+
+![The first conversation, on Kimi K3.1 Pro: the message and its reply](/screenshots/examples/agent-that-remembers/06-told-on-kimi.png)
+
+It saved one memory per fact. What we said, and what it wrote down:
+
+| What we said | What it saved |
+|---|---|
+| I'm allergic to peanuts. | The user is allergic to peanuts. |
+| My daughter Mia has football on Tuesdays at 17:00. | The user's daughter Mia has football on Tuesdays at 17:00. |
+| I hate long lists, so keep it short. | The user dislikes long lists and prefers short, concise responses. |
+| And I fly to Lisbon on 9 January. | The user flies to Lisbon on 9 January 2027. |
+
+The year in the last one is the model's own reading: we said "9 January" on 23 December. It is worth checking such additions on the **Memory** tab.
+
+**On DeepSeek V4.1 Flash.** We clicked **Edit**, picked the new model under **Work mode** and saved. Nothing else changed. In a new, empty conversation we asked: `Plan my Tuesday evening, dinner included, and tell me what to pack for my trip.` The plan had Mia's football at 17:00, a dinner without peanuts, and packing for Lisbon in January.
+
+![On DeepSeek V4.1 Flash, in a new conversation: the plan uses all four facts](/screenshots/examples/agent-that-remembers/08-answer-deepseek.png)
+
+**On Mistral Large 4 (Mistral AI).** The same again. We asked: `Which day is my flight again, and what snack should I take on the plane?` It answered that the flight is on Saturday, 9 January 2027, and suggested a peanut-free snack.
+
+![On Mistral Large 4: the flight date and a peanut-free snack](/screenshots/examples/agent-that-remembers/09-answer-mistral.png)
+
+**Where each fact came from.** Open a run on the **Runs** tab. Its first step, **Recalled from memory**, lists the memories it was given, each with **saved by run** and a link. The link opens the run that saved it, here the first conversation on Kimi, with the message we wrote.
+
+![The DeepSeek run recalled four memories, each saved by run 58ba5688, the conversation on Kimi](/screenshots/examples/agent-that-remembers/07-recalled-saved-by-run.png)
+
+How well each model followed "I hate long lists" varied: the Kimi and Mistral replies were one or two sentences; the DeepSeek plan was two short bulleted lists. Every answer used the facts. The three conversations cost $0.0149, $0.0023 and $0.0057.
 
 ## Make it yours
 
