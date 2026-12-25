@@ -1,6 +1,7 @@
 import { AgentRun, AgentRunStatus } from '../../entities/agent-run.entity';
 import { Message, MessageRole } from '../../entities/message.entity';
 import { isPublicTurn } from '../gateways/visitor-transcript';
+import { approvalEnding } from '../gateways/channels/visitor-reply-stream';
 import type {
   Task,
   TaskStatus,
@@ -26,7 +27,7 @@ export interface TaskViewOptions {
 }
 
 /**
- * Map an AgentRunStatus to the corresponding A2A TaskState.
+ * Map an AgentRun to the corresponding A2A TaskState.
  *
  * A2A v1.0 carries the ProtoJSON encoding of the `TaskState` enum on every
  * binding, JSON-RPC included, hence the TASK_STATE_* values. (v0.2.x / v0.3.x
@@ -34,9 +35,14 @@ export interface TaskViewOptions {
  *
  * WAITING_APPROVAL is WORKING, with a status message saying so (see
  * approvalStatusText). A person on the provider's side has to approve; the
- * caller has nothing to send. INPUT_REQUIRED and AUTH_REQUIRED are the
- * interrupted states in which the CALLER must act (send input, present
- * credentials), and a conforming client stops and waits on itself there.
+ * caller has nothing to send. INPUT_REQUIRED ("the agent requires
+ * additional user input") and AUTH_REQUIRED ("authentication is required")
+ * are the interrupted states in a2a.proto, in which the CALLER must act:
+ * a conforming client stops there, and a blocking SendMessage returns,
+ * waiting on itself for a move it can never make. How the wait ends is
+ * mapped in agentRunToTask: approved, the task goes on WORKING; turned
+ * down so the run stops, REJECTED ("the agent has decided to not perform
+ * the task ... once it has determined it can't or won't proceed").
  */
 export function mapRunStatusToTaskState(status: AgentRunStatus): TaskState {
   switch (status) {
@@ -63,11 +69,27 @@ export function mapRunStatusToTaskState(status: AgentRunStatus): TaskState {
   }
 }
 
+/** Who approves, in the caller's words: "the Northwind team", or the agent's owner. */
+function approverOf(providerName?: string | null): string {
+  const who = providerName?.trim();
+  return who ? `the ${who} team` : 'the agent’s owner';
+}
+
 /** The status message of a task whose run waits for a person on the provider's side. */
 export function approvalStatusText(providerName?: string | null): string {
-  const who = providerName?.trim();
-  return who ? `Waiting for approval by ${who}` : 'Waiting for approval by the agent’s owner';
+  return `Waiting for approval from ${approverOf(providerName)}`;
 }
+
+/** The status message of a task whose run an approval decision stopped. */
+export function approvalEndText(ending: string, providerName?: string | null): string {
+  const who = approverOf(providerName);
+  return ending === 'approval.expired'
+    ? `Stopped: nobody from ${who} approved this in time.`
+    : `Declined by ${who}.`;
+}
+
+/** The status message of a failed task: the error itself stays with the provider. */
+export const FAILED_STATUS_TEXT = 'The agent could not finish this request.';
 
 /** A timestamp as ISO 8601, whether the row handed back a Date or a string. */
 function isoOf(value: unknown): string | undefined {
@@ -170,19 +192,32 @@ export function agentRunToTask(run: AgentRun, messages: Message[], options: Task
     state = 'TASK_STATE_SUBMITTED';
   }
 
+  // A run a person on the provider's side stopped by turning an approval
+  // down is the agent declining the task (REJECTED, terminal); one stopped
+  // because nobody decided in time is CANCELED. The same reading of the
+  // run as the web chat's (visitor-reply-stream.ts approvalEnding).
+  const approvalEnd = run.status === AgentRunStatus.CANCELLED ? approvalEnding(run) : undefined;
+  if (approvalEnd === 'approval.rejected') state = 'TASK_STATE_REJECTED';
+
   // Prefer the external A2A contextId (set via SendMessage message.contextId)
   // over the internal conversationId so round-trip filtering works. Fall back
   // to the run id: TaskStatusUpdateEvent.contextId is required, so a Task
   // without one cannot produce a valid stream event.
   const contextId = run.metadata?.a2aContextId || run.conversationId || run.id;
 
-  // The latest status message: the wait for approval, the error, or the output.
+  // The latest status message: the wait for approval, how it ended, or the
+  // agent's own words to the caller (its answer, or the question it waits
+  // on). Never the run's error text or the approver's note: those are the
+  // provider's internals (tool failures, spend caps, a manager's reasons),
+  // which a web chat visitor is not shown either.
   const statusParts: Part[] = [];
   if (run.status === AgentRunStatus.WAITING_APPROVAL) {
     statusParts.push(textPart(approvalStatusText(options.providerName)));
-  } else if (state === 'TASK_STATE_FAILED' && run.error) {
-    statusParts.push(textPart(run.error));
-  } else if (run.output) {
+  } else if (approvalEnd) {
+    statusParts.push(textPart(approvalEndText(approvalEnd, options.providerName)));
+  } else if (state === 'TASK_STATE_FAILED') {
+    statusParts.push(textPart(FAILED_STATUS_TEXT));
+  } else if (run.output && (state === 'TASK_STATE_COMPLETED' || state === 'TASK_STATE_INPUT_REQUIRED')) {
     const text =
       typeof run.output === 'string' ? run.output : JSON.stringify(run.output);
     if (text.trim()) statusParts.push(textPart(text));
