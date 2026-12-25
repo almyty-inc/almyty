@@ -8,7 +8,10 @@ import { AgentRuntimeService } from '../agents/agent-runtime.service';
 import { agentRunToTask, type TaskViewOptions } from './a2a-task.mapper';
 import { findGatewayRun } from '../gateways/gateway-servable';
 import type { Task } from './types/a2a-spec.types';
-import { A2A_ERROR_CODES } from './types/a2a-spec.types';
+import { A2A_ERROR_CODES, TERMINAL_TASK_STATES } from './types/a2a-spec.types';
+
+/** How AgentRuntimeService.handleApprovalDecided words the error of a run a rejection stopped. */
+const APPROVAL_REJECTED_ERROR = 'approval rejected';
 
 export class A2ATaskHandler {
   constructor(
@@ -55,7 +58,7 @@ export class A2ATaskHandler {
     // Ensure clients can observe the WORKING state before terminal states.
     // If the run completed within 1s of creation, report WORKING so polling
     // clients see the expected state transition (SUBMITTED -> WORKING -> COMPLETED).
-    const isTerminal = ['TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED'].includes(task.status.state);
+    const isTerminal = TERMINAL_TASK_STATES.includes(task.status.state);
     if (isTerminal && run.createdAt) {
       const ageMs = Date.now() - new Date(run.createdAt).getTime();
       if (ageMs < 2000) {
@@ -223,6 +226,7 @@ export class A2ATaskHandler {
         TASK_STATE_COMPLETED: 'completed',
         TASK_STATE_FAILED: 'failed',
         TASK_STATE_CANCELED: 'cancelled',
+        TASK_STATE_REJECTED: 'cancelled',
         // v0.2 lowercase names (backwards compat)
         submitted: 'pending',
         working: ['pending', 'running'],
@@ -230,6 +234,7 @@ export class A2ATaskHandler {
         completed: 'completed',
         failed: 'failed',
         canceled: 'cancelled',
+        rejected: 'cancelled',
       };
       const dbStatus = statusMap[params.status];
       if (dbStatus) {
@@ -239,7 +244,7 @@ export class A2ATaskHandler {
           if (isWorkingFilter) {
             const cutoff = new Date(Date.now() - 1000);
             qb.andWhere(
-              '(run.status IN (:...statuses) OR (run.status IN (:...terminalStatuses) AND run."createdAt" > :cutoff))',
+              '(run.status IN (:...statuses) OR (run.status IN (:...terminalStatuses) AND run.\"createdAt\" > :cutoff))',
               { statuses: dbStatus, terminalStatuses: ['completed', 'failed', 'cancelled'], cutoff },
             );
           } else {
@@ -247,6 +252,13 @@ export class A2ATaskHandler {
           }
         } else {
           qb.andWhere('run.status = :status', { status: dbStatus });
+          // A cancelled run an approval rejection stopped is REJECTED, any
+          // other CANCELED (a2a-task.mapper.ts, approvalEnding).
+          if (params.status === 'TASK_STATE_REJECTED' || params.status === 'rejected') {
+            qb.andWhere('run.error LIKE :rejected', { rejected: `${APPROVAL_REJECTED_ERROR}%` });
+          } else if (params.status === 'TASK_STATE_CANCELED' || params.status === 'canceled') {
+            qb.andWhere('(run.error IS NULL OR run.error NOT LIKE :rejected)', { rejected: `${APPROVAL_REJECTED_ERROR}%` });
+          }
         }
       } else {
         throw Object.assign(new Error(`Invalid status filter: ${params.status}`), {
@@ -303,7 +315,7 @@ export class A2ATaskHandler {
       const messages = await this.helpers.getRunMessages(run);
       const task = agentRunToTask(run, messages, view);
       // Apply same WORKING state buffer as GetTask
-      const isTerminal = ['TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED'].includes(task.status.state);
+      const isTerminal = TERMINAL_TASK_STATES.includes(task.status.state);
       if (isTerminal && run.createdAt) {
         const ageMs = Date.now() - new Date(run.createdAt).getTime();
         if (ageMs < 2000) {

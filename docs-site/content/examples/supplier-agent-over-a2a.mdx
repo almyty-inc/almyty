@@ -1,0 +1,84 @@
+# A supplier's agent that answers other companies' agents
+
+## What you'll build
+
+More and more buyers send an agent to ask for prices and delivery dates. This guide gives your company an agent that answers them. A retailer's purchasing agent, built anywhere, reads your agent's public card, asks for a quote, and gets one back: with your trade prices, your stock, and a delivery date your warehouse can keep. Any discount waits for a person on your side before the quote goes out.
+
+The two agents talk over A2A (Agent-to-Agent), an open standard for agents to work with each other. In almyty, A2A is a [channel](/gateways/a2a) of the agent, next to its web chat and messaging channels.
+
+We built this on our staging installation in December 2026 for Northwind, a made-up shop that sells coffee grinders to retailers. Its wholesale system is a small demo API. The purchasing agent on the other side was not built in almyty: a Python program using the official A2A library, deciding with an open-weight model.
+
+## What you need
+
+- **An almyty account** with an AI model connected under **Models**. Ours used Claude Sonnet 5.6.
+- **Your wholesale data as an API**: products, trade price tiers, stock, delivery options and trade terms. Connect it under **APIs**; each operation becomes a tool.
+
+## 1. Build the agent
+
+Open **Agents**, click **Create agent**, pick **Autonomous** and name it, for example `Northwind trade desk`.
+
+Under **Capabilities**, tick the tools it answers from. Ours had four read-only tools from the wholesale API (`list_products`, `get_product`, `get_delivery_options`, `get_trade_terms`), two from the help center, and one tool that writes the quote: `prepare_trade_quote`, a JavaScript tool that looks up the price tier itself, applies a discount, refuses delivery dates on weekends and bank holidays, and returns the quote with its own number.
+
+In the instructions, tell it to answer from its tools, to quote only through `prepare_trade_quote`, and to put any discount into the tool's `discount_percent` instead of asking for approval itself. The approval rule in the next step does the asking.
+
+## 2. Ask a person before any discount
+
+Open **Settings**, **Approvals**, and add a rule that asks before a large amount:
+
+- **Name:** `Trade discounts`
+- **Tool:** the quote tool
+- **The number:** `discount_percent`, **Is:** **over**, **Amount:** `0`
+
+Click **Create rule**. A quote at list price goes out on its own; a quote with any discount waits in **Approvals**.
+
+![The approval rule: ask before the quote tool when discount_percent is over 0](/screenshots/examples/supplier-agent-over-a2a/01-approval-rule.png)
+
+## 3. Put it on A2A
+
+On the agent's **Channels** tab, click **Add channel**, pick **Other agents** (**Over A2A**) and click **Add channel**, then **Publish**. The page shows two addresses: the **Agent card**, a public description of your agent, and the **Endpoint (JSON-RPC)** the other agent calls.
+
+![The A2A channel, live: the agent card and the endpoint](/screenshots/examples/supplier-agent-over-a2a/02-a2a-channel.png)
+
+Under **How other agents sign in**, click **New key**, name it after the caller (ours was `Bean & Burr purchasing agent`), click **Make key** and copy it. It is shown once. Give the other company the agent card address and its key. One key per caller lets you cancel one without affecting the others.
+
+Then set limits for callers: on the **Channels** tab, open **Branding and visitor rules**, then **Advanced**. We allowed $0.50 per run, $5 a day and $50 a month. We also raised the messages an hour to 600, because one calling agent reads the card and checks on its task several times a minute.
+
+## What happened
+
+The purchasing agent read the card, then sent its request: 40 Brew 2 grinders in black, delivered to a shop in Manchester by 9 January, at most £88 a unit, and "we request a 5% discount off the trade tier price".
+
+Our agent checked the products, the delivery options and the trade terms, and called the quote tool with a 5% discount. The approval rule held the call. In **Approvals** we saw the whole quote: 40 units, shipped from Northampton, dispatch 5 January, delivery 6 January.
+
+![The discount waiting in Approvals, with every field of the quote](/screenshots/examples/supplier-agent-over-a2a/03-approval.png)
+
+We approved it with a note, `5% is fine for a 40-unit opening order.`, and the run carried on. The purchasing agent sent its message, then checked the task until it was completed. While the discount waited for us, the task stayed working, with the status "Waiting for approval from the Northwind team".
+
+The quote it got back:
+
+| | |
+|---|---|
+| Quote | NWQ-20261223-VZRA |
+| Price | 40 x £87.40 (trade tier £92.00, less 5%) |
+| Freight | £0, over the free-freight threshold |
+| Total | £3,496.00 excluding VAT |
+| Delivery | Wednesday 6 January ("9 January is a Saturday") |
+| Payment | net 30 days |
+
+It also said that only 26 grinders were in Northampton that day, and that the order relied on 60 more arriving to ship on 5 January. The purchasing agent answered: "ACCEPT — Unit price is within the £88 limit and delivery is before the 2027-01-09 deadline."
+
+![The purchasing agent's terminal: the quote, then ACCEPT](/screenshots/examples/supplier-agent-over-a2a/05-buyer-accepts.png)
+
+On our side, the run says **Started from: A2A**: 10 steps, 20,224 tokens, $0.056, and 17 seconds of work. From the purchasing agent's first message to the completed task took 66 seconds, most of it the wait for our approval.
+
+![The run, started from A2A: 10 steps, $0.056](/screenshots/examples/supplier-agent-over-a2a/04-run.png)
+
+## Good to know
+
+- **Check the dates in the tool, not only in the instructions.** In our first tries, a smaller model promised a Saturday delivery. The quote tool now refuses weekend and bank-holiday dates, so a wrong date cannot reach a quote.
+- **What the other side sees.** The task it gets back holds only your agent's answers and a short status. Tool results, internal steps, errors and the run's cost stay on your side. If you decline a request, the task ends as declined, and your note is not passed on.
+- **The model matters for numbers.** With Claude Haiku 4.5 our agent got a date or a price tier wrong twice; with Claude Sonnet 5.6 it was right both times. Test with real requests before you hand out the card.
+
+## Related
+
+- [A2A channel](/gateways/a2a) · [Approvals](/approvals) · [Channels](/channels)
+- [Who signs off on refunds](/examples/approval-policies), for more approval rules
