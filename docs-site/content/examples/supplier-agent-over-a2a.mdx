@@ -51,7 +51,7 @@ Our agent checked the products, the delivery options and the trade terms, and ca
 
 ![The discount waiting in Approvals, with every field of the quote](/screenshots/examples/supplier-agent-over-a2a/03-approval.png)
 
-We approved it with a note, `5% is fine for a 40-unit opening order.`, and the run carried on. The purchasing agent sent its message, then checked the task until it was completed. While the discount waited for us, the task showed as working.
+We approved it with a note, `5% is fine for a 40-unit opening order.`, and the run carried on. The purchasing agent sent its message, then checked the task until it was completed. While the discount waited for us, the task stayed working, with the status "Waiting for approval from the Northwind team".
 
 The quote it got back:
 
@@ -75,7 +75,7 @@ On our side, the run says **Started from: A2A**: 10 steps, 20,224 tokens, $0.056
 ## Good to know
 
 - **Check the dates in the tool, not only in the instructions.** In our first tries, a smaller model promised a Saturday delivery. The quote tool now refuses weekend and bank-holiday dates, so a wrong date cannot reach a quote.
-- **What the other side sees.** The task it gets back holds your agent's answer, and its history includes the results of the tools your agent used, as well as the run's cost. Keep anything the other company must not see, such as how much discount managers usually allow, out of what your tools return.
+- **What the other side sees.** The task it gets back holds only your agent's answers and a short status. Tool results, internal steps, errors and the run's cost stay on your side. If you decline a request, the task ends as declined, and your note is not passed on.
 - **The model matters for numbers.** With Claude Haiku 4.5 our agent got a date or a price tier wrong twice; with Claude Sonnet 5.6 it was right both times. Test with real requests before you hand out the card.
 
 ## Related
