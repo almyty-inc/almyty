@@ -8,6 +8,8 @@ An assistant that reviews every new pull request in a GitHub repository before a
 
 This guide builds it for Tidewater Labs, a made-up company that makes the invoicing app Ledgerly (repository `tidewater-labs/ledgerly`). The picture above shows the review exactly as almyty sent it to GitHub, laid out the way GitHub shows it. The other screenshots come from a test installation, so web addresses in them start with `http://localhost`. It takes about 20 minutes.
 
+[Step 7](#7-a-review-panel-from-several-ai-companies) goes further: a panel of reviewers on models from different companies, woken by GitHub the moment a pull request opens, with one combined review posted after a person approves it. It shows a real run on our staging installation.
+
 ## What you need
 
 - **An almyty account** and a key for an AI model, for example from OpenAI.
@@ -115,11 +117,64 @@ On the **Overview** tab, under **Schedule**, click **Set up a schedule**. **Repe
 
 It reads the reviews each pull request already has and skips the ones it reviewed, so a pull request gets one first pass, not one every half hour.
 
+## 7. A review panel from several AI companies
+
+One model has its blind spots. A panel lowers the odds that a bug gets past all of them: reviewers on models from different companies each look from their own angle, a model from yet another company tries to refute every finding, and only what holds up goes into one combined review. The review is posted only after a person approves it.
+
+We built this panel on our staging installation, for our demo shop repository `almyty-inc/northwind-shop-demo`, and ran it on real pull requests. The screenshots and numbers below come from those runs.
+
+### Set up the panel
+
+Open the assistant, click **Edit**, and under **Work mode** keep **Single** with a strong main model (ours was Claude Sonnet 5.6). It leads: it reads the pull request, hands it out and writes the review. Under the section's own **Advanced**, add the models it may hand work to. Give each a name under its **Advanced**, so you can tell them apart in the run:
+
+| Name | Model | Looks for |
+|---|---|---|
+| Security reviewer (DeepSeek) | DeepSeek V4.1 Flash | money, input, abuse |
+| Correctness reviewer (Moonshot) | Kimi K3.1 Pro | logic errors |
+| Tests reviewer (Amazon) | Amazon Ergo | tests that would miss a bug |
+| Second opinion (Mistral) | Mistral Large 4 | tries to refute each finding |
+
+In the instructions, tell the lead to send the patch to each reviewer, then send every finding to the second opinion, and to keep only what it confirms. The second opinion was asked: "Try to refute each finding against the code below. Answer CONFIRMED or REFUTED with one or two sentences citing the code."
+
+### Wake it when a pull request opens, and ask before posting
+
+Instead of a schedule, make it [always on](/agents/always-on) and let GitHub wake it. Set up the GitHub push wake as in [Sort new GitHub issues](/examples/github-issue-triage#8-wake-it-the-moment-an-issue-opens), with these differences: in GitHub, pick **Pull requests** as the event, and in almyty, under **Only wake when**, the body field `action` is `opened, synchronize` (a new pull request, or new commits on one). As what it keeps doing, we wrote:
+
+```
+Review every pull request on almyty-inc/northwind-shop-demo that was just opened or got new commits. The push that woke you names the pull request (its number is in what GitHub sent): review that one, as your instructions say. Leave other pull requests alone.
+```
+
+Under **What it may do on its own**, pick **Does things, and asks you first only before what you pick**, and keep the tool that posts the review on the list. Every review then waits for your OK in **Approvals**.
+
+### What happened on a real pull request
+
+Pull request #28, "Gift cards at checkout", had two bugs written in on purpose and not hinted anywhere: the card paid `Math.max` of its balance and the order total instead of `Math.min`, so a 25 euro card paid a 100 euro order; and the balance was taken off a copy of the card, so one card could be used again and again.
+
+The panel woke by itself 14 seconds after the pull request was opened. The run's input says what woke it.
+
+![The Runs tab: a new run, woken by GitHub, from Always on](/screenshots/examples/pr-review-bot/10-panel-woken.png)
+
+All three reviewers found the first bug; the security and correctness reviewers found the second. Each step shows what the lead asked and what the reviewer answered, with its model, time and cost.
+
+![The security reviewer (DeepSeek) and the correctness reviewer (Moonshot) answering, each with its model and cost](/screenshots/examples/pr-review-bot/11-panel-findings.png)
+
+The second opinion confirmed every finding and refuted none.
+
+![The second opinion (Mistral) confirming the first finding, citing the line](/screenshots/examples/pr-review-bot/12-panel-confirms.png)
+
+The lead drafted one review: a summary, ten findings with the file and line of each and which reviewer found it, "Refuted findings: 0", and seven comments on the lines concerned. It waited in **Approvals**. After **Approve**, it was posted to GitHub as a comment review.
+
+![The drafted review waiting in Approvals: ten confirmed findings, each with its line and who found it](/screenshots/examples/pr-review-bot/13-panel-drafted-review.png)
+
+Both planted bugs were found at the right line, with the right explanation and the right fix. We checked every line number against the branch and found no false findings. Two of the ten (no size limit on the request body, codes that can be guessed) are fair points but a matter of judgement.
+
+A second run, on another pull request with two planted bugs (#61, shipping costs by zone), we measured from start to finish. It woke 13 seconds after the pull request opened, found both bugs at the right lines, and cost $0.66. The run page counts 2 minutes 30 seconds of work. Most of the cost was the lead model ($0.37) and the summaries it keeps of a long conversation ($0.25). The four reviewers together cost about 4 cents.
+
 ## Make it yours
 
 - **Your rules.** Add them as plain sentences: "Every new API endpoint needs a test in tests/api", "Flag any SQL built with string concatenation", "Migrations must be reversible". Keep the list short; a long list makes every review long.
 - **A second opinion from another AI company.** On the **Overview** tab, click **Configure verification** and add a checker that uses a model from another provider. It checks the assistant's final summary against your instructions and sends it back to revise when a claim does not hold. It checks the summary, not the review already posted.
-- **Review the moment a pull request opens.** A schedule checks every 30 minutes. To react at once, have a GitHub Action call the assistant through its OpenAI-compatible endpoint, shown under **Integration** on the **Overview** tab. See the [OpenAI-compatible API](/api-reference/openai-compatible).
+- **Review the moment a pull request opens.** A schedule checks every 30 minutes. To react at once, let GitHub wake it, as in [step 7](#wake-it-when-a-pull-request-opens-and-ask-before-posting).
 
 ## If something goes wrong
 

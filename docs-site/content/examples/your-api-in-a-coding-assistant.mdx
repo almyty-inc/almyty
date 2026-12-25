@@ -1,8 +1,10 @@
-# Give your coding assistant your own API
+# Give your coding assistant your own API and agents
 
 Let your AI assistant, your code editor or another AI tool use an API your company already runs. You connect the API to almyty once, and every operation in it becomes a tool the AI can call. Ask "look up pet 2 and show its status", and it calls your API to find out.
 
 This works through MCP, the Model Context Protocol: a common way for AI tools to discover and call outside tools. In almyty, a **gateway** is the address your AI tool connects to, with a key and a chosen set of tools behind it.
+
+You can also bring in a whole agent you built in almyty: see [Your almyty agent inside a coding assistant](#your-almyty-agent-inside-a-coding-assistant), for Claude Code, OpenCode, Pi and VS Code.
 
 For the full developer walk-through, see [For developers: APIs and machines](/examples/developers-apis-and-machines).
 
@@ -45,6 +47,94 @@ claude mcp add petstore --transport http \
 
 For an AI tool that only runs local MCP servers, use the local proxy: `npx @almyty/mcp-server <your-org>/petstore`.
 
+## Your almyty agent inside a coding assistant
+
+You can bring in more than an API. An agent you built in almyty, with its own instructions, tools and models, can work inside the coding assistant you already use. The assistant asks it something; the agent answers with its own tools and runs as an almyty run, with its cost and steps on its page. We tried each of the four setups below on our staging installation in December 2026. In the first three, a coding assistant asked our help-center agent for the refund policy, then changed the code to match it.
+
+### Claude Code, over MCP
+
+Add almyty's MCP address once:
+
+```bash
+claude mcp add --transport http almyty https://api.almyty.com/mcp
+```
+
+Start Claude Code, type `/mcp`, pick **almyty** and choose **Authenticate**. Your browser opens almyty's **Authorize access** page: pick the organization, click **Approve**, and Claude Code says it is signed in. There is no key to paste.
+
+Then ask for your agent by name, for example: `Ask my almyty agent proto-northwind-docs for our standard returns policy and quote the key lines, citing the article. Then fix src/refunds.ts to match and run npm test.` Claude Code called the agent, got the policy back with the article it came from, changed two constants and ran the tests.
+
+On the agent's **Runs** tab the run says **Started from: MCP**. Ours took 6 steps, 14 seconds and $0.023.
+
+![The agent's run, started from Claude Code over MCP](/screenshots/examples/your-api-in-a-coding-assistant/01-run-from-mcp.png)
+
+### OpenCode, with your agent as a model
+
+almyty's [OpenAI-compatible API](/api-reference/openai-compatible) lists every agent as a model named `agent:<your-org>/<agent>`. Make an API key under **Settings → API keys**, put it in the environment as `ALMYTY_API_KEY`, and add almyty as a provider in your project's `opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "almyty": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "almyty",
+      "options": { "baseURL": "https://api.almyty.com/v1", "apiKey": "{env:ALMYTY_API_KEY}" },
+      "models": { "agent:<your-org>/<agent>": { "name": "My almyty agent" } }
+    }
+  },
+  "agent": {
+    "northwind": {
+      "description": "My almyty agent",
+      "mode": "primary",
+      "model": "almyty/agent:<your-org>/<agent>"
+    }
+  }
+}
+```
+
+In OpenCode, **Shift+Tab** switches between its agents. Switch to yours, ask, then switch back to **Build** to change the code. OpenCode sends its own tools along; almyty ignores them, and your agent works with its own. OpenCode also sends its own long system prompt with every request, and that text goes into the run, so a question asked this way uses more tokens than over MCP. Ours used 16,107 tokens and cost $0.045.
+
+### Pi, with your agent as a skill
+
+Sign in once with `npx @almyty/auth login`, then, in your project:
+
+```bash
+npx @almyty/skills install-agent <your-org>/<agent> -a pi
+```
+
+This writes a skill, `ask-<agent>`, that Pi reads at start. When Pi needs your agent, it runs `npx -y @almyty/chat <your-org>/<agent> -m "<question>"` and reads the answer. Our run took 9 steps, 14 seconds and $0.032. Pi can also use your agent as a model, through the same OpenAI-compatible address as OpenCode.
+
+### VS Code, over ACP
+
+Here your agent does the coding itself, in the project you have open. It reads and changes your local files and runs commands in your editor's terminal, and asks you first each time. Install the **ACP Client** extension and add almyty to `acp.agents` in your `settings.json`, as described in [ACP server](/cli/acp-server#use-it-in-vs-code):
+
+```json
+{
+  "acp.agents": {
+    "almyty": {
+      "command": "npx",
+      "args": ["-y", "@almyty/acp-server", "<your-org>/<agent>"],
+      "env": {
+        "ALMYTY_URL": "https://api.almyty.com",
+        "ALMYTY_TOKEN": "almyty_..."
+      }
+    }
+  }
+}
+```
+
+We asked our coding agent, a cascade of open-weight models (Kimi K3.1 Pro drafts, Mistral Large 4 checks), to fix a bug: a newsletter link with `?utm_source=newsletter` showed "Not found". It read four files, then asked before each change: **Edit src/server.ts**, **Edit test/server.test.ts**, **Run npm test**. We allowed each one.
+
+![VS Code asks before the agent edits src/server.ts](/screenshots/examples/your-api-in-a-coding-assistant/02-acp-permission.png)
+
+It changed the route to match on the path without the query string and added a test. `npm test` passed 11 of 11. The changes stayed in the local copy, uncommitted, for us to review. The run page says **Started from: VS Code (ACP)**: 12 steps, 33 seconds, $0.052.
+
+![The run, started from VS Code over ACP: 12 steps, $0.052, 33 seconds](/screenshots/examples/your-api-in-a-coding-assistant/03-acp-run.png)
+
+The extension's `acp.autoApprovePermissions` setting decides whether it asks (`ask`, the default) or lets everything through. Keep `ask` until you trust the agent.
+
 ## Related
 
 - [MCP gateway](/gateways/mcp) · [MCP server CLI](/cli/mcp-server) · [Connect an API](/tools)
+- [ACP server](/cli/acp-server) · [OpenAI-compatible API](/api-reference/openai-compatible) · [Skills CLI](/cli/skills)
+- [A coding agent on open-weight models](/examples/open-weight-coding-agent)
