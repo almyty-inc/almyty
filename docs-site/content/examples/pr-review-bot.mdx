@@ -119,7 +119,7 @@ It reads the reviews each pull request already has and skips the ones it reviewe
 
 ## 7. A review panel from several AI companies
 
-One model has its blind spots. A panel lowers the odds that a bug gets past all of them: reviewers on models from different companies each look from their own angle, a model from yet another company tries to refute every finding, and only what holds up goes into one combined review. The review is posted only after a person approves it.
+Reviewers on models from different companies each look from their own angle. A model from yet another company tries to refute every finding, and only what holds up goes into one combined review. The review is posted only after a person approves it.
 
 We built this panel on our staging installation, for our demo shop repository `almyty-inc/northwind-shop-demo`, and ran it on real pull requests. The screenshots and numbers below come from those runs.
 
@@ -154,7 +154,14 @@ The panel woke by itself 14 seconds after the pull request was opened. The run's
 
 ![The Runs tab: a new run, woken by GitHub, from Always on](/screenshots/examples/pr-review-bot/10-panel-woken.png)
 
-All three reviewers found the first bug; the security and correctness reviewers found the second. Each step shows what the lead asked and what the reviewer answered, with its model, time and cost.
+Who caught which bug:
+
+| Bug | Caught by |
+|---|---|
+| 1. `Math.max` instead of `Math.min` | Security reviewer (DeepSeek), correctness reviewer (Moonshot, Kimi) and tests reviewer (Amazon, Ergo) |
+| 2. The card is never charged: its balance never drops | Security reviewer (DeepSeek) and correctness reviewer (Moonshot, Kimi) |
+
+Each step shows what the lead asked and what the reviewer answered, with its model, time and cost.
 
 ![The security reviewer (DeepSeek) and the correctness reviewer (Moonshot) answering, each with its model and cost](/screenshots/examples/pr-review-bot/11-panel-findings.png)
 

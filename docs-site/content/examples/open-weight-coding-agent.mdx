@@ -94,11 +94,11 @@ Do not take its word for it. Check the fix with tests the agent never saw. For i
 
 ## What we measured
 
-One good run proves little. So we wrote 13 issues for the same repository, from a simple aliasing bug to payment webhooks that arrive twice and delivery dates across time zones, holidays and daylight saving. For each issue we wrote checks the agents never saw. Each check fails on `main` and passes with a correct fix.
+One good run proves little. So we wrote 13 issues for the same repository, from a simple aliasing bug to payment webhooks that arrive twice and delivery dates across time zones, holidays and daylight saving. For each issue we wrote checks the agents never saw. Each issue had at least one failing check before the fix.
 
-Every setup got the same instructions, the same one shell tool, identical hosted machines, the same request and the same limits (40 steps, $1.50). Only the models changed. A run counts as passed when it finished, opened a pull request, and every hidden check passed.
+We ran the agents on almyty staging and checked their pull requests with a separate test script. Every setup got the same instructions, the same one shell tool, identical hosted machines, the same request and the same limits (40 steps, $1.50). Only the models changed. A run counts as passed when it finished, opened a pull request, and every hidden check passed.
 
-| Setup | Issues tried | Runs that passed | Average cost per fix | Compared with the baseline |
+| Setup | Issues tried | Runs that passed | Average recorded model cost per scored run | Compared with the baseline |
 |---|---|---|---|---|
 | Claude Sonnet 5.6, one model (baseline) | 13 | 26 of 26 | $0.137 | 100% |
 | DeepSeek V4.1 Flash, one model | 13 | 23 of 23 | $0.032 | 24% |
@@ -113,7 +113,7 @@ What this shows, and what it does not:
 - **One open-weight model matched the baseline's pass rate, at about a quarter of the cost, on this set.** DeepSeek V4.1 Flash passed every run it finished. It used more tokens than Claude (usually 9 to 16 tool calls per fix, against Claude's 4 to 6), but each token cost much less. Both spent about 90 seconds of work per fix. On one of the hardest issues, the payment webhooks (#68), DeepSeek cost $0.0724 per fix and Claude $0.1497.
 - **The cascade added nothing we could measure here.** In 30 cascade runs the checker never failed an answer, so Kimi never took over. The reviewer asked for changes in most runs and DeepSeek made them, but DeepSeek alone already passed every issue. The cascade cost three times as much as DeepSeek alone, and took about four times as long.
 - **The set did not separate the contenders.** Every setup that finished a run passed it. So this shows parity on these 13 issues, not that one model equals another in general. Harder issues, or yours, may tell them apart.
-- **Some runs are missing.** DeepSeek has 23 runs rather than 26 because our account at the provider ran out of credits during the test; those runs never reached the model and are left out, not counted as failures. Kimi and Ergo were tried on fewer issues to stay within our test budget. The one Ergo failure used more than its 500,000-token budget.
+- **Some attempts are left out.** DeepSeek passed all 23 scored runs across 13 issues. Four attempts were excluded. One timed out waiting for a workspace and three ran into provider credit limits. They are left out, not counted as failures. Kimi and Ergo were tried on fewer issues to stay within our test budget. The one Ergo failure used more than its 500,000-token budget.
 - **More tokens can cost more.** Kimi K3.1 Pro and Ergo cost more per fix than the baseline at that provider's prices, because they used three to eight times as many tokens.
 
 ## Try a cheaper model on your own issues
@@ -122,7 +122,7 @@ A table like this one tells you what happened on our 13 issues. Before you move 
 
 1. On the agent's page, click **Duplicate**. Open the copy, click **Edit** and pick the other model under **Work mode**. Keep everything else the same: instructions, tools, limits.
 2. Pick a few closed issues from your own repository, with the fix you merged. Your existing tests, or a few new ones you keep out of the agent's reach, tell you whether a fix is right.
-3. Give both agents the same issues with the same request.
+3. Give both agents the same issues with the same request. Start both from the same commit, the one just before each fix: a closed issue may already be fixed on today's `main`.
 4. Open each agent's **Runs** tab. Every run shows its cost, tokens, steps and duration, and the header shows **Total cost** and **Avg run time**. Check each pull request against your tests.
 
 If the cheaper model passes your checks as often, you have your answer. If it does not, you spent a few cents to find out.

@@ -1,5 +1,9 @@
 # A supplier's agent that answers other companies' agents
 
+A retailer wants 40 grinders and asks for 5% off. Who gets to say yes?
+
+Set `discount_percent` above zero to require your team's approval before the agent issues a discounted quote.
+
 ## What you'll build
 
 More and more buyers send an agent to ask for prices and delivery dates. This guide gives your company an agent that answers them. A retailer's purchasing agent, built anywhere, reads your agent's public card, asks for a quote, and gets one back: with your trade prices, your stock, and a delivery date your warehouse can keep. Any discount waits for a person on your side before the quote goes out.
@@ -45,37 +49,45 @@ Then set limits for callers: on the **Channels** tab, open **Branding and visito
 
 ## What happened
 
-The purchasing agent read the card, then sent its request: 40 Brew 2 grinders in black, delivered to a shop in Manchester by 9 January, at most £88 a unit, and "we request a 5% discount off the trade tier price".
+This run is from 27 December 2026, on almyty v0.2.76.
 
-Our agent checked the products, the delivery options and the trade terms, and called the quote tool with a 5% discount. The approval rule held the call. In **Approvals** we saw the whole quote: 40 units, shipped from Northampton, dispatch 5 January, delivery 6 January.
+The purchasing agent read the card, then sent its request: 40 Brew 2 grinders in black, delivered to a shop in Manchester by 11 January 2027, at most £88 a unit, and 5% off the trade tier price.
+
+Our agent checked the products, the delivery options and the trade terms, and called the quote tool with a 5% discount. The approval rule held the call. While it waited, the purchasing agent saw its task as working, with the status "Waiting for approval from the Northwind AI team".
+
+In **Approvals** we saw the whole quote: 40 units, shipped from Northampton, dispatch 5 January, delivery 6 January. Its notes said part of the quantity depended on inbound stock, available from 5 January.
 
 ![The discount waiting in Approvals, with every field of the quote](/screenshots/examples/supplier-agent-over-a2a/03-approval.png)
 
-We approved it with a note, `5% is fine for a 40-unit opening order.`, and the run carried on. The purchasing agent sent its message, then checked the task until it was completed. While the discount waited for us, the task stayed working, with the status "Waiting for approval from the Northwind team".
-
-The quote it got back:
+We approved it with a note, `5% is fine for a 40-unit opening order.`, and the run carried on. The quote went back to the purchasing agent:
 
 | | |
 |---|---|
-| Quote | NWQ-20261223-VZRA |
+| Quote | NWQ-20261227-MDYS |
 | Price | 40 x £87.40 (trade tier £92.00, less 5%) |
-| Freight | £0, over the free-freight threshold |
+| Freight | £0 |
 | Total | £3,496.00 excluding VAT |
-| Delivery | Wednesday 6 January ("9 January is a Saturday") |
-| Payment | net 30 days |
+| Delivery | Wednesday 6 January, dispatched Tuesday 5 January |
+| Valid until | 10 January |
 
-It also said that only 26 grinders were in Northampton that day, and that the order relied on 60 more arriving to ship on 5 January. The purchasing agent answered: "ACCEPT — Unit price is within the £88 limit and delivery is before the 2027-01-09 deadline."
+The purchasing program then checked the quote against its own limits and answered: "ACCEPT — Unit price is within the £88 limit and delivery is before the 11 January deadline." That is its evaluation of the quote. No order was placed.
 
-![The purchasing agent's terminal: the quote, then ACCEPT](/screenshots/examples/supplier-agent-over-a2a/05-buyer-accepts.png)
+On our side, the run says **Started from: A2A**: 10 steps, 20,188 tokens, $0.058, and 18 seconds of work.
 
-On our side, the run says **Started from: A2A**: 10 steps, 20,224 tokens, $0.056, and 17 seconds of work. From the purchasing agent's first message to the completed task took 66 seconds, most of it the wait for our approval.
+![The run, started from A2A: 10 steps, $0.058](/screenshots/examples/supplier-agent-over-a2a/04-run.png)
 
-![The run, started from A2A: 10 steps, $0.056](/screenshots/examples/supplier-agent-over-a2a/04-run.png)
+## When your team says no
+
+In a second run (2d917e14), the purchasing agent sent the same request. This time we clicked **Reject and stop run**, with the note `No discounts on Brew 2 until the February price review.` The quote tool does not run, and the run is cancelled for good.
+
+![Reject and stop run in Approvals, with an internal note](/screenshots/examples/supplier-agent-over-a2a/05-reject.png)
+
+The purchasing agent saw its task end as declined, with the status "Declined by the Northwind AI team." No quote went out. Our note stayed internal: it is not in the task the purchasing agent gets back.
 
 ## Good to know
 
 - **Check the dates in the tool, not only in the instructions.** In our first tries, a smaller model promised a Saturday delivery. The quote tool now refuses weekend and bank-holiday dates, so a wrong date cannot reach a quote.
-- **What the other side sees.** The task it gets back holds only your agent's answers and a short status. Tool results, internal steps, errors and the run's cost stay on your side. If you decline a request, the task ends as declined, and your note is not passed on.
+- **What the other side sees.** The task it gets back holds only your agent's answers and a short status. Tool results, internal steps, errors, the run's cost and your approval notes stay on your side.
 - **The model matters for numbers.** With Claude Haiku 4.5 our agent got a date or a price tier wrong twice; with Claude Sonnet 5.6 it was right both times. Test with real requests before you hand out the card.
 
 ## Related
