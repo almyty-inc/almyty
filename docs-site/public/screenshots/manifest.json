@@ -7365,9 +7365,9 @@
       "id": "examples-supplier-agent-over-a2a-03-approval",
       "title": "Trade desk: the discounted quote in Approvals",
       "path": "screenshots/examples/supplier-agent-over-a2a/03-approval.png",
-      "capturedAt": "2026-12-23T01:14:05.000Z",
+      "capturedAt": "2026-12-27T14:42:32.000Z",
       "status": "current",
-      "sha256": "1ad50433ab8b17b67a5e34e259f1c4250c742b682866037fa51f9d36a0243c77",
+      "sha256": "de93d0175cd8af98fd2227b089e627d41097f4246d184a1a78b6d0e27f79bc14",
       "source": {
         "kind": "browser",
         "environment": "staging",
@@ -7378,15 +7378,15 @@
         "frontend/src/components/approvals"
       ],
       "sourceDigest": "54ffa38fd88b7d58c45b88dcef86e8d851892349ecb4db2037e2a8d0c20f7f76",
-      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+      "notes": "Recorded on the staging installation (app.staging.almyty.com, v0.2.76) on a real run in the demo organization Northwind AI (demo user Ava Chen); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
     },
     {
       "id": "examples-supplier-agent-over-a2a-04-run",
       "title": "Trade desk: the run started from A2A",
       "path": "screenshots/examples/supplier-agent-over-a2a/04-run.png",
-      "capturedAt": "2026-12-23T01:16:10.000Z",
+      "capturedAt": "2026-12-27T14:46:53.000Z",
       "status": "current",
-      "sha256": "602d9453101e418fa98f43185b1df73ee5986ec30aa1d169379625c63c93e35f",
+      "sha256": "d658e8a6b6902776fa5f47c26bd7f982b5cced3c8b3ddaa417cb0aec34cb4f75",
       "source": {
         "kind": "browser",
         "environment": "staging",
@@ -7397,17 +7397,26 @@
         "frontend/src/components/agents"
       ],
       "sourceDigest": "d77e4bfca6997ad8a4182d6a4f396637cecdea36475dd7d6c467e3af58e712d9",
-      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+      "notes": "Recorded on the staging installation (app.staging.almyty.com, v0.2.76) on a real run in the demo organization Northwind AI (demo user Ava Chen); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
     },
     {
-      "id": "examples-supplier-agent-over-a2a-05-buyer-accepts",
-      "title": "Trade desk: the purchasing agent accepts the quote",
-      "path": "screenshots/examples/supplier-agent-over-a2a/05-buyer-accepts.png",
-      "capturedAt": "2026-12-23T01:15:47.000Z",
-      "status": "historical",
-      "reason": "Terminal output of a program outside almyty (git and node test runner, or the calling partner agent) during a recorded staging run; kept as evidence of that run, nothing in almyty to recapture.",
-      "sha256": "033a4031654245235e24e2cbfdaa4ed5aa2672326712cd6ecdad43d72310b4d5",
-      "notes": "Recorded on the staging installation (app.staging.almyty.com) on a real run in the demo organization Northwind AI (demo user Ava Chen, demo repository almyty-inc/northwind-shop-demo); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
+      "id": "examples-supplier-agent-over-a2a-05-reject",
+      "title": "Trade desk: Reject and stop run, with an internal note",
+      "path": "screenshots/examples/supplier-agent-over-a2a/05-reject.png",
+      "capturedAt": "2026-12-27T14:48:36.000Z",
+      "status": "current",
+      "sha256": "8ef0a621a5de59769077e00100d1450b311178a0d6bb7c764289d54c9673a9c0",
+      "source": {
+        "kind": "browser",
+        "environment": "staging",
+        "route": "/approvals"
+      },
+      "sources": [
+        "frontend/src/pages/approvals.tsx",
+        "frontend/src/components/approvals"
+      ],
+      "sourceDigest": "54ffa38fd88b7d58c45b88dcef86e8d851892349ecb4db2037e2a8d0c20f7f76",
+      "notes": "Recorded on the staging installation (app.staging.almyty.com, v0.2.76) on a real run in the demo organization Northwind AI (demo user Ava Chen); fictional company and people. Downscaled to 1920 px and reduced to 256 colours."
     }
   ]
 }
