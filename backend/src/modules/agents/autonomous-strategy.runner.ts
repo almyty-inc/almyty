@@ -462,7 +462,7 @@ export class AutonomousStrategyRunner {
         break;
       }
       const answer = await this.answerOver(run, main, loopRequest);
-      this.record(run, main, 'llm_call', { status: 'candidate', candidate: i, content: answer.content.substring(0, 200) }, answer);
+      this.record(run, main, 'llm_call', { status: 'candidate', candidate: i, content: keptText(answer.content) }, answer);
       if (answer.content.trim()) candidates.push(answer.content);
     }
     if (candidates.length < 2) {
@@ -488,9 +488,16 @@ export class AutonomousStrategyRunner {
 
   /**
    * Panel: the loop's answer (the main role's) and each panelist's, then
-   * the judge writes the answer they agree on. A model panelist answers
-   * over the same conversation with no tools; an agent panelist answers
-   * as its own run of that agent, on the user's latest message.
+   * the judge writes one complete answer from them (consensusJudgePrompt:
+   * the question, every answer whole, and its own instructions on how to
+   * combine them). A model panelist answers over the same conversation
+   * with no tools; an agent panelist answers as its own run of that agent,
+   * on the user's latest message.
+   *
+   * Each answer is kept on its step whole, up to TEAMMATE_TEXT_CHARS
+   * (keptText), the main role's on a step of its own: the main role's
+   * call step ends up recording the judged answer. They were cut to 200
+   * characters, so a panel's memos could not be read back from the run.
    */
   async panel(opts: {
     run: AgentRun;
@@ -508,16 +515,18 @@ export class AutonomousStrategyRunner {
       panelists.map(async (p) => {
         if (p.kind === 'agent') {
           const child = await this.runChild(run, p, p.agentId, question, limits);
-          this.record(run, p, 'llm_call', { status: 'panel_answer', childRunId: child.childRunId, content: child.output.substring(0, 200), ...(child.error ? { error: child.error } : {}) }, null, { cost: child.cost, costs: child.costs, duration: child.duration, tokens: child.tokens });
+          this.record(run, p, 'llm_call', { status: 'panel_answer', childRunId: child.childRunId, content: keptText(child.output), ...(child.error ? { error: child.error } : {}) }, null, { cost: child.cost, costs: child.costs, duration: child.duration, tokens: child.tokens });
           return child.status === 'completed' ? child.output : '';
         }
         const answer = await this.answerOver(run, p, loopRequest);
-        this.record(run, p, 'llm_call', { status: 'panel_answer', content: answer.content.substring(0, 200) }, answer);
+        this.record(run, p, 'llm_call', { status: 'panel_answer', content: keptText(answer.content) }, answer);
         return answer.content;
       }),
     );
     for (const r of results) if (r && r.trim()) answers.push(r);
-    void main;
+    // The main role's own answer: its call is charged on the loop's step,
+    // which records the judged answer, so this step costs nothing.
+    this.record(run, main, 'llm_call', { status: 'panel_answer', content: keptText(first) }, null);
 
     if (answers.length < 2) {
       this.record(run, judge, 'judge', { strategy: 'panel', candidates: answers.length, agreement: 1, consensusReached: true, skipped: 'one answer' }, null);
@@ -526,13 +535,14 @@ export class AutonomousStrategyRunner {
     const verdict = await this.callModel(run, judge, {
       messages: [
         ...(judge.instructions ? [{ role: 'system' as any, content: judge.instructions }] : []),
-        { role: 'user' as any, content: consensusJudgePrompt(answers) },
+        { role: 'user' as any, content: consensusJudgePrompt(answers, question) },
       ],
     });
     const threshold = 0.5;
     const read = parseConsensus(verdict.content, answers.length, threshold);
     // A judge that failed outright leaves the main role's answer standing.
-    const content = verdict.error || !read.answer.trim() ? first : read.answer;
+    const fellBack = !!verdict.error || !read.answer.trim();
+    const content = fellBack ? first : read.answer;
     this.record(
       run,
       judge,
@@ -543,7 +553,7 @@ export class AutonomousStrategyRunner {
         agreement: read.agreement,
         consensusReached: read.consensusReached,
         threshold,
-        ...(content === first && (verdict.error || !read.answer.trim()) ? { fallback: 'main answer' } : {}),
+        ...(fellBack ? { fallback: 'main answer' } : { answer: keptText(content) }),
       },
       verdict,
     );

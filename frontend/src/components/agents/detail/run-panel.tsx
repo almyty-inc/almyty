@@ -19,6 +19,8 @@ import { CodeEditor } from '@/components/ui/code-editor'
 import { CodeBlock } from '@/components/ui/code-block'
 
 import { invokeAndSettle } from '@/lib/agent-run'
+import { filesApi } from '@/lib/api'
+import { AttachButton, AttachmentChips, useChatAttachments } from '@/components/hosted-chat/chat-attachments'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { useNotifications } from '@/store/app'
 import type { Agent } from '@/types'
@@ -50,6 +52,11 @@ export function RunPanel({ agent, onClose }: RunPanelProps) {
   // a navigation throws it away. Running it, or closing the panel, does not.
   const [lastRunInput, setLastRunInput] = useState(initialInput)
   const guard = useLeaveGuard(invokeInput !== lastRunInput)
+  // Files for an autonomous run, uploaded as picked and sent by id (the same
+  // control Try it and the hosted chat use).
+  const uploadFile = React.useCallback((file: File) => filesApi.upload(file, agent.id), [agent.id])
+  const attachments = useChatAttachments(uploadFile)
+  const canAttach = agent.mode === 'autonomous'
 
   // Opened from the header: bring the panel into view on small screens,
   // where it would otherwise start below the fold.
@@ -69,12 +76,16 @@ export function RunPanel({ agent, onClose }: RunPanelProps) {
         const why = err instanceof Error && err.message ? `: ${err.message}` : ''
         throw new Error(`Invalid JSON input${why}`)
       }
+      const files = canAttach ? attachments.readyIds : []
       // An autonomous run is answered while it is still going; wait for it.
       return invokeAndSettle(agent.id, input, {
         // The run page says "Started from: Dashboard" (the header's Run button).
         source: 'manual',
+        ...(files.length ? { attachments: files } : {}),
         // Listed, and counted in the header, from the moment it starts.
         onStarted: () => {
+          // Sent with this run: a second run needs them attached again.
+          if (files.length) attachments.clear()
           queryClient.invalidateQueries({ queryKey: ['agent-runs', agent.id] })
           queryClient.invalidateQueries({ queryKey: ['agent', agent.id] })
         },
@@ -162,8 +173,17 @@ export function RunPanel({ agent, onClose }: RunPanelProps) {
             height="160px"
           />
         </div>
+        {canAttach && (
+          <div className="space-y-1.5" data-testid="run-panel-files">
+            <div className="flex items-center gap-1">
+              <AttachButton onFiles={attachments.add} disabled={invokeMutation.isPending || attachments.full} />
+              <span className="text-sm text-muted-foreground">Attach files (up to 5: PDFs, images, text)</span>
+            </div>
+            <AttachmentChips items={attachments.items} onRemove={attachments.remove} />
+          </div>
+        )}
         <div className="flex justify-end">
-          <Button type="submit" className="w-full sm:w-auto" disabled={invokeMutation.isPending}>
+          <Button type="submit" className="w-full sm:w-auto" disabled={invokeMutation.isPending || (canAttach && attachments.uploading)}>
             {invokeMutation.isPending ? (
               <>
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />

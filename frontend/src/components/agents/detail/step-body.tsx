@@ -350,6 +350,34 @@ export function TeammateExchange({ step, index }: { step: Step; index: number })
   )
 }
 
+/** Model answers a strategy collects (a panel's, a best-of-N candidate, a cascade draft): kept whole on the step. */
+const STRATEGY_ANSWER_STATUSES = new Set(['panel_answer', 'candidate', 'drafted'])
+
+/**
+ * A strategy answer on an llm_call step, whole, as the model wrote it, or
+ * null for any other step. Steps recorded before answers were kept whole
+ * carry only their first 200 characters, and say so with "…".
+ */
+export function strategyAnswerText(step: Step): string | null {
+  const out = obj(step.output)
+  if (!STRATEGY_ANSWER_STATUSES.has(out.status)) return null
+  if (typeof out.content !== 'string' || !out.content.trim()) return null
+  return out.content.length === REPLY_RECORDED_CHARS ? `${out.content}…` : out.content
+}
+
+/** The answer a panel's judge wrote from the panelists' answers, folded until "Show all". */
+export function JudgedAnswer({ step, index }: { step: Step; index: number }) {
+  if (step.type !== 'judge') return null
+  const answer = obj(step.output).answer
+  if (typeof answer !== 'string' || !answer.trim()) return null
+  return (
+    <div className="pt-0.5" data-testid={`run-step-${index}-judged`}>
+      <div className="text-xs font-medium text-muted-foreground">Combined answer</div>
+      <ExpandableText text={answer} markdown testId={`run-step-${index}-judged-answer`} />
+    </div>
+  )
+}
+
 /**
  * The body of an autonomous run's step, by type: memory lookups and saves,
  * model calls and tool calls each in their own words; any other step its
@@ -399,10 +427,12 @@ export function StepBody({
     }
     case 'llm_call': {
       const context = modelCallContext(step)
-      const reply = hideOutput ? null : modelCallReply(step, toolLabels)
+      const answer = hideOutput ? null : strategyAnswerText(step)
+      const reply = hideOutput || answer ? null : modelCallReply(step, toolLabels)
       return (
         <>
           {context && <div className="text-xs text-muted-foreground" data-testid={`${id}-context`}>{context}</div>}
+          {answer && <ExpandableText text={answer} markdown testId={`${id}-answer`} />}
           {reply && <ExpandableText text={reply} testId={`${id}-reply`} />}
         </>
       )
