@@ -12,7 +12,7 @@ Add almyty to your assistant as an MCP server (or connector) with the address `h
 
 ## What your assistant can do
 
-It can do what you can do in the dashboard, except take a secret (see [What it cannot do](#what-it-cannot-do)). It has 76 tools: 71 cover the everyday jobs directly, and five more reach everything else, from rolling back an agent to a saved version to managing members, teams, approval rules and audit streams.
+It can do what you can do in the dashboard, except take a secret (see [What it cannot do](#what-it-cannot-do)). It has 77 tools: 72 cover the everyday jobs directly, and five more reach everything else, from rolling back an agent to a saved version to managing members, teams, approval rules and audit streams.
 
 It acts as you. Your role and your plan apply exactly as they do in the dashboard: if the dashboard would refuse you something, your assistant is refused it too.
 
@@ -120,7 +120,7 @@ The tools, by area:
 | Tool hub | `list_tool_templates`, `install_tool_template` |
 | Gateways | `create_gateway`, `list_gateways`, `delete_gateway`, `assign_tools_to_gateway`, `add_auth_to_gateway`, `remove_auth_from_gateway` |
 | Agents | `create_agent`, `list_agents`, `update_agent`, `activate_agent`, `deactivate_agent`, `delete_agent`, `invoke_agent`, `get_run`, `answer_run` |
-| Channels | `list_channels`, `add_channel`, `get_channel`, `check_channel`, `update_channel`, `delete_channel`, `publish_channel`, `unpublish_channel`, `get_public_settings`, `update_public_settings`, `build_channel`, `list_builds` |
+| Channels | `list_channels`, `add_channel`, `get_channel`, `check_channel`, `update_channel`, `delete_channel`, `publish_channel`, `unpublish_channel`, `get_public_settings`, `update_public_settings`, `build_channel`, `list_builds`, `wait_for_build` |
 | Providers | `add_provider`, `list_providers` |
 | Models | `list_models`, `sync_models`, `validate_model`, `preview_model_routing`, `list_model_deployments`, `list_model_versions` |
 | Credentials | `list_connectors`, `list_connections`, `start_connection`, `complete_connection`, `list_connection_grants`, `grant_connection`, `list_credentials` |
@@ -133,6 +133,10 @@ The tools, by area:
 | Everything else | `search_operations`, `get_operation`, `call_read_operation`, `call_write_operation`, `call_destructive_operation` |
 
 The first example chains `import_schema`, `check_import_status`, `list_tools`, `create_gateway`, `assign_tools_to_gateway` and `add_auth_to_gateway`. The second chains `update_public_settings`, `add_channel`, `check_channel` and `publish_channel`.
+
+A desktop or terminal app build takes a few minutes. After `build_channel`, call `wait_for_build` with the build id: it returns the moment the build finishes, or after at most 55 seconds with `done: false`, and then you call it again. `list_builds` says `done` for every build, and a build still running carries `pollAfterSeconds`, worked out from how long this channel's earlier builds took.
+
+Memory tools read and write the organization's memory by default. `scope_type: "user"` is your own personal memory, where an agent that remembers each person separately keeps what it saved for you; `scope_type: "agent"` with `agentId` is one agent's own memory. Each search result says which agent saved it (`saved_by_agent`), and `memory_delete` removes it (pass `agentId` for an item in an agent's own memory).
 
 Editing a gateway and writing a tool by hand are operations (`gateways.update`, `tools.create`, `tools.update`). Status is not a settable field: `create_agent` always produces a draft, `activate_agent` is the only path to active because it runs pipeline validation first, and `invoke_agent` refuses an agent that is not active.
 

@@ -226,6 +226,7 @@ export class AgentRuntimeBuilders {
     if (agent.memoryConfig?.enabled) {
       toolLines.push(`- store_memory: ${storeMemoryDescription(agent)}`);
       toolLines.push('- recall_memory: Search your memory');
+      toolLines.push('- forget_memory: Delete something from your memory when asked to forget it');
     }
     parts.push(`[AVAILABLE TOOLS]\nYou have access to these tools:\n${toolLines.join('\n')}`);
     const askFirst = askFirstNote(agent, run, tools as any);
@@ -361,6 +362,7 @@ export class AgentRuntimeBuilders {
     if (agent.memoryConfig?.enabled) {
       defs.push({ ...BUILT_IN_TOOLS.store_memory, description: storeMemoryDescription(agent) });
       defs.push(BUILT_IN_TOOLS.recall_memory);
+      defs.push(BUILT_IN_TOOLS.forget_memory);
     }
 
     // Agent creation and invocation tools (only when canCreateAgents is enabled)

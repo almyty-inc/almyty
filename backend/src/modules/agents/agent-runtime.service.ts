@@ -108,6 +108,18 @@ export const BUILT_IN_TOOLS = {
       required: ['query'],
     },
   },
+  forget_memory: {
+    name: 'forget_memory',
+    description: 'Delete something from your memory when the person asks you to forget it, or when it is no longer true. Deletes the best match (or up to `limit`) among what you saved and what the person added, and says what was deleted.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'What to forget, in a few words, e.g. "at most 10 hours a week"' },
+        limit: { type: 'number', description: 'How many matching memories to delete (default 1, at most 5)' },
+      },
+      required: ['query'],
+    },
+  },
   request_approval: {
     name: 'request_approval',
     description: 'Pause execution and request human approval before proceeding. The run halts at WAITING_APPROVAL until an authorized user approves or rejects via the UI. On approval, this tool resolves with { approved: true, decided_by, decision_reason } (who approved, and their note); on rejection the run terminates as cancelled. Not for a tool that already asks a person first on its own (listed under ASKING FIRST): call that tool directly, or the person is asked twice.',

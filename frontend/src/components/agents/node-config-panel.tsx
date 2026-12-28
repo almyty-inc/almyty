@@ -333,13 +333,35 @@ function InputConfig({
 
 // --- Output ---
 function OutputConfig({ node, updateData }: { node: Node; updateData: UpdateDataFn }) {
+  const mapping = node.data.mapping
+  // A structured answer (one value per field, as an agent made over MCP
+  // writes it) is edited field by field, not as "[object Object]".
+  if (mapping && typeof mapping === 'object' && !Array.isArray(mapping)) {
+    const fields = mapping as Record<string, unknown>
+    return (
+      <div className="space-y-3">
+        <p className="text-xs text-muted-foreground">It answers with an object, one field per line below.</p>
+        {Object.entries(fields).map(([field, value]) => (
+          <StepValueField
+            key={field}
+            id={`output-mapping-${field}`}
+            label={field}
+            multiline
+            value={typeof value === 'string' ? value : JSON.stringify(value)}
+            onChange={(v) => updateData('mapping', { ...fields, [field]: v })}
+          />
+        ))}
+        <StepAdvanced node={node} />
+      </div>
+    )
+  }
   return (
     <div className="space-y-3">
       <StepValueField
         id="output-mapping"
         label="What it answers with"
         multiline
-        value={(node.data.mapping as string) || ''}
+        value={typeof mapping === 'string' ? mapping : ''}
         onChange={(v) => updateData('mapping', v)}
         placeholder="Usually the last step's answer"
         hint="Arrives as text: an answer that is a list or an object comes as JSON."

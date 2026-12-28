@@ -21,10 +21,13 @@ import type { AgentAccountUse } from '../memory/canonical/memory-accounts.servic
 import type { EarlierItem } from './answer-checks';
 import { Costs, addCosts, costsOf, subtractCosts } from '../../common/money';
 import { newMemories, sameMemory } from '../memory/canonical/memory-dedupe.helper';
-import { recallForAgent } from './memory-recall-scope';
+import { recallForAgent, visibleToAgent } from './memory-recall-scope';
 
 /** The most facts one run adds. */
 export const FACTS_PER_RUN_MAX = 5;
+
+/** The most memories one forget_memory call deletes. */
+export const FORGET_MAX = 5;
 
 /** What kind of memory a store_memory call says it saves; the tool's own enum. */
 export const MEMORY_KINDS = ['fact', 'preference', 'context', 'episode', 'instruction'] as const;
@@ -543,6 +546,73 @@ export class AgentMemoryKeeper {
   }
 
   /**
+   * The forget_memory tool: deletes what the agent saved that matches the
+   * request, in the memory its run reads and writes. Before it, a person
+   * who asked an agent to forget a rule was told it was "withdrawn" and
+   * the memory stayed, answering every later run (Second Look 2, run
+   * 0e482238). Only memories this agent may answer for go: in a person's
+   * memory its own and the ones the person added (never another agent's);
+   * in the shared organization memory only its own; in its own memory any.
+   * A save held on this run that matches is dropped too.
+   */
+  async forget(agent: Agent, run: AgentRun, params: Record<string, any>): Promise<{ result?: any; error?: string }> {
+    const scope = memoryScopeFor(agent, run);
+    if (!scope) return { result: null, error: 'There is no memory on this run to forget from' };
+    if (!runMayWriteSharedMemory(run)) return { result: null, error: 'memory is not kept for visitor conversations' };
+    const query = String(params.query ?? '').trim();
+    if (!query) return { result: null, error: 'Say what to forget' };
+    const limit = Math.min(Math.max(Math.floor(Number(params.limit)) || 1, 1), FORGET_MAX);
+
+    // A save made earlier in this run is not written yet: drop it here.
+    const pending = pendingMemoriesOf(run);
+    const terms = query.toLowerCase();
+    const keptPending = pending.filter((p) => !p.content.toLowerCase().includes(terms) && !sameMemory(p.content, query));
+    const droppedPending = pending.length - keptPending.length;
+    if (droppedPending) run.workingMemory = { ...(run.workingMemory ?? {}), pendingMemories: keptPending };
+
+    const s = this.settings(agent);
+    if (s.account !== NATIVE_MEMORY_ACCOUNT) {
+      return {
+        result:
+          `${droppedPending ? `Dropped ${droppedPending} not yet saved. ` : ''}` +
+          `This agent keeps its memories in the outside memory account "${s.account}"; a memory there is removed on the Memory page or in that service, not by the agent.`,
+      };
+    }
+    try {
+      const ranked = await this.s.memoryService.search({ scope, query, mode: 'memory' as const, top_k: 10 });
+      const mayForget = (item: MemoryItem): boolean => {
+        const savedBy = item.provenance?.agent_id ?? null;
+        if (scope.scope_type === 'agent') return true;
+        if (scope.scope_type === 'user') return visibleToAgent(item, agent.id);
+        return savedBy === agent.id;
+      };
+      const targets = ranked.map((r) => r.item).filter(mayForget).slice(0, limit);
+      const forgotten: string[] = [];
+      for (const item of targets) {
+        if (await this.s.memoryService.deleteInScope(item.id, scope, { user_id: run.userId ?? undefined })) {
+          forgotten.push(recallText(item));
+        }
+      }
+      if (!forgotten.length && !droppedPending) return { result: 'Nothing in memory matches that, so nothing was forgotten.' };
+      // Recalled earlier in this run: no longer something it remembers.
+      if (forgotten.length) {
+        run.workingMemory = {
+          ...(run.workingMemory ?? {}),
+          recalledByTool: recalledByToolOf(run).filter((t) => !forgotten.some((f) => sameMemory(f, t))),
+        };
+      }
+      const lines = forgotten.map((t) => `- ${t}`).join('\n');
+      return {
+        result:
+          `${forgotten.length ? `Deleted from memory:\n${lines}` : ''}` +
+          `${droppedPending ? `${forgotten.length ? '\n' : ''}Dropped ${droppedPending} saved earlier in this run.` : ''}`,
+      };
+    } catch (err: any) {
+      return { result: null, error: `Failed to forget: ${err?.message ?? err}` };
+    }
+  }
+
+  /**
    * Write what the model saved during the run (store), now that it has
    * completed. A save that describes the answer ("reported", "listed in
    * the answer", describesAnswer) is kept only when the answer was
@@ -795,8 +865,8 @@ export class AgentMemoryKeeper {
    * outside account looks there for facts and here for documents.
    *
    * In a person's memory, which every per-person agent of theirs shares,
-   * another agent's memories count only when on topic (memory-recall-scope.ts);
-   * more are looked up so that dropping those still leaves `topK`.
+   * another agent's memories are left out (memory-recall-scope.ts); more
+   * are looked up so that dropping those still leaves `topK`.
    */
   private async search(agent: Agent, run: AgentRun, scope: ScopeRef, query: string, topK: number): Promise<RankedItem[]> {
     const person = scope.scope_type === 'user';

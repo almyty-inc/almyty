@@ -54,7 +54,7 @@ type ChannelLike = {
 /** What to do next with a channel, said in the result so a client does not guess. */
 function channelNext(channel: ChannelLike): string | undefined {
   if (channel.type === ChannelType.DESKTOP || channel.type === ChannelType.TUI) {
-    return 'A download, never published: build it with build_channel (platform e.g. macos-arm64, windows-x64, linux-x64), follow list_builds, then fetch the file with the channels.get_build_download_link operation. The app opens the agent\'s published web chat, so the agent needs a live web channel too.';
+    return 'A download, never published: build it with build_channel (platform e.g. macos-arm64, windows-x64, linux-x64), wait_for_build until it is done, then fetch the file with the channels.get_build_download_link operation. The app opens the agent\'s published web chat, so the agent needs a live web channel too.';
   }
   if (channel.type === ChannelType.WEB && channel.status !== 'live') {
     return 'Not answering yet: call publish_channel. `url` is where it will answer once live.';
@@ -92,7 +92,7 @@ export function managementInstructions(env: Record<string, any> = process.env): 
   return [
     'Manage this almyty organization: connect APIs, generate and activate tools, publish gateways, build and run agents, and put agents in front of people through channels.',
     'Channels (list_channels, add_channel, publish_channel, build_channel) are how an agent reaches people: a web chat on its own link (web), a chat bubble for a website (widget), messaging platforms, other agents (a2a), and downloadable apps: a desktop app for macOS, Windows or Linux (desktop) and a terminal app (tui).',
-    'When someone asks for a Mac app, a desktop app, a Windows app or a terminal app for an agent, do not write one yourself: add a web channel and publish it, add a desktop (or tui) channel, then build_channel for the platform (macos-arm64, macos-x64, windows-x64, linux-x64) and follow list_builds. The app opens the published web chat, so the web channel must be live first.',
+    'When someone asks for a Mac app, a desktop app, a Windows app or a terminal app for an agent, do not write one yourself: add a web channel and publish it, add a desktop (or tui) channel, then build_channel for the platform (macos-arm64, macos-x64, windows-x64, linux-x64) and call wait_for_build with the build id until it says done (a desktop build takes about three to four minutes; never sleep on your own, wait_for_build returns the moment it finishes). The app opens the published web chat, so the web channel must be live first.',
     'Only autonomous agents can sit behind a channel; a workflow agent can be called from an autonomous agent (agentConfig.callableAgentIds).',
     `Use the url field the channel tools return for a web chat; never build an address yourself. On this deployment web chats answer on https://<slug>.${chatDomain}.` +
       (api ? ` This connection belongs to ${api}; do not call any other almyty host.` : ''),
@@ -110,6 +110,7 @@ import {
 import { ConsolidationService } from '../memory/canonical/consolidation.service';
 import { MemoryRouter } from '../memory/canonical/memory-router.service';
 import { MemorySyncService } from '../memory/canonical/memory-sync.service';
+import { agentScopeId, userScopeId } from '../memory/canonical/canonical-memory.helpers';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
 import { ModelCatalogService } from '../model-catalog/model-catalog.service';
@@ -140,6 +141,13 @@ import { ManagementRouteInvoker } from './management/route-invoker.service';
 import { CURATED_AUTHORIZATION, CURATED_PARAMS, CURATED_TOOL_ROUTES } from './management/management-operations';
 import { secretArgumentPaths, secretRefusal } from './management/secret-arguments';
 import { costsOf } from '../../common/money';
+import {
+  BUILD_WAIT_DEFAULT_SECONDS,
+  BUILD_WAIT_MAX_SECONDS,
+  buildReport,
+  waitForBuild,
+  waitSeconds,
+} from './build-wait';
 
 /**
  * Arguments of a curated tool that are an agent's own input, handed to the
@@ -195,6 +203,11 @@ function summarizeAssignment(result: any): AssignmentSummary {
       : {}),
   };
 }
+
+/** The memory scopes a memory tool takes (AlmytyMcpService.memoryScope builds the id). */
+const MEMORY_SCOPE_TYPES = ['user', 'workspace', 'project', 'collab', 'agent'];
+const MEMORY_SCOPE_DESCRIPTION =
+  'Defaults to workspace (the organization\'s shared memory). user = your own personal memory, where agents remembering "per person" keep what they saved for you; agent = one agent\'s own memory (pass agentId).';
 
 const TOOLS = [
   { name: 'list_apis', description: 'List all connected APIs', inputSchema: { type: 'object', properties: {} } },
@@ -272,14 +285,15 @@ const TOOLS = [
   { name: 'unpublish_channel', description: 'Stop a channel answering, keeping its settings and keys (the gateway is deactivated, not deleted).', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
   { name: 'get_public_settings', description: "An agent's branding and visitor rules, which every channel inherits", inputSchema: { type: 'object', properties: { agentId: { type: 'string' } }, required: ['agentId'] } },
   { name: 'update_public_settings', description: "Change an agent's branding (appName, primaryColor, logoUrl, greeting, theme, suggestedPrompts, aiDisclosure, whiteLabel) and visitor rules ({authMode, limits: {costCapCents, perUserRateLimit, perIpRateLimit, dailySpendCapCents, monthlySpendCapCents}, privacy: {retentionDays, visitorCanDelete, visitorCanExport, visitorMemory}}). Cents, not currency.", inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, branding: { type: ['object', 'null'], additionalProperties: true }, visitorRules: { type: ['object', 'null'], additionalProperties: true } }, required: ['agentId'] } },
-  { name: 'build_channel', description: 'Build the downloadable app of a desktop or terminal app channel for one platform: this is how almyty makes a Mac, Windows or Linux app (or a terminal app) for an agent, no code of your own needed. The app opens the agent\'s published web chat. Poll list_builds for status; channels.get_build_download_link gives the file.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' }, platform: { type: 'string', enum: ['macos-arm64', 'macos-x64', 'windows-x64', 'linux-x64', 'linux-arm64'], description: 'macos-arm64 for Apple silicon Macs, macos-x64 for Intel Macs.' }, version: { type: 'string' }, macPackaging: { type: 'string', description: 'macOS desktop only: zip or dmg' } }, required: ['agentId', 'channelId', 'platform'] } },
-  { name: 'list_builds', description: 'Build history of a desktop or terminal app channel: status, platform, version and whether it is signed.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
+  { name: 'build_channel', description: 'Build the downloadable app of a desktop or terminal app channel for one platform: this is how almyty makes a Mac, Windows or Linux app (or a terminal app) for an agent, no code of your own needed. The app opens the agent\'s published web chat. Then call wait_for_build with the returned id: it returns as soon as the build is done; channels.get_build_download_link gives the file.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' }, platform: { type: 'string', enum: ['macos-arm64', 'macos-x64', 'windows-x64', 'linux-x64', 'linux-arm64'], description: 'macos-arm64 for Apple silicon Macs, macos-x64 for Intel Macs.' }, version: { type: 'string' }, macPackaging: { type: 'string', description: 'macOS desktop only: zip or dmg' } }, required: ['agentId', 'channelId', 'platform'] } },
+  { name: 'list_builds', description: 'Build history of a desktop or terminal app channel: status, done, platform, version and whether it is signed. A build still running carries pollAfterSeconds (when to look again) and typicalSeconds; prefer wait_for_build to waiting yourself.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
+  { name: 'wait_for_build', description: `Wait for a build to finish. Blocks until the build is done (succeeded or failed) or timeoutSeconds pass (default ${BUILD_WAIT_DEFAULT_SECONDS}, at most ${BUILD_WAIT_MAX_SECONDS}), then returns it with done. When done is false, call it again; do not sleep in between. Without buildId it waits for the channel's latest build.`, inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' }, buildId: { type: 'string', description: 'The id build_channel returned.' }, timeoutSeconds: { type: 'number', description: `At most ${BUILD_WAIT_MAX_SECONDS}.` } }, required: ['agentId', 'channelId'] } },
   // ── Memory (canonical schema v1) ──────────────────────────────
-  { name: 'memory_put', description: 'Write a memory or document item. memory mode = agent-written facts/preferences; document mode = chunked imported text.', inputSchema: { type: 'object', properties: { mode: { type: 'string', enum: ['memory', 'document'] }, scope_type: { type: 'string', enum: ['user', 'workspace', 'project', 'collab'], description: 'Defaults to workspace if omitted.' }, content: { type: 'string' }, tier: { type: 'string', enum: ['short', 'project', 'long', 'shared'], description: 'Memory mode only. Defaults to short.' }, tags: { type: 'array', items: { type: 'string' } }, ttl_seconds: { type: 'number' }, source_uri: { type: 'string', description: 'Document mode: where the text came from.' }, source_version: { type: 'number' } }, required: ['mode', 'content'] } },
-  { name: 'memory_search', description: 'Hybrid (vector + FTS) search across a scope.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope_type: { type: 'string', enum: ['user', 'workspace', 'project', 'collab'] }, mode: { type: 'string', enum: ['memory', 'document'] }, tier: { type: 'string', enum: ['short', 'project', 'long', 'shared'] }, top_k: { type: 'number' }, fts_only: { type: 'boolean' } }, required: ['query'] } },
-  { name: 'memory_list', description: 'List memory items in a scope (newest first).', inputSchema: { type: 'object', properties: { scope_type: { type: 'string', enum: ['user', 'workspace', 'project', 'collab'] }, mode: { type: 'string', enum: ['memory', 'document'] }, tier: { type: 'string', enum: ['short', 'project', 'long', 'shared'] }, tags: { type: 'array', items: { type: 'string' } }, include_superseded: { type: 'boolean' }, include_deleted: { type: 'boolean' }, limit: { type: 'number' }, cursor: { type: 'string' } } } },
-  { name: 'memory_get', description: 'Get a single memory item by id.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-  { name: 'memory_delete', description: 'Delete a memory item. mode=soft (default) sets deleted_at; mode=hard removes the row.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, mode: { type: 'string', enum: ['soft', 'hard'] } }, required: ['id'] } },
+  { name: 'memory_put', description: 'Write a memory or document item. memory mode = agent-written facts/preferences; document mode = chunked imported text.', inputSchema: { type: 'object', properties: { mode: { type: 'string', enum: ['memory', 'document'] }, scope_type: { type: 'string', enum: MEMORY_SCOPE_TYPES, description: MEMORY_SCOPE_DESCRIPTION }, agentId: { type: 'string', description: 'With scope_type agent: the agent whose own memory this is.' }, content: { type: 'string' }, tier: { type: 'string', enum: ['short', 'project', 'long', 'shared'], description: 'Memory mode only. Defaults to short.' }, tags: { type: 'array', items: { type: 'string' } }, ttl_seconds: { type: 'number' }, source_uri: { type: 'string', description: 'Document mode: where the text came from.' }, source_version: { type: 'number' } }, required: ['mode', 'content'] } },
+  { name: 'memory_search', description: 'Hybrid (vector + FTS) search across a scope. What an agent remembering "per person" saved for you is in scope_type user; what an agent remembering "its own" saved is in scope_type agent with its agentId. Each result says which agent saved it (saved_by_agent).', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope_type: { type: 'string', enum: MEMORY_SCOPE_TYPES, description: MEMORY_SCOPE_DESCRIPTION }, agentId: { type: 'string', description: 'With scope_type agent: the agent whose own memory to search.' }, mode: { type: 'string', enum: ['memory', 'document'] }, tier: { type: 'string', enum: ['short', 'project', 'long', 'shared'] }, top_k: { type: 'number' }, fts_only: { type: 'boolean' } }, required: ['query'] } },
+  { name: 'memory_list', description: 'List memory items in a scope (newest first).', inputSchema: { type: 'object', properties: { scope_type: { type: 'string', enum: MEMORY_SCOPE_TYPES, description: MEMORY_SCOPE_DESCRIPTION }, agentId: { type: 'string', description: 'With scope_type agent: the agent whose own memory to list.' }, mode: { type: 'string', enum: ['memory', 'document'] }, tier: { type: 'string', enum: ['short', 'project', 'long', 'shared'] }, tags: { type: 'array', items: { type: 'string' } }, include_superseded: { type: 'boolean' }, include_deleted: { type: 'boolean' }, limit: { type: 'number' }, cursor: { type: 'string' } } } },
+  { name: 'memory_get', description: 'Get a single memory item by id: the organization\'s, your own personal memory, or (with agentId) that agent\'s own memory.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, agentId: { type: 'string', description: 'For a memory in an agent\'s own memory: that agent.' } }, required: ['id'] } },
+  { name: 'memory_delete', description: 'Delete a memory item: the organization\'s, your own personal memory, or (with agentId) that agent\'s own memory. mode=soft (default) sets deleted_at, after which no search, list or agent recall returns it; mode=hard removes the row.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, agentId: { type: 'string', description: 'For a memory in an agent\'s own memory: that agent.' }, mode: { type: 'string', enum: ['soft', 'hard'] } }, required: ['id'] } },
   { name: 'memory_supersede', description: 'Bi-temporal supersession (memory mode only): close valid_until on the old row and write a new one with the same logical content. The new row inherits the old row\'s scope; pass scope_type only to assert what you expect (a mismatch is refused, not silently moved).', inputSchema: { type: 'object', properties: { old_id: { type: 'string' }, content: { type: 'string' }, scope_type: { type: 'string', enum: ['user', 'workspace', 'project', 'collab'], description: 'Optional assertion. Must match the old row\'s scope or the call is refused.' }, tier: { type: 'string', enum: ['short', 'project', 'long', 'shared'] }, tags: { type: 'array', items: { type: 'string' } } }, required: ['old_id', 'content'] } },
   { name: 'memory_consolidate', description: 'Run consolidation now: a model extracts durable facts from short-scope rows and supersedes them. Returns the run report.', inputSchema: { type: 'object', properties: { scope_type: { type: 'string', enum: ['user', 'workspace', 'project', 'collab'] }, force: { type: 'boolean', description: 'Bypass enabled-flag and min_short_count thresholds.' } } } },
   { name: 'memory_transfer', description: 'Move memory items from one backend to another for a scope. Returns a TransferReport with capability-degradation warnings.', inputSchema: { type: 'object', properties: { scope_type: { type: 'string', enum: ['user', 'workspace', 'project', 'collab'] }, source: { type: 'string', description: 'Source backend id (almyty-native, mem0, zep, supermemory, vertex-memory-bank, anthropic-memory-tool)' }, target: { type: 'string' }, mode: { type: 'string', enum: ['memory', 'document'] }, dry_run: { type: 'boolean' } }, required: ['source', 'target'] } },
@@ -383,7 +397,7 @@ const TOOLS = [
  * everything else changes something.
  */
 const READ_ONLY_PREFIXES = ['list_', 'get_', 'check_', 'preview_'];
-const READ_ONLY_TOOLS = new Set(['memory_search', 'memory_get', 'memory_backends_health', 'search_operations', 'call_read_operation']);
+const READ_ONLY_TOOLS = new Set(['memory_search', 'memory_get', 'memory_backends_health', 'search_operations', 'call_read_operation', 'wait_for_build']);
 const DESTRUCTIVE_TOOLS = new Set(['delete_api', 'delete_tool', 'delete_gateway', 'delete_agent', 'delete_channel', 'remove_auth_from_gateway', 'memory_delete', 'call_destructive_operation']);
 /** Changes that land the same way however often they are sent. */
 const IDEMPOTENT_TOOLS = new Set([
@@ -1065,19 +1079,32 @@ export class AlmytyMcpService {
       case 'list_builds': {
         const channel = await get(AgentChannelsService).get(orgId, args.agentId, args.channelId, { id: userId });
         const builds = await get(AppBuildsService).list(orgId, channel.id);
-        return { total: builds.length, builds: builds.map((b: any) => ({ id: b.id, type: b.target, platform: b.platform, version: b.version, status: b.status, signed: b.signed })) };
+        return { total: builds.length, builds: builds.map((b) => buildReport(b, builds)) };
+      }
+      case 'wait_for_build': {
+        const channel = await get(AgentChannelsService).get(orgId, args.agentId, args.channelId, { id: userId });
+        const service = get(AppBuildsService);
+        let history: Awaited<ReturnType<AppBuildsService['list']>> = [];
+        const build = await waitForBuild(
+          async () => {
+            history = await service.list(orgId, channel.id);
+            return (args.buildId ? history.find((b) => b.id === String(args.buildId)) : history[0]) ?? null;
+          },
+          { timeoutMs: waitSeconds(args.timeoutSeconds) * 1000 },
+        );
+        if (!build) return { error: args.buildId ? `No build ${args.buildId} on this channel.` : 'This channel has no builds yet.' };
+        return buildReport(build, history);
       }
 
       // ── Memory (canonical) ─────────────────────────────────────
       case 'memory_put': {
         const memSvc = get(CanonicalMemoryService);
         const mode = args.mode as Mode;
-        const scope_type = (args.scope_type as ScopeType) || 'workspace';
         // Never args.scope_id. The org id is not a secret -- it travels in
         // headers, invite links and gateway URLs -- so accepting it here let
         // any client authorized on org A's gateway read, write and repoint
-        // org B's memory.
-        const scope_id = orgId;
+        // org B's memory. memoryScope builds the id from the caller.
+        const { scope_type, scope_id } = await this.memoryScope(get, orgId, userId, args);
         const provenance: Provenance = {
           agent_id: null,
           session_id: null,
@@ -1117,10 +1144,7 @@ export class AlmytyMcpService {
       }
       case 'memory_search': {
         const ranked = await get(CanonicalMemoryService).search({
-          scope: {
-            scope_type: (args.scope_type as ScopeType) || 'workspace',
-            scope_id: orgId,
-          },
+          scope: await this.memoryScope(get, orgId, userId, args),
           query: String(args.query),
           mode: args.mode,
           tier: args.tier,
@@ -1136,14 +1160,13 @@ export class AlmytyMcpService {
           tier: r.item.tier,
           tags: r.item.tags,
           mode: r.item.mode,
+          // Which agent saved it, so a test's memories can be found and deleted.
+          saved_by_agent: r.item.provenance?.agent_id ?? null,
         }));
       }
       case 'memory_list': {
         const page = await get(CanonicalMemoryService).list({
-          scope: {
-            scope_type: (args.scope_type as ScopeType) || 'workspace',
-            scope_id: orgId,
-          },
+          scope: await this.memoryScope(get, orgId, userId, args),
           mode: args.mode,
           tier: args.tier,
           tags: args.tags,
@@ -1168,15 +1191,20 @@ export class AlmytyMcpService {
         };
       }
       case 'memory_get': {
-        const item = await get(CanonicalMemoryService).get(String(args.id), orgId);
+        // The caller's own user memory is reachable by id; an agent's own
+        // memory when the call names an agent the caller may see.
+        const agentScopes = args.agentId ? [(await this.memoryScope(get, orgId, userId, { scope_type: 'agent', agentId: args.agentId })).scope_id] : [];
+        const item = await get(CanonicalMemoryService).get(String(args.id), orgId, userId, agentScopes);
         return item ?? { error: { kind: 'not_found', id: args.id } };
       }
       case 'memory_delete': {
+        const agentScopes = args.agentId ? [(await this.memoryScope(get, orgId, userId, { scope_type: 'agent', agentId: args.agentId })).scope_id] : [];
         const ok = await get(CanonicalMemoryService).delete(
           String(args.id),
           orgId,
           (args.mode as 'soft' | 'hard') ?? 'soft',
           { user_id: userId },
+          agentScopes,
         );
         return { deleted: ok, id: args.id };
       }
@@ -1586,6 +1614,31 @@ export class AlmytyMcpService {
 
       default: throw new Error(`Unknown tool: ${name}`);
     }
+  }
+
+  /**
+   * The scope a memory tool call reads or writes, built from the caller,
+   * never from a client-sent id. `user` is the caller's own personal
+   * memory (`<org>:user:<id>`), where an agent remembering "per person"
+   * keeps what it saved for them; keyed by the org id like the others, as
+   * it was, memory_search over `user` found none of it (Second Look 2).
+   * `agent` is one agent's own memory and needs `agentId`, an agent the
+   * caller may see. Everything else is the organization's.
+   */
+  private async memoryScope(
+    get: <T>(cls: new (...a: any[]) => T) => T,
+    orgId: string,
+    userId: string,
+    args: { scope_type?: string; agentId?: string },
+  ): Promise<{ scope_type: ScopeType; scope_id: string }> {
+    const scope_type = ((args.scope_type as ScopeType) || 'workspace') as ScopeType;
+    if (scope_type === 'user') return { scope_type, scope_id: userScopeId(orgId, userId) };
+    if (scope_type === 'agent') {
+      if (!args.agentId) throw new Error('scope_type "agent" needs agentId: the agent whose own memory this is.');
+      const agent = await get(AgentChannelsService).readableAgent(orgId, String(args.agentId), { id: userId });
+      return { scope_type, scope_id: agentScopeId(orgId, agent.id) };
+    }
+    return { scope_type, scope_id: orgId };
   }
 
   /**

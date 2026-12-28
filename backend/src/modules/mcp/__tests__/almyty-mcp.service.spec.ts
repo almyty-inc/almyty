@@ -1,7 +1,7 @@
 import { membershipFixture } from '../../../test/execution-access.fixture';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ModuleRef } from '@nestjs/core';
-import { AlmytyMcpService } from '../almyty-mcp.service';
+import { AlmytyMcpService, managementInstructions } from '../almyty-mcp.service';
 import { ApisService } from '../../apis/apis.service';
 import { ToolsService } from '../../tools/tools.service';
 import { GatewaysService } from '../../gateways/gateways.service';
@@ -142,6 +142,7 @@ describe('AlmytyMcpService', () => {
     publicSettings: jest.fn().mockResolvedValue({ branding: null, visitorRules: null }),
     updatePublicSettings: jest.fn().mockResolvedValue({ branding: { appName: 'Acme' }, visitorRules: null }),
     manageableAgent: jest.fn().mockResolvedValue({ id: 'agent-1' }),
+    readableAgent: jest.fn().mockImplementation(async (_org: string, id: string) => ({ id })),
   };
   const mockAppBuildsService: any = {
     request: jest.fn().mockResolvedValue({ id: 'build-1', status: 'queued', target: 'tui', platform: 'linux-x64', version: '1.0.0' }),
@@ -800,7 +801,7 @@ describe('AlmytyMcpService', () => {
       });
       // Scoped to the caller's organization: unscoped, this tool read any
       // tenant's memory by uuid.
-      expect(mockMemoryService.get).toHaveBeenCalledWith('mem-1', 'org-1');
+      expect(mockMemoryService.get).toHaveBeenCalledWith('mem-1', 'org-1', 'user-1', []);
       const parsed = JSON.parse(res.result.content[0].text);
       expect(parsed.id).toBe('mem-1');
     });
@@ -812,7 +813,47 @@ describe('AlmytyMcpService', () => {
       });
       expect(mockMemoryService.delete).toHaveBeenCalledWith('mem-1', 'org-1', 'soft', {
         user_id: 'user-1',
-      });
+      }, []);
+    });
+
+    // Second Look 2: an agent remembering "per person" saved a test rule in
+    // its owner's memory (`<org>:user:<id>`), and memory_search over `user`
+    // looked in `org-1` and found nothing, so it could not be removed.
+    it('memory_search over user looks in the caller\'s own personal memory, and says who saved each item', async () => {
+      mockMemoryService.search.mockResolvedValueOnce([
+        { item: { id: 'mem-9', content: 'at most 10 hours a week', tier: 'long', tags: [], mode: 'memory', provenance: { agent_id: 'agent-sl2' } }, score: 0.8, signal: 'fts' },
+      ]);
+      const res = await call('tools/call', { name: 'memory_search', arguments: { query: '10 hours', scope_type: 'user', fts_only: true } });
+      expect(mockMemoryService.search).toHaveBeenLastCalledWith(
+        expect.objectContaining({ scope: { scope_type: 'user', scope_id: 'org-1:user:user-1' } }),
+      );
+      expect(JSON.parse(res.result.content[0].text)[0]).toEqual(expect.objectContaining({ id: 'mem-9', saved_by_agent: 'agent-sl2' }));
+    });
+
+    it('memory_list and memory_put over agent use that agent\'s own memory, once the caller may see it', async () => {
+      await call('tools/call', { name: 'memory_list', arguments: { scope_type: 'agent', agentId: 'agent-1' } });
+      expect(mockAgentChannelsService.readableAgent).toHaveBeenCalledWith('org-1', 'agent-1', { id: 'user-1' });
+      expect(mockMemoryService.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ scope: { scope_type: 'agent', scope_id: 'org-1:agent:agent-1' } }),
+      );
+      await call('tools/call', { name: 'memory_put', arguments: { mode: 'memory', content: 'x', scope_type: 'agent', agentId: 'agent-1' } });
+      expect(mockMemoryService.put).toHaveBeenLastCalledWith(
+        expect.objectContaining({ scope: { scope_type: 'agent', scope_id: 'org-1:agent:agent-1' } }),
+        { user_id: 'user-1' },
+      );
+    });
+
+    it('memory scope agent without agentId is refused, and an agent the caller cannot see is not reached', async () => {
+      const missing = await call('tools/call', { name: 'memory_list', arguments: { scope_type: 'agent' } });
+      expect(missing.result.isError).toBe(true);
+      mockAgentChannelsService.readableAgent.mockRejectedValueOnce(new Error('Agent not found'));
+      const hidden = await call('tools/call', { name: 'memory_delete', arguments: { id: 'mem-1', agentId: 'agent-x' } });
+      expect(hidden.result.isError).toBe(true);
+    });
+
+    it('memory_delete with agentId can reach that agent\'s own memory', async () => {
+      await call('tools/call', { name: 'memory_delete', arguments: { id: 'mem-2', agentId: 'agent-1' } });
+      expect(mockMemoryService.delete).toHaveBeenLastCalledWith('mem-2', 'org-1', 'soft', { user_id: 'user-1' }, ['org-1:agent:agent-1']);
     });
 
     it('memory_supersede: forwards old_id + new content as memory mode write', async () => {
@@ -1020,6 +1061,52 @@ describe('AlmytyMcpService', () => {
       const res = await callTool('list_builds', { agentId: 'agent-1', channelId: 'channel-1' });
       expect(mockAppBuildsService.list).toHaveBeenCalledWith('org-1', 'channel-1');
       expect(parse(res).builds[0].id).toBe('build-1');
+      // Not finished: it says so, and when to look again (SL2-5).
+      expect(parse(res).builds[0].done).toBe(false);
+      expect(parse(res).builds[0].pollAfterSeconds).toBeGreaterThanOrEqual(10);
+    });
+
+    describe('wait_for_build (SL2-5)', () => {
+      const running = { id: 'build-7', target: 'desktop', platform: 'macos-arm64', version: '1.0.0', status: 'running', signed: false, startedAt: new Date() };
+
+      it('returns as soon as the build finishes, without the client sleeping', async () => {
+        mockAppBuildsService.list
+          .mockResolvedValueOnce([running])
+          .mockResolvedValueOnce([{ ...running, status: 'succeeded', finishedAt: new Date() }]);
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+        try {
+          const pending = callTool('wait_for_build', { agentId: 'agent-1', channelId: 'channel-1', buildId: 'build-7', timeoutSeconds: 30 });
+          await jest.advanceTimersByTimeAsync(3_000);
+          const out = parse(await pending);
+          expect(out).toEqual(expect.objectContaining({ id: 'build-7', status: 'succeeded', done: true }));
+          expect(out).not.toHaveProperty('pollAfterSeconds');
+          expect(mockAppBuildsService.list).toHaveBeenCalledTimes(2);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('with timeoutSeconds 0 answers at once, with when to look again', async () => {
+        mockAppBuildsService.list.mockResolvedValueOnce([running]);
+        const out = parse(await callTool('wait_for_build', { agentId: 'agent-1', channelId: 'channel-1', buildId: 'build-7', timeoutSeconds: 0 }));
+        expect(out.done).toBe(false);
+        expect(out.pollAfterSeconds).toBeGreaterThanOrEqual(10);
+        expect(out.pollAfterSeconds).toBeLessThanOrEqual(55);
+      });
+
+      it('says so when the build is not on the channel', async () => {
+        mockAppBuildsService.list.mockResolvedValueOnce([running]);
+        const out = parse(await callTool('wait_for_build', { agentId: 'agent-1', channelId: 'channel-1', buildId: 'nope', timeoutSeconds: 0 }));
+        expect(out.error).toMatch(/No build nope/);
+      });
+
+      it('is advertised, and the instructions say to use it rather than sleep', async () => {
+        const res = await call('tools/list');
+        const tool = res.result.tools.find((t: any) => t.name === 'wait_for_build');
+        expect(tool.inputSchema.required).toEqual(['agentId', 'channelId']);
+        expect(managementInstructions({})).toMatch(/wait_for_build/);
+        expect(managementInstructions({})).toMatch(/never sleep/);
+      });
     });
 
     it('delete_channel removes the channel', async () => {
