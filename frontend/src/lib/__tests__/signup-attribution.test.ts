@@ -59,4 +59,21 @@ describe('readSignupAttribution', () => {
     expect(sessionStorage.length).toBe(0)
     expect(document.cookie).toBe('')
   })
+
+  // The website's buttons link to /auth/register with no utm_* at all, so
+  // every sign-up arrived with no attribution. The referring page's host
+  // stands in for utm_source when the link names none.
+  it('falls back to the referring host for utm_source, host only', () => {
+    const params = new URLSearchParams('')
+    expect(readSignupAttribution(params, 'https://almyty.com/use-cases/personal-assistant?x=1', 'https://app.almyty.com')).toEqual({
+      utm_source: 'almyty.com',
+    })
+  })
+
+  it('an explicit utm_source wins over the referrer; the app itself and odd schemes are no source', () => {
+    expect(readSignupAttribution(new URLSearchParams('utm_source=newsletter'), 'https://almyty.com/', 'https://app.almyty.com')).toEqual({ utm_source: 'newsletter' })
+    expect(readSignupAttribution(new URLSearchParams(''), 'https://app.almyty.com/auth/login', 'https://app.almyty.com')).toBeUndefined()
+    expect(readSignupAttribution(new URLSearchParams(''), 'javascript:alert(1)', 'https://app.almyty.com')).toBeUndefined()
+    expect(readSignupAttribution(new URLSearchParams(''), '', 'https://app.almyty.com')).toBeUndefined()
+  })
 })

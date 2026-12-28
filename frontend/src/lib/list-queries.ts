@@ -50,6 +50,15 @@ export const agentsQuery = (organizationId: string | undefined) => ({
   queryFn: async (): Promise<any[]> => toListPage(await agentsApi.getAll(), 'agents').items,
 })
 
+/** The agent template catalog (`GET /agents/templates`): the agents page, the builder and a "Build this" link read it. */
+export const agentTemplatesQuery = {
+  queryKey: ['agent-templates'] as const,
+  queryFn: async (): Promise<any[]> => {
+    const d = await agentsApi.getTemplates()
+    return Array.isArray(d) ? d : []
+  },
+}
+
 /** One tool, as the tool page and the publish page both read it. */
 export const toolQuery = (id: string | undefined, organizationId: string | undefined) => ({
   queryKey: ['tool', id] as const,

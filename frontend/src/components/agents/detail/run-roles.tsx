@@ -12,6 +12,7 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
 import { Badge } from '@/components/ui/badge'
+import { Disclosure } from '@/components/ui/disclosure'
 import { PURPOSE_LABELS, STRATEGY_LABELS } from '@/components/agents/builder/agent-models'
 import type { AgentRun, AgentRunStep } from '@/types'
 import type { AutonomousStrategyKey, RoleCost, RolePurpose } from '@/types/agent-models'
@@ -459,8 +460,14 @@ const WIDE_ONLY = 'hidden sm:table-cell'
 /** The role column, pinned while the rest of the row scrolls on a narrow screen; long names wrap. */
 const ROLE_CELL = 'sticky left-0 z-10 max-w-[45vw] sm:max-w-none'
 
-/** The run's cost split by role, from `run.metadata.roleCosts`, the answer check and specialists included. Nothing for runs without it. */
-export function RoleCostTable({ run }: { run: AgentRun }) {
+/**
+ * The run's cost split by role, from `run.metadata.roleCosts`, the answer
+ * check and specialists included. Nothing for runs without it. `collapsed`
+ * puts it in a closed section under the steps of an opened run, the run's
+ * total beside its title: the run view leads with what the run found, and
+ * the cost table stood between the input and the answer.
+ */
+export function RoleCostTable({ run, collapsed = false }: { run: AgentRun; collapsed?: boolean }) {
   const roleCosts = run.metadata?.roleCosts as Record<string, RoleCost> | undefined
   const strategy = run.metadata?.strategy as AutonomousStrategyKey | undefined
   // The providers are read only for a run whose checkers carry their own spend: a line names its vendor.
@@ -480,9 +487,11 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
   const purposes = rows.map(([key, line]) => purposeBesideName(line?.purpose ?? '', line?.name || key))
   const showPurpose = purposes.some(Boolean)
   const models = roleModels(run)
-  return (
+  // Collapsed, the section's own title says it: the heading stays for screen readers only.
+  const headingClass = collapsed ? 'sr-only' : 'mb-2 text-sm font-medium'
+  const table = (
     <div data-testid="role-costs" className="min-w-0 max-w-full">
-      <h4 className="mb-2 text-sm font-medium">
+      <h4 className={headingClass}>
         Cost by role
         {strategy && (
           <span className="ml-2 text-xs font-normal text-muted-foreground" data-testid="run-strategy">
@@ -523,5 +532,14 @@ export function RoleCostTable({ run }: { run: AgentRun }) {
         </table>
       </div>
     </div>
+  )
+  if (!collapsed) return table
+  const summary = [strategy ? STRATEGY_LABELS[strategy] ?? strategy : null, `${pluralized(rows.length, 'role')}, ${formatCosts(run.costs, run.totalCost)} in all`]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <Disclosure title="Cost by role" summary={summary} keepMounted testId="role-costs-section" className="text-sm">
+      {table}
+    </Disclosure>
   )
 }

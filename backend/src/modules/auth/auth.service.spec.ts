@@ -1633,6 +1633,27 @@ describe('AuthService email verification', () => {
       expect(user.verificationToken).toBeNull();
       expect(userRepo.save).toHaveBeenCalledWith(user);
     });
+    it('answers with the example the sign-up link chose and the visitor\'s change, so the confirmation tab can lead to the draft', async () => {
+      const { svc, userRepo, jwt } = makeDirect();
+      jwt.verify.mockReturnValue({ sub: 'u1', email: 'a@example.com', purpose: 'email_verify' });
+      userRepo.findOne.mockResolvedValue({
+        id: 'u1',
+        email: 'a@example.com',
+        verifiedAt: null,
+        signupAttribution: { cta: 'hero', template: 'ask-me-first', template_settings: 'travelMinutes:60' },
+      });
+      await expect(svc.verifyEmail('signed-token')).resolves.toEqual({ template: 'ask-me-first', settings: 'travelMinutes:60' });
+    });
+
+    it('answers template null without one, and for an id no longer in the catalog', async () => {
+      const { svc, userRepo, jwt } = makeDirect();
+      jwt.verify.mockReturnValue({ sub: 'u1', email: 'a@example.com', purpose: 'email_verify' });
+      userRepo.findOne.mockResolvedValueOnce({ id: 'u1', email: 'a@example.com', verifiedAt: null, signupAttribution: null });
+      await expect(svc.verifyEmail('signed-token')).resolves.toEqual({ template: null, settings: null });
+      userRepo.findOne.mockResolvedValueOnce({ id: 'u1', email: 'a@example.com', verifiedAt: null, signupAttribution: { template: 'retired-example' } });
+      await expect(svc.verifyEmail('signed-token')).resolves.toEqual({ template: null, settings: null });
+    });
+
 
     it('rejects a signed token bound to a different email address', async () => {
       const { svc, userRepo, jwt } = makeDirect();

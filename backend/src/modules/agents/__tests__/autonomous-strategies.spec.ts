@@ -318,9 +318,16 @@ describe('autonomous strategies drive the loop, role by role', () => {
       });
       expect(seen.run.output).toBe('Order 4411 ships Monday.');
       const judgeSaid = JSON.stringify(seen.bodies.find((b, i) => b.model === 'claude-sonnet-5' && i > 0)!.body.messages);
-      expect(judgeSaid).toContain('Response 1: Monday.');
-      expect(judgeSaid).toContain('It ships Monday.');
-      expect(judgeSaid).toContain('Tuesday.');
+      expect(judgeSaid).toContain(`Response from ${(MAIN as any).name}:\\nMonday.`);
+      expect(judgeSaid).toContain('Response from Fast:\\nIt ships Monday.');
+      expect(judgeSaid).toContain('Response from Careful:\\nTuesday.');
+      // The main role's own answer names the model the loop answered on, and where its cost is.
+      const mainAnswer = seen.run.steps.find((st: any) => st.output?.status === 'panel_answer' && st.role.key === 'main') as any;
+      expect(mainAnswer.output).toMatchObject({ model: 'claude-sonnet-5', costCountedIn: 'answer' });
+      expect(mainAnswer.cost).toBe(0);
+      // The final step keeps the whole answer, as the Output does.
+      const last = seen.run.steps[seen.run.steps.length - 1] as any;
+      expect(last.output).toMatchObject({ status: 'completed', content: 'Order 4411 ships Monday.' });
       const judge = seen.run.steps.find((st: any) => st.type === 'judge') as any;
       expect(judge.role.key).toBe('main');
       expect(judge.output).toMatchObject({ strategy: 'panel', candidates: 3, consensusReached: true });

@@ -23,6 +23,28 @@ describe('AssistantMarkdown', () => {
     const source = readFileSync(join(__dirname, '../../agents/detail/overview-tab.tsx'), 'utf8')
     expect(source).toMatch(/<AssistantMarkdown>\{testOutput\}<\/AssistantMarkdown>/)
   })
+
+/**
+ * A contract review's answer read "(a) ..., (b) ..., © obligation to notify
+ * us" in the run view: Manrope's common ligatures draw "(c)" as a copyright
+ * sign. The text has to reach the page as written, and the font must not
+ * draw it otherwise.
+ */
+describe('text that has to stay as written', () => {
+  it('keeps (c), (r), (tm), -> and quotes as the model wrote them', async () => {
+    const written = 'Add: (a) a list, (b) notice, (c) an obligation to notify us. Marks: (r) (tm) -> -- "quoted" 1/2'
+    const { container } = render(<AssistantMarkdown>{written}</AssistantMarkdown>)
+    await screen.findByText(/an obligation to notify us/, undefined, { timeout: 8000 })
+    expect(container.textContent).toBe(written)
+    for (const replaced of ['©', '®', '™', '→', '–', '—', '“', '”', '½']) expect(container.textContent).not.toContain(replaced)
+  }, 20000)
+
+  it('the page font draws characters, not common ligatures', () => {
+    const css = readFileSync(join(__dirname, '../../../index.css'), 'utf8')
+    const body = /body\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(body).toMatch(/font-variant-ligatures:\s*no-common-ligatures/)
+  })
+})
 })
 
 /**

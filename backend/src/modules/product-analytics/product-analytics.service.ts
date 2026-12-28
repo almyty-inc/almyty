@@ -8,6 +8,7 @@ import { Organization } from '../../entities/organization.entity';
 import { UserOrganization } from '../../entities/user-organization.entity';
 import { isOwnAgent } from '../onboarding/real-activation';
 import { sanitizeSignupAttribution } from './signup-attribution';
+import { AGENT_TEMPLATE_METADATA_KEY, isKnownAgentTemplateId } from '../agents/agent-templates';
 
 export const POSTHOG_API_KEY_ENV = 'POSTHOG_API_KEY';
 export const POSTHOG_HOST_ENV = 'POSTHOG_HOST';
@@ -141,6 +142,9 @@ export class ProductAnalyticsService {
         // The free model almyty pays for (docs/models.md, "Starter model"):
         // how many first runs it made possible.
         starter_model: starterModel,
+        // The example this agent was made from (a "Build this" link), so a
+        // first run on an unchanged example can be told from one's own build.
+        ...agentTemplateOf(agent),
         ...attributionOf(user),
       });
     } catch (err) {
@@ -212,4 +216,10 @@ function environmentTag(): string | undefined {
 /** The stored attribution, whitelisted again on the way out. */
 function attributionOf(user: Pick<User, 'signupAttribution'> | null | undefined): Record<string, string> {
   return sanitizeSignupAttribution(user?.signupAttribution) ?? {};
+}
+
+/** `agent_template`: the catalog id the agent was made from, when it was made from one. */
+function agentTemplateOf(agent: Pick<Agent, 'metadata'>): { agent_template?: string } {
+  const id = (agent.metadata as Record<string, unknown> | null | undefined)?.[AGENT_TEMPLATE_METADATA_KEY];
+  return isKnownAgentTemplateId(id) ? { agent_template: id } : {};
 }

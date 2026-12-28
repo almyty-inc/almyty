@@ -83,6 +83,7 @@ const OrganizationsPage = lazy(() => import('@/pages/organizations').then(m => (
 const ChatPage = lazy(() => import('@/pages/chat').then(m => ({ default: m.ChatPage })))
 const AgentsPage = lazy(() => import('@/pages/agents').then(m => ({ default: m.AgentsPage })))
 const AgentBuilderPage = lazy(() => import('@/pages/agent-builder').then(m => ({ default: m.AgentBuilderPage })))
+const StartFromTemplatePage = lazy(() => import('@/pages/start-from-template').then(m => ({ default: m.StartFromTemplatePage })))
 const AgentImportPage = lazy(() => import('@/pages/agent-import').then(m => ({ default: m.AgentImportPage })))
 const AgentDetailPage = lazy(() => import('@/pages/agent-detail').then(m => ({ default: m.AgentDetailPage })))
 const RunnersPage = lazy(() => import('@/pages/runners').then(m => ({ default: m.RunnersPage })))
@@ -214,6 +215,8 @@ export function createAppRoutes() {
           <Route path="/agents" element={<AgentsPage />} />
           {/* Apps became channels on the agent; an old link lands on the agents. */}
           <Route path="/agents/new" element={<AgentBuilderPage />} />
+          {/* A "Build this" link's end: the person's own draft of the example. */}
+          <Route path="/start/:templateId" element={<StartFromTemplatePage />} />
           <Route path="/agents/import" element={<AgentImportPage />} />
           <Route path="/agents/:id" element={<AgentDetailPage />} />
           <Route path="/agents/:id/runs/:runId" element={<AgentDetailPage />} />

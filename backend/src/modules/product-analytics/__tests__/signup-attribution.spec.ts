@@ -52,6 +52,25 @@ describe('sanitizeSignupAttribution', () => {
       expect(sanitizeSignupAttribution(raw)).toBeNull();
     },
   );
+  it('keeps what the visitor changed before signing up, only settings the template declares, within bounds', () => {
+    expect(sanitizeSignupAttribution({ template: 'ask-me-first', template_settings: 'travelMinutes:60' })).toEqual({
+      template: 'ask-me-first',
+      template_settings: 'travelMinutes:60',
+    });
+    expect(sanitizeSignupAttribution({ template: 'ask-me-first', template_settings: 'travelMinutes:60,evil:1' })?.template_settings).toBe('travelMinutes:60');
+    expect(sanitizeSignupAttribution({ template: 'ask-me-first', template_settings: 'travelMinutes:99999' })).toEqual({ template: 'ask-me-first' });
+    expect(sanitizeSignupAttribution({ template: 'ask-me-first', template_settings: 'travelMinutes:<b>' })).toEqual({ template: 'ask-me-first' });
+    // Without a template there is nothing for settings to belong to.
+    expect(sanitizeSignupAttribution({ template_settings: 'travelMinutes:60' })).toBeNull();
+  });
+
+  it('keeps template only when it is an id in the agent template catalog', () => {
+    expect(sanitizeSignupAttribution({ template: 'ask-me-first', cta: 'build-this' })).toEqual({ template: 'ask-me-first', cta: 'build-this' });
+    expect(sanitizeSignupAttribution({ template: 'get-another-opinion' })).toEqual({ template: 'get-another-opinion' });
+    expect(sanitizeSignupAttribution({ template: 'not-in-the-catalog' })).toBeNull();
+    expect(sanitizeSignupAttribution({ template: 'ask-me-first/../x' })).toBeNull();
+  });
+
 
   it('accepts exactly the keys the register page reads (frontend/src/lib/signup-attribution.ts)', () => {
     const frontend = fs.readFileSync(

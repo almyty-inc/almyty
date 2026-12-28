@@ -217,6 +217,7 @@ export const OPERATIONS: OperationEntry[] = [
   // ── Agents ──
   op('agents.get', 'AgentsController.getAgent'),
   op('agents.list_templates', 'AgentsController.getTemplates'),
+  op('agents.create_from_template', 'AgentsController.createFromTemplate'),
   op('agents.import', 'AgentsController.importAgent'),
   op('agents.get_readiness', 'AgentsController.getReadiness'),
   op('agents.duplicate', 'AgentsController.duplicateAgent'),

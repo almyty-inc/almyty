@@ -46,6 +46,12 @@ describe('links to one run', () => {
     expect(runsTab).toMatch(/\bopenRunId=\{runId\}/)
   })
 
+  // Run 11ea349e's page showed the agent's stat cards above the run, and
+  // the answer was below the fold. A link to one run leads with that run.
+  it('leaves the agent\'s stat cards out of a link to one run', () => {
+    expect(src('pages/agent-detail.tsx')).toMatch(/\{!runId && <AgentStats agent=\{agent\} \/>\}/)
+  })
+
   it('shows the linked run open, and none without a link', () => {
     const { unmount } = renderWithProviders(<RunsTab agentId="agent-1" runs={[run('run-1'), run('run-2')]} openRunId="run-2" />)
     expect(screen.getAllByRole('button', { expanded: true })).toHaveLength(1)

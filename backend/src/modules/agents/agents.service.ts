@@ -1,6 +1,6 @@
 import { AgentValidationHelper } from './agent-validation.helper';
 import { AgentReadinessService } from './agent-readiness.service';
-import { AgentTemplate, getAgentTemplates } from './agent-templates';
+import { AGENT_TEMPLATE_METADATA_KEY, AgentTemplate, getAgentTemplates, renderAgentTemplate } from './agent-templates';
 import { EstimatedCost, estimateAgentCost } from './agent-cost-estimator';
 import { Injectable, Logger, NotFoundException, BadRequestException, ConflictException, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
@@ -121,6 +121,9 @@ export interface UpdateAgentInput {
   visibility?: ResourceVisibility;
   teamId?: string | null;
 }
+
+/** How long a draft made from a template is handed back instead of a second one. */
+const TEMPLATE_DRAFT_REUSE_MS = 24 * 60 * 60 * 1000;
 
 /** The agentConfig a save may send: runner labels as typed text or as an object, no runner as null. */
 export type AgentConfigInput = Omit<NonNullable<Agent['agentConfig']>, 'runnerLabels' | 'runnerId'> & {
@@ -1377,6 +1380,65 @@ export class AgentsService {
 
   getTemplates(): AgentTemplate[] {
     return getAgentTemplates();
+  }
+
+  /**
+   * The caller's own draft agent made from a catalog template: what a
+   * "Build this" link (`?template=<id>`) lands on after sign-up or sign-in.
+   *
+   * Only a catalog id is used; anything else is a 404 the page ignores. The
+   * draft takes the template's words (name, description, personality,
+   * instructions) and steps, and nothing else: no tools, connections,
+   * credentials, memory or channels, so nobody's access travels with it.
+   * `models` is the caller's choice among their own organization's
+   * connections (the page picks one) and goes through createAgent's checks
+   * like any new agent's.
+   *
+   * Signing in twice (the sign-up tab and the confirmation tab both do)
+   * must not leave two drafts: a draft this user made from the same
+   * template within the last day is returned instead of a new one.
+   */
+  async createFromTemplate(
+    templateId: string,
+    organizationId: string,
+    userId: string,
+    options: { models?: CreateAgentInput['models']; settings?: Record<string, number> } = {},
+  ): Promise<{ agent: Agent; created: boolean }> {
+    // `settings`: what the visitor changed on the try page (travel time),
+    // whole numbers the template declares, written into its instructions.
+    const template = renderAgentTemplate(templateId, options.settings ?? {});
+    if (!template) throw new NotFoundException('There is no example with that id.');
+
+    const since = new Date(Date.now() - TEMPLATE_DRAFT_REUSE_MS);
+    const existing = await this.agentRepository
+      .createQueryBuilder('agent')
+      .where('agent.organizationId = :organizationId', { organizationId })
+      .andWhere('agent.createdBy = :userId', { userId })
+      .andWhere('agent.status = :status', { status: AgentStatus.DRAFT })
+      .andWhere('agent.createdAt >= :since', { since })
+      .andWhere(`(agent.metadata::jsonb ->> :key) = :templateId`, { key: AGENT_TEMPLATE_METADATA_KEY, templateId: template.id })
+      .orderBy('agent.createdAt', 'DESC')
+      .getOne();
+    if (existing) return { agent: existing, created: false };
+
+    const mode = template.mode ?? (template.pipeline.nodes.length > 0 ? 'workflow' : 'autonomous');
+    const agent = await this.createAgent(
+      {
+        name: await this.freeAgentName(organizationId, template.name),
+        description: template.description,
+        status: AgentStatus.DRAFT,
+        mode,
+        pipeline: mode === 'workflow' ? JSON.parse(JSON.stringify(template.pipeline)) : undefined,
+        personality: template.personality,
+        instructions: template.instructions,
+        ...(mode === 'autonomous' && options.models ? { models: options.models } : {}),
+        visibility: 'private',
+        metadata: { [AGENT_TEMPLATE_METADATA_KEY]: template.id },
+      } as CreateAgentInput,
+      organizationId,
+      userId,
+    );
+    return { agent, created: true };
   }
 
   // ── Import / Export ──

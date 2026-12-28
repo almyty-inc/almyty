@@ -1,0 +1,112 @@
+/**
+ * Who caught what, from run 11ea349e's panel: only the Dutch and EU law
+ * reviewer said there is no data processing agreement; it and the
+ * Northgate side both asked for control over sub-processors; Main said
+ * nothing about clause 6.1. The run view leads with that comparison and
+ * the combined answer, and the cost table sits closed under the steps.
+ */
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+
+import { renderWithProviders } from '@/test/setup'
+import { PanelFindings, onlyOneCaught, panelFindingsOf } from '../panel-findings'
+import { RunsTab } from '../runs-tab'
+import type { AgentRun } from '@/types'
+
+vi.mock('@/store/app', () => ({ useNotifications: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }) }))
+vi.mock('../route-trace-timeline', () => ({ RouteTraceTimeline: () => null }))
+vi.mock('@/hooks/use-live-run', () => ({ useLiveRun: (_a: string, run: AgentRun) => ({ run, connection: 'idle' }) }))
+
+const reviewers = [
+  { label: 'Main', roleKey: 'main', model: 'gpt-4o-2024-08-06' },
+  { label: 'Northgate side', roleKey: 'panelist_1', model: 'claude-sonnet-4-6' },
+  { label: 'Dutch and EU law', roleKey: 'panelist_2', model: 'gpt-4.1-2025-04-14' },
+]
+const findings = [
+  { finding: 'No data processing agreement', source: 'Clause 6.1', raisedBy: ['Dutch and EU law'] },
+  { finding: 'No control over sub-processors', source: 'Clause 6.1', raisedBy: ['Northgate side', 'Dutch and EU law'] },
+  { finding: 'Lien over stored stock', source: 'Clause 5.3', raisedBy: ['Main', 'Northgate side', 'Dutch and EU law'] },
+]
+const memo = '**Do not sign as drafted.**\n\n## Must change before signing\n\nClause 6.1: no data processing agreement (only Dutch and EU law raised this).'
+const judge = (output: Record<string, unknown>) => ({ type: 'judge', role: { key: 'judge', name: 'Judge', purpose: 'judge', kind: 'model' }, output: { strategy: 'panel', answer: memo, ...output } })
+
+describe('reading who caught what', () => {
+  it('takes the reviewers and findings off the panel judge', () => {
+    expect(panelFindingsOf({ steps: [judge({ reviewers, findings })] as any })).toEqual({ reviewers, findings })
+  })
+
+  it('shows nothing when the judge gave no list, or the list names nobody on the panel', () => {
+    expect(panelFindingsOf({ steps: [judge({ reviewers })] as any })).toBeNull()
+    expect(panelFindingsOf({ steps: [judge({ reviewers, findings: [{ finding: 'X', raisedBy: ['Somebody'] }] })] as any })).toBeNull()
+    expect(panelFindingsOf({ steps: [judge({ findings })] as any })).toBeNull()
+    expect(panelFindingsOf({ steps: [{ type: 'judge', output: { strategy: 'best_of_n', reviewers, findings } }] as any })).toBeNull()
+  })
+
+  it('drops a name that is not a reviewer and keeps the rest', () => {
+    const read = panelFindingsOf({ steps: [judge({ reviewers, findings: [{ finding: 'A', raisedBy: ['Main', 'Ghost'] }] })] as any })
+    expect(read?.findings).toEqual([{ finding: 'A', raisedBy: ['Main'] }])
+  })
+
+  it('calls out a finding only one reviewer raised', () => {
+    expect(onlyOneCaught(findings[0], 3)).toBe('Only Dutch and EU law caught this')
+    expect(onlyOneCaught(findings[1], 3)).toBeNull()
+  })
+})
+
+describe('the comparison', () => {
+  it('a row per finding, a column per reviewer with its model, a mark where it raised it', () => {
+    render(<PanelFindings run={{ steps: [judge({ reviewers, findings })] as any }} />)
+    const table = screen.getByTestId('panel-findings-table')
+    const heads = within(table).getAllByTestId('panel-reviewer')
+    expect(heads.map((h) => h.textContent)).toEqual(['Maingpt-4o-2024-08-06', 'Northgate sideclaude-sonnet-4-6', 'Dutch and EU lawgpt-4.1-2025-04-14'])
+    const dpa = screen.getByTestId('panel-finding-0')
+    expect(dpa).toHaveTextContent('No data processing agreement')
+    expect(dpa).toHaveTextContent('Clause 6.1')
+    expect(within(dpa).getByLabelText('Raised by Dutch and EU law')).toBeInTheDocument()
+    expect(within(dpa).getByLabelText('Not raised by Main')).toBeInTheDocument()
+    expect(within(dpa).getByLabelText('Not raised by Northgate side')).toBeInTheDocument()
+    expect(screen.getByTestId('panel-finding-0-only')).toHaveTextContent('Only Dutch and EU law caught this')
+    expect(dpa.className).toMatch(/bg-info-subtle/)
+    const sub = screen.getByTestId('panel-finding-1')
+    expect(within(sub).getByLabelText('Raised by Northgate side')).toBeInTheDocument()
+    expect(within(sub).getByLabelText('Not raised by Main')).toBeInTheDocument()
+    expect(screen.queryByTestId('panel-finding-1-only')).toBeNull()
+  })
+
+  it('on a phone, each finding says who raised it', () => {
+    render(<PanelFindings run={{ steps: [judge({ reviewers, findings })] as any }} />)
+    const items = within(screen.getByTestId('panel-findings-list')).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('Only Dutch and EU law caught this')
+    expect(items[1]).toHaveTextContent('Raised by Northgate side, Dutch and EU law')
+  })
+})
+
+describe('the opened panel run leads with what it found', () => {
+  const run = {
+    id: '11ea349e-ca08-4975-a723-251aa5ad8c14', agentId: 'a-1', status: 'completed',
+    input: 'Northgate sent their draft for the Venlo warehouse. Can you review it?', output: memo,
+    totalCost: 0.154, totalTokens: 22004, executionTime: 171000, currentStep: 1, maxSteps: 10, toolCallCount: 0,
+    createdAt: '2026-12-28T16:00:00Z', updatedAt: '2026-12-28T16:02:51Z',
+    metadata: { strategy: 'panel', roleCosts: { judge: { name: 'Judge', purpose: 'judge', kind: 'model', cost: 0.082, tokens: 10090, calls: 1 }, main: { name: 'Main', purpose: 'main', kind: 'model', cost: 0.01, tokens: 2000, calls: 1 } } },
+    steps: [
+      { type: 'llm_call', role: { key: 'panelist_2', name: 'Dutch and EU law', purpose: 'panelist', kind: 'model' }, cost: 0.012, output: { status: 'panel_answer', content: 'Clause 6: no DPA.', model: 'gpt-4.1-2025-04-14' } },
+      judge({ reviewers, findings }),
+      { type: 'llm_call', role: { key: 'main', name: 'Main', purpose: 'main', kind: 'model' }, cost: 0.01, output: { status: 'completed', content: memo, model: 'gpt-4o-2024-08-06' } },
+    ],
+  } as unknown as AgentRun
+
+  it('findings, then the answer, then the input, then the steps, then the cost, closed', () => {
+    renderWithProviders(<RunsTab agentId="a-1" runs={[run]} openRunId={run.id} />)
+    const order = ['panel-findings', 'run-output', 'run-input', 'run-step-0', 'role-costs-section'].map((id) => screen.getByTestId(id))
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    // The cost table is closed, its total beside its title.
+    const cost = screen.getByTestId('role-costs-section')
+    expect(within(cost).getByRole('button', { name: /Cost by role/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(cost).toHaveTextContent('$0.15 in all')
+    expect(screen.getByTestId('role-costs').parentElement).toHaveAttribute('hidden')
+    fireEvent.click(within(cost).getByRole('button', { name: /Cost by role/ }))
+    expect(screen.getByTestId('role-costs').parentElement).not.toHaveAttribute('hidden')
+  })
+})

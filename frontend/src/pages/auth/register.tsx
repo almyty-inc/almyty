@@ -17,6 +17,13 @@ import { AuthAlert, AuthField, AuthHeading, PasswordInput } from '@/components/a
 import { getApiErrorMessage } from '@/lib/api-error'
 import { readSignupAttribution } from '@/lib/signup-attribution'
 import { loginReturnTo } from '@/lib/return-to'
+import {
+  readTemplateId,
+  readTemplateSettings,
+  settingsFromStartPath,
+  templateFromStartPath,
+  templateStartPath,
+} from '@/lib/template-start'
 
 /** The documents the consent checkbox names, on the website. */
 export const TERMS_URL = 'https://almyty.com/terms'
@@ -49,12 +56,25 @@ export function RegisterPage() {
   const [searchParams] = useSearchParams()
   const inviteToken = searchParams.get('invite')
   const referralCode = searchParams.get('ref')
-  // Where the sign-up came from (utm_* / cta on the marketing site's link).
+  const linkReturnTo = loginReturnTo(searchParams.get('returnTo'), import.meta.env.ALMYTY_API_BASE_URL || '')
+  // The example a "Build this" link chose (?template=, or a /start/<id>
+  // returnTo from the sign-in page). After sign-in the person lands on
+  // their own draft of it; an invite takes precedence.
+  const templateId = inviteToken ? null : readTemplateId(searchParams.get('template')) ?? templateFromStartPath(linkReturnTo)
+  // What the visitor changed on the try page (?settings=travelMinutes:60).
+  const templateSettings = templateId
+    ? readTemplateSettings(searchParams.get('settings')) ?? settingsFromStartPath(linkReturnTo)
+    : null
+  // Where the sign-up came from (utm_* / cta / template on the link).
   // Read from this page's URL and sent with the form, never stored.
-  const attribution = React.useMemo(() => readSignupAttribution(searchParams), [searchParams])
+  const attribution = React.useMemo(() => {
+    const fromLink = readSignupAttribution(searchParams, typeof document === 'undefined' ? undefined : document.referrer)
+    if (!templateId) return fromLink
+    return { ...fromLink, template: templateId, ...(templateSettings ? { template_settings: templateSettings } : {}) }
+  }, [searchParams, templateId, templateSettings])
   const returnTo = inviteToken
     ? `/invite/accept?token=${encodeURIComponent(inviteToken)}`
-    : loginReturnTo(searchParams.get('returnTo'), import.meta.env.ALMYTY_API_BASE_URL || '')
+    : linkReturnTo ?? (templateId ? templateStartPath(templateId, templateSettings) : null)
   const signInTo = returnTo ? `/auth/login?returnTo=${encodeURIComponent(returnTo)}` : '/auth/login'
 
   // Referral attribution for ?ref= links: ask the backend to set the
@@ -120,9 +140,11 @@ export function RegisterPage() {
         lead={
           inviteToken
             ? 'Your account is created. Confirm your email, then sign in to join the team that invited you.'
-            : returnTo
-              ? 'After confirming your email, come back to this tab and sign in to finish connecting.'
-              : 'Your account is created.'
+            : templateId
+              ? 'Your account is created. Confirm your email, then sign in, here or in the tab the email opens. Your own copy of the example is waiting.'
+              : returnTo
+                ? 'After confirming your email, come back to this tab and sign in to finish connecting.'
+                : 'Your account is created.'
         }
         signInTo={signInTo}
       />
@@ -131,7 +153,14 @@ export function RegisterPage() {
 
   return (
     <div>
-      <AuthHeading title="Sign up" lead="Create your account and your organization's workspace." />
+      <AuthHeading
+        title="Sign up"
+        lead={
+          templateId
+            ? 'Create your account. You then get your own copy of the example to change and run.'
+            : "Create your account and your organization's workspace."
+        }
+      />
       <Form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
         <div className="grid gap-5 sm:grid-cols-2 sm:gap-4">
           <AuthField id="firstName" label="First name" error={errors.firstName?.message}>
