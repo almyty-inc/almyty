@@ -636,11 +636,11 @@ export class AuthController {
       throw new BadRequestException('Verification token is required');
     }
     
-    await this.authService.verifyEmail(token);
+    const { template, settings } = await this.authService.verifyEmail(token);
 
     return {
       success: true,
-      data: null,
+      data: { template, settings },
       message: 'Email verified successfully',
     };
   }
@@ -661,11 +661,13 @@ export class AuthController {
       throw new BadRequestException('Verification token is required');
     }
 
-    await this.authService.verifyEmail(token);
+    // `template`: the example the sign-up link chose, so the page can send
+    // the person to their draft of it after sign-in (often from a new tab).
+    const { template, settings } = await this.authService.verifyEmail(token);
 
     return {
       success: true,
-      data: null,
+      data: { template, settings },
       message: 'Email verified successfully',
     };
   }

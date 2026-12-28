@@ -13,6 +13,7 @@ import { NextStepsBar } from '@/components/agents/builder/next-steps-bar'
 import { TestPanel } from '@/components/agents/builder/test-panel'
 import { CanvasArea } from '@/components/agents/builder/canvas-area'
 import { AutonomousConfig, type AutonomousConfigProps } from '@/components/agents/builder/autonomous-config'
+import { TemplateDraftNotice } from '@/components/agents/builder/template-draft-notice'
 import { RunLimitsSection, useOrgRunLimits } from '@/components/agents/builder/run-limits-section'
 import { modelsFromAgent, modelsPayload, modelsProblems, newAgentModels, splitAgentTeammates } from '@/components/agents/builder/agent-models'
 import { memoryProblems } from '@/components/agents/builder/memory-section'
@@ -670,6 +671,14 @@ export function AgentBuilderPage() {
             />
           </div>
         </div>
+      )}
+      {/* A draft made from a website example: what it needs, and what a run costs. */}
+      {isEditing && typeof (agentData as Agent | undefined)?.metadata?.templateId === 'string' && (
+        <TemplateDraftNotice
+          templateId={(agentData as Agent).metadata!.templateId}
+          models={agentModels}
+          toolIds={agentToolIds}
+        />
       )}
       {/* Main content: Workflow pipeline or Autonomous config */}
       {agentMode === 'autonomous' ? (

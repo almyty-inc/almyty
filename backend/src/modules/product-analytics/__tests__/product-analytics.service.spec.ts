@@ -205,6 +205,18 @@ describe('ProductAnalyticsService', () => {
       await service.runSucceeded({ agentId: 'agent-1', userId: USER_ID });
       expect(sentEvents(fetchMock)[0].body.properties.starter_model).toBe(false);
     });
+    it('names the example an agent was made from (a "Build this" link), and only a catalog id', async () => {
+      const { service } = setup({ agent: { metadata: { templateId: 'ask-me-first' } } });
+      await service.runSucceeded({ agentId: 'agent-1', userId: USER_ID });
+      expect(sentEvents(fetchMock)[0].body.properties.agent_template).toBe('ask-me-first');
+    });
+
+    it('leaves agent_template out for an agent not made from the catalog', async () => {
+      const { service } = setup({ agent: { metadata: { templateId: 'made-up' } } });
+      await service.runSucceeded({ agentId: 'agent-1', userId: USER_ID });
+      expect(sentEvents(fetchMock)[0].body.properties).not.toHaveProperty('agent_template');
+    });
+
 
     it('sends it once across concurrent and later runs', async () => {
       const { service } = setup();

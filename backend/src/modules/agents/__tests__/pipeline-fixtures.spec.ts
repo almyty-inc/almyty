@@ -22,7 +22,10 @@ const FIXTURE = join(__dirname, '../../../../../frontend/src/components/agents/_
 function buildFixtures() {
   const bind = (slots: string[] | undefined) => Object.fromEntries((slots ?? []).map((slot) => [slot, `role-${slot}`]));
   return {
-    templates: getAgentTemplates().map((t) => ({ name: `template:${t.id}`, pipeline: t.pipeline })),
+    // An autonomous template has no steps for the step panels to read.
+    templates: getAgentTemplates()
+      .filter((t) => t.mode !== 'autonomous')
+      .map((t) => ({ name: `template:${t.id}`, pipeline: t.pipeline })),
     strategies: STRATEGY_SEEDS.map((s) => ({ name: `strategy:${s.key}`, pipeline: compileStrategy(s, bind(s.roleSlots)) })),
   };
 }

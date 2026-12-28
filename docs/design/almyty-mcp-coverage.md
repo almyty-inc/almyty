@@ -96,12 +96,12 @@ this page is stale: run `npm run mcp:coverage` in `backend/`.
 
 | | Routes |
 | --- | ---: |
-| Controller routes (src/modules + ee/modules) | 610 |
+| Controller routes (src/modules + ee/modules) | 611 |
 | Excluded (an MCP client must not or cannot use them) | 155 |
-| In scope | 455 |
-| Covered by a dedicated tool | 79 (17.4%) |
-| Covered by an operation | 376 (82.6%) |
-| Covered in total | 455 (100.0%) |
+| In scope | 456 |
+| Covered by a dedicated tool | 79 (17.3%) |
+| Covered by an operation | 377 (82.7%) |
+| Covered in total | 456 (100.0%) |
 | Held for a product decision | 0 (0.0%) |
 
 ## By resource
@@ -111,7 +111,7 @@ this page is stale: run `npm run mcp:coverage` in `backend/`.
 | a2a | 7 | 0 | 7 | 0 | 0 |
 | agent-channels | 21 | 12 | 8 | 0 | 1 |
 | agent-constraints | 4 | 0 | 4 | 0 | 0 |
-| agents | 67 | 10 | 47 | 0 | 10 |
+| agents | 68 | 10 | 48 | 0 | 10 |
 | apis | 33 | 6 | 23 | 0 | 4 |
 | approvals | 9 | 3 | 6 | 0 | 0 |
 | audit-log | 2 | 0 | 2 | 0 | 0 |
@@ -310,6 +310,7 @@ Status: **tool** = a dedicated MCP tool; **operation** = `search_operations` / `
 | agents | `POST /agents/:id/schedule` (AgentScheduleController.scheduleAgent) | `schedules.set` (write) | operation |
 | agents | `DELETE /agents/:id/schedule` (AgentScheduleController.unscheduleAgent) | `schedules.remove` (destructive) | operation |
 | agents | `POST /agents` (AgentsController.createAgent) | `create_agent` | tool |
+| agents | `POST /agents/from-template` (AgentsController.createFromTemplate) | `agents.create_from_template` (write) | operation |
 | agents | `GET /agents` (AgentsController.getAgents) | `list_agents` | tool |
 | agents | `GET /agents/templates` (AgentsController.getTemplates) | `agents.list_templates` (read) | operation |
 | agents | `POST /agents/import` (AgentsController.importAgent) | `agents.import` (write) | operation |

@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { NEW_LINK_SENT } from '@/components/auth/check-email'
+import { readTemplateId, readTemplateSettings, signInForTemplate } from '@/lib/template-start'
 
 type State = 'verifying' | 'success' | 'error'
 
@@ -28,6 +29,11 @@ export function VerifyEmailPage() {
   const [params] = useSearchParams()
   const token = params.get('token') || ''
   const [state, setState] = useState<State>('verifying')
+  // The example the sign-up link chose: this tab, which the email opened,
+  // signs in straight to the person's own copy of it.
+  const [templateId, setTemplateId] = useState<string | null>(null)
+  // What the visitor changed on the try page before signing up.
+  const [templateSettings, setTemplateSettings] = useState<string | null>(null)
 
   useEffect(() => {
     if (!token) {
@@ -37,8 +43,11 @@ export function VerifyEmailPage() {
     let cancelled = false
     authApi
       .verifyEmail(token)
-      .then(() => {
-        if (!cancelled) setState('success')
+      .then((result) => {
+        if (cancelled) return
+        setTemplateId(readTemplateId(result?.template))
+        setTemplateSettings(readTemplateSettings(result?.settings))
+        setState('success')
       })
       .catch(() => {
         // The server says "Invalid verification token" for an expired,
@@ -64,10 +73,12 @@ export function VerifyEmailPage() {
           <CheckCircle2 className="h-10 w-10 text-emerald-500" aria-hidden />
           <h2 className="text-lg font-heading font-medium">Email confirmed</h2>
           <p className="text-sm text-muted-foreground">
-            If you started in another tab to connect an app or accept an invitation, return to that tab and sign in. Otherwise, sign in here.
+            {templateId
+              ? 'Sign in here to open your own copy of the example. The tab you signed up in works too.'
+              : 'If you started in another tab to connect an app or accept an invitation, return to that tab and sign in. Otherwise, sign in here.'}
           </p>
           <Button asChild className="mt-2">
-            <Link to="/auth/login">Sign in</Link>
+            <Link to={templateId ? signInForTemplate(templateId, templateSettings) : '/auth/login'}>Sign in</Link>
           </Button>
         </div>
       )}

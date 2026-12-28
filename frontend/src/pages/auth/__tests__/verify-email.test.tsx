@@ -88,4 +88,25 @@ describe('VerifyEmailPage', () => {
     expect(screen.getByRole('button', { name: /send a new link/i })).toBeInTheDocument()
     expect(authApi.verifyEmail).not.toHaveBeenCalled()
   })
+
+  // The confirmation email often opens a new tab, which knows nothing of
+  // the sign-up tab: the server says which example the sign-up chose.
+  it('signs in from the confirmation tab straight to the chosen example, with the visitor\'s change', async () => {
+    ;(authApi.verifyEmail as any).mockResolvedValue({ template: 'ask-me-first', settings: 'travelMinutes:60' })
+    ctl.token = 'good'
+    render(<MemoryRouter><VerifyEmailPage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByText(/open your own copy of the example/i)).toBeInTheDocument())
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      `/auth/login?returnTo=${encodeURIComponent('/start/ask-me-first?settings=travelMinutes%3A60')}`,
+    )
+  })
+
+  it('a malformed template from the server is ignored: plain sign-in', async () => {
+    ;(authApi.verifyEmail as any).mockResolvedValue({ template: '../x', settings: 'evil' })
+    ctl.token = 'good'
+    render(<MemoryRouter><VerifyEmailPage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByText(/Email confirmed/i)).toBeInTheDocument())
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/auth/login')
+  })
 })
