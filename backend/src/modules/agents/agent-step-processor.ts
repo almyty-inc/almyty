@@ -34,7 +34,7 @@ import { emitStreamChunk } from './llm-stream-events';
 import { answerCallMessages, composesFinalAnswer } from './final-answer';
 import { markUnverifiedAnswer, topFailureKind, unverifiedLine, unverifiedReason } from './unverified-answer';
 import { AgentRoleCall, ModelRoleCall, Team, TeamRole, stampOf, teamOf, teammateToolName } from './autonomous-team';
-import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, CONTEXT_SUMMARY_ROLE, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget, teammateLabel } from './autonomous-strategy.runner';
+import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, CONTEXT_SUMMARY_ROLE, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget, keptText, teammateLabel } from './autonomous-strategy.runner';
 import type { ResolvedRunLimits } from './run-limits';
 import { hitDetail, type ApprovalGateHit } from '../tools/tool-approval-gate.service';
 import { NamedTool, readableToolName } from '../tools/tool-readable-name';
@@ -758,10 +758,12 @@ export class AgentStepProcessor {
       let subAgentDefs: Array<{ name: string; description: string; parameters: Record<string, any> }> = [];
       const subAgentMap = new Map<string, string>();
       const subAgentNames = new Map<string, string>();
+      // Callable workflow agents: run on the workflow engine, not as a child run.
+      const workflowSubAgents = new Set<string>();
       if (callsAgents(agent)) {
         const otherAgents = await this.s.agentRepository.find({
           where: { organizationId: run.organizationId, status: 'active' as any, isTemporary: false },
-          select: { id: true, name: true, description: true, organizationId: true, visibility: true, teamId: true, createdBy: true },
+          select: { id: true, name: true, description: true, organizationId: true, visibility: true, teamId: true, createdBy: true, mode: true },
         });
         // Another member's private agents are not callable (nor named) here,
         // and an agent that is not private cannot call even its owner's.
@@ -788,6 +790,7 @@ export class AgentStepProcessor {
         for (const a of callable.filter(a => a.id !== agent.id)) {
           subAgentMap.set(`call_agent_${a.name.replace(/[^a-zA-Z0-9_]/g, '_')}`, a.id);
           subAgentNames.set(a.id, a.name);
+          if (a.mode === 'workflow') workflowSubAgents.add(a.id);
         }
       }
 
@@ -1270,35 +1273,53 @@ export class AgentStepProcessor {
             let childRunId: string | undefined;
             let child: AgentRun | null = null;
             try {
-              // The child may spend what is left of this run's cap, in the
-              // currencies this run has a limit for (childBudget), and at
-              // most 50 cents of the organization's currency as before.
-              const allowed = childBudget(run, resolvedLimits);
-              const subRun = await this.s.startRun(
-                subAgentId,
-                run.organizationId,
-                run.userId,
-                toolCall.parameters?.input || '',
-                {
-                  parentRunId: run.id,
-                  maxSteps: 20,
-                  maxCostCents: Math.min(50, allowed.maxCostCents),
-                  maxCostCentsByCurrency: allowed.maxCostCentsByCurrency,
-                  costCurrencies: allowed.costCurrencies,
-                  // The child runs in this run's scope, unchanged.
-                  principal: principalOfRun(run),
-                },
-              );
-              // Wait for the sub-run to complete (poll with timeout)
-              childRunId = subRun.id;
-              const subResult = await this.s.misc.waitForRun(subRun.id, 120000);
-              child = subResult;
-              toolCall.result = subResult?.output || 'Sub-agent completed without output';
-              toolCall.error = subResult?.error;
-              toolCall.executionTime = Date.now() - toolExecStart;
-              // What the child spent is this run's spend too, per currency,
-              // added once by this step's commit (and by its log on resume).
-              addSpend(run, costsOf(subResult));
+              if (workflowSubAgents.has(subAgentId)) {
+                // A workflow agent has no ReAct loop: its pipeline runs once,
+                // in this run's scope, and answers this call.
+                const execution = await this.s.runWorkflowSubAgent(
+                  subAgentId,
+                  run.organizationId,
+                  run.userId,
+                  String(toolCall.parameters?.input ?? ''),
+                  { principal: principalOfRun(run), parentRunId: run.id },
+                );
+                child = execution as any;
+                const failed = execution.status !== 'completed';
+                toolCall.result = failed ? undefined : (execution.output ?? 'Sub-agent completed without output');
+                toolCall.error = failed ? `Sub-agent execution ${execution.status}: ${execution.error ?? 'no answer'}` : undefined;
+                toolCall.executionTime = Date.now() - toolExecStart;
+                addSpend(run, costsOf(execution as any));
+              } else {
+                // The child may spend what is left of this run's cap, in the
+                // currencies this run has a limit for (childBudget), and at
+                // most 50 cents of the organization's currency as before.
+                const allowed = childBudget(run, resolvedLimits);
+                const subRun = await this.s.startRun(
+                  subAgentId,
+                  run.organizationId,
+                  run.userId,
+                  toolCall.parameters?.input || '',
+                  {
+                    parentRunId: run.id,
+                    maxSteps: 20,
+                    maxCostCents: Math.min(50, allowed.maxCostCents),
+                    maxCostCentsByCurrency: allowed.maxCostCentsByCurrency,
+                    costCurrencies: allowed.costCurrencies,
+                    // The child runs in this run's scope, unchanged.
+                    principal: principalOfRun(run),
+                  },
+                );
+                // Wait for the sub-run to complete (poll with timeout)
+                childRunId = subRun.id;
+                const subResult = await this.s.misc.waitForRun(subRun.id, 120000);
+                child = subResult;
+                toolCall.result = subResult?.output || 'Sub-agent completed without output';
+                toolCall.error = subResult?.error;
+                toolCall.executionTime = Date.now() - toolExecStart;
+                // What the child spent is this run's spend too, per currency,
+                // added once by this step's commit (and by its log on resume).
+                addSpend(run, costsOf(subResult));
+              }
             } catch (err) {
               toolCall.error = `Sub-agent call failed: ${err.message}`;
               toolCall.executionTime = Date.now() - toolExecStart;
@@ -2597,7 +2618,8 @@ export class AgentStepProcessor {
       input: { messageCount: draftCall.messageCount, toolCount: draftCall.toolCount },
       output: {
         status: 'drafted',
-        content: draft.substring(0, 200),
+        // Whole (keptText): a draft that fails the check is redone, and this is the only place it stays.
+        content: keptText(draft),
         ...answeredBy({ model: draftCall.model, routing: draftCall.routing }, acting),
       },
       cost: draftCall.cost,

@@ -51,6 +51,8 @@ export interface SettleOptions {
   onStarted?: (run: unknown) => void
   /** Where the run is started from, for the run page's "Started from" (`try_it`). */
   source?: string
+  /** Files sent with the input: ids from filesApi.upload. */
+  attachments?: string[]
 }
 
 type Run = { id?: string; mode?: string; status?: string; output?: unknown; error?: string | null; nextWakeAt?: string | null }
@@ -70,7 +72,10 @@ function isStartedAutonomousRun(result: unknown): result is Run & { id: string }
 }
 
 export async function invokeAndSettle(agentId: string, input: unknown, options: SettleOptions = {}): Promise<any> {
-  const first = await agentsApi.invoke(agentId, input, undefined, options.source ? { source: options.source } : undefined)
+  const metadata = options.source ? { source: options.source } : undefined
+  const first = options.attachments?.length
+    ? await agentsApi.invoke(agentId, input, undefined, metadata, options.attachments)
+    : await agentsApi.invoke(agentId, input, undefined, metadata)
   // The run exists now: the header's count and the Runs tab can list it while it goes.
   options.onStarted?.(first)
   if (!isStartedAutonomousRun(first)) return first

@@ -175,6 +175,8 @@ export async function runAgent(opts: {
   cards?: Record<string, number>;
   /** Other agents' runs, by agent id: a call to one starts a child run that ends with this answer and spend. */
   specialists?: Record<string, { output: string; costs: Record<string, number> }>;
+  /** Workflow agents' executions, by agent id: a call to one runs it on the workflow engine (runWorkflowSubAgent), never as a child run. */
+  workflows?: Record<string, { status: string; output?: any; error?: string; costs: Record<string, number>; calls?: any[] }>;
 }) {
   const bodies: Array<{ model: string; body: any }> = [];
   const queues: Streams = JSON.parse(JSON.stringify(opts.streams));
@@ -376,6 +378,12 @@ export async function runAgent(opts: {
     approvals: opts.approvals,
     llmProvidersService,
     processStep: (runId: string) => processor.processStep(runId),
+    runWorkflowSubAgent: async (agentId: string, organizationId: string, userId: string, input: string, options: any) => {
+      const workflow = opts.workflows?.[agentId];
+      if (!workflow || organizationId !== 'org-1') throw new NotFoundException('Agent not found');
+      workflow.calls?.push({ agentId, userId, input, options });
+      return { id: `exec-${agentId}`, status: workflow.status, output: workflow.output, error: workflow.error, costs: workflow.costs, totalCost: workflow.costs.USD ?? 0 };
+    },
     startRun: async (agentId: string, organizationId: string, _userId: string, input: string, options: any) => {
       // Another agent of the organization a case answers for (a specialist): its run ends at once, with the case's answer and spend.
       const specialist = opts.specialists?.[agentId];

@@ -3,18 +3,30 @@ import { Bot, Code2, Globe, Hash, Mail, MessagesSquare, Monitor, Smartphone, Ter
 
 import { BRAND_ICONS, BrandIcon } from '@/components/brand-icon'
 import { cn } from '@/lib/utils'
-import type { ChannelStatus, ChannelType } from '@/lib/agent-channels'
+import { PACKAGED_CHANNEL_TYPES, type ChannelStatus, type ChannelType } from '@/lib/agent-channels'
+
+type StatusLook = { label: string; variant: 'success' | 'secondary' | 'warning' | 'outline' | 'destructive' }
 
 /** How a channel's status reads, the same on the list and on its page. */
-export const CHANNEL_STATUS: Record<
-  ChannelStatus,
-  { label: string; variant: 'success' | 'secondary' | 'warning' | 'outline' | 'destructive' }
-> = {
+export const CHANNEL_STATUS: Record<ChannelStatus, StatusLook> = {
   live: { label: 'Live', variant: 'success' },
   built: { label: 'Built', variant: 'secondary' },
   building: { label: 'Building', variant: 'warning' },
   draft: { label: 'Draft', variant: 'outline' },
   failed: { label: 'Build failed', variant: 'destructive' },
+}
+
+/**
+ * The status of one channel. A desktop or terminal app is a file people
+ * download, never published, so before its first build it reads "Not built
+ * yet" rather than a "Draft" it can never leave.
+ */
+export function channelStatusLook(channel: { type: ChannelType; status: ChannelStatus }): StatusLook {
+  const look = CHANNEL_STATUS[channel.status] ?? CHANNEL_STATUS.draft
+  if (look === CHANNEL_STATUS.draft && PACKAGED_CHANNEL_TYPES.includes(channel.type)) {
+    return { label: 'Not built yet', variant: 'outline' }
+  }
+  return look
 }
 
 /**

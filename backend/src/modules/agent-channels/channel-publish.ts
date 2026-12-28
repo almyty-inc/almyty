@@ -1,6 +1,7 @@
 import { GatewayType } from '../../entities/gateway.entity';
 import { ChannelType, MESSAGING_CHANNEL_TYPES, VisitorAuthMode, type VisitorLimits } from '../../entities/agent-channel.entity';
 import { credentialKeysOf } from '../gateways/channels/channel-config.helper';
+import { hostedChatUrl } from '../gateways/channels/hosted-chat.config';
 
 /**
  * Turning a channel into something that answers.
@@ -121,7 +122,7 @@ export function missingCredentials(
 
 /** Why a channel cannot go live yet, in the operator's words. */
 export const PUBLISH_REFUSALS = Object.freeze({
-  NOT_SERVED: 'This ships as a file people download, so there is nothing to publish.',
+  NOT_SERVED: 'This ships as a file people download, so there is nothing to publish. Build it instead (build_channel, or Build on the channel page) and share the download.',
   AGENT_PRIVATE:
     'This agent is private to its owner. Share it with the organization before putting it on a channel.',
   MISSING_CREDENTIALS: 'This platform cannot carry a message yet. It still needs: ',
@@ -170,6 +171,26 @@ export function checkPublish(
  */
 export function endpointFor(channel: { id: string }): string {
   return `/channels/${channel.id}`;
+}
+
+/**
+ * The address people open for a channel, as the channel page shows it: a
+ * web chat's subdomain of this deployment's hosted chat domain
+ * (HOSTED_CHAT_BASE_DOMAIN, e.g. second-look.staging.almyty.app on
+ * staging), and its verified custom domain when it has one. Null for
+ * every other kind, which has no page of its own. Handed to MCP clients
+ * too, which otherwise guess a domain.
+ */
+export function channelAddresses(
+  channel: { type: string; slug: string | null },
+  customHostname: string | null,
+  env?: Record<string, any>,
+): { publicUrl: string | null; customDomainUrl: string | null } {
+  if (channel.type !== ChannelType.WEB || !channel.slug) return { publicUrl: null, customDomainUrl: null };
+  return {
+    publicUrl: hostedChatUrl(channel.slug, env),
+    customDomainUrl: customHostname ? `https://${customHostname}` : null,
+  };
 }
 
 /**

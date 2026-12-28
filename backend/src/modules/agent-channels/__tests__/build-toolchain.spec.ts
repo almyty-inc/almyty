@@ -248,11 +248,20 @@ describe('electronBuilderArgs', () => {
     expect(mac[mac.indexOf('--mac') + 1]).toBe('zip');
   });
 
-  it('names the executable after the product, not the npm package', () => {
+  it('names the Linux executable after the product, not the npm package', () => {
     // The shell is published as "@almyty/desktop-shell", and Linux
     // refuses an executable called "@almytydesktop-shell".
     const args = electronBuilderArgs({ ...base, platformId: 'linux-x64' })!;
-    expect(args).toContain('--config.executableName=acme-assistant');
+    expect(args).toContain('--config.linux.executableName=acme-assistant');
+  });
+
+  it('leaves the macOS bundle named after the product, where the handoff points', () => {
+    // A global executableName also renames the bundle on macOS: a build
+    // came out as "second-look.app" while the handoff said
+    // "/Applications/Second Look.app".
+    const args = electronBuilderArgs({ ...base, platformId: 'macos-arm64' })!;
+    expect(args.some((arg) => arg.startsWith('--config.executableName='))).toBe(false);
+    expect(args).toContain(`--config.productName=${base.productName}`);
   });
 
   it('covers every platform the picker offers', () => {

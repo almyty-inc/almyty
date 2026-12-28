@@ -127,8 +127,9 @@ export function targetLabel(target: string): string {
 export const TOOL_FOR_TARGET: Record<string, string> = {
   tui: 'bun',
   // electron-builder runs from the shell's lockfile install when there
-  // is one and through npx (pinned) otherwise; readiness asks for npx,
-  // the one of the two a host must carry.
+  // is one and through npx (pinned) otherwise. Readiness for a desktop
+  // build checks more than this (desktopToolchainProblem): the host's C
+  // library, the shell, and one of the two packagers.
   desktop: 'npx',
 };
 
@@ -252,18 +253,110 @@ export async function bunCacheProblem(
   }
 }
 
+/** Where the build host's desktop shell is configured. */
+export const DESKTOP_SHELL_ENV = 'APP_BUILD_DESKTOP_SHELL';
+
+/** What a person reads when this deployment cannot build desktop apps. */
+export const DESKTOP_UNAVAILABLE = "Desktop apps can't be built on this deployment yet.";
+
+/** What a person reads when this deployment cannot build terminal apps. */
+export const TERMINAL_UNAVAILABLE = "Terminal apps can't be built on this deployment yet.";
+
+const pathExists = async (path: string): Promise<boolean> => !!(await fs.stat(path).catch(() => null));
+
+/**
+ * Where the desktop shell lives on this host, or null.
+ *
+ * Explicit configuration, then the monorepo layout. A directory only
+ * counts when it holds what a build copies out of it (package.json and
+ * src/main.js), so a stray empty path does not pass as a shell.
+ */
+export async function resolveDesktopShell(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  exists: (path: string) => Promise<boolean> = pathExists,
+): Promise<string | null> {
+  const dir = env[DESKTOP_SHELL_ENV] || join(cwd, '..', 'packages', 'desktop-shell');
+  const complete = (await exists(join(dir, 'package.json'))) && (await exists(join(dir, 'src', 'main.js')));
+  return complete ? dir : null;
+}
+
+let cachedLibc: 'glibc' | 'musl' | null | undefined;
+
+/**
+ * The C library a Linux host runs, or null off Linux.
+ *
+ * electron-builder's helper binaries are glibc builds, so a musl host
+ * (the Alpine API image) cannot package a desktop app at all. Node's
+ * diagnostic report names the glibc runtime when there is one.
+ */
+export function hostLibc(
+  platform: string = process.platform,
+  report: () => any = () => (process as any).report?.getReport?.(),
+): 'glibc' | 'musl' | null {
+  if (platform !== 'linux') return null;
+  const header = report()?.header ?? {};
+  return header.glibcVersionRuntime ? 'glibc' : 'musl';
+}
+
+function cachedHostLibc(): 'glibc' | 'musl' | null {
+  if (cachedLibc === undefined) cachedLibc = hostLibc();
+  return cachedLibc;
+}
+
+/**
+ * Why this host cannot package a desktop app, for the operator's log, or
+ * null when it can: a glibc host (or a Mac or Windows one), the desktop
+ * shell, and electron-builder from the shell's install or through npx.
+ */
+export async function desktopToolchainProblem(
+  runner: ToolchainRunner,
+  deps: {
+    libc?: () => 'glibc' | 'musl' | null;
+    shell?: () => Promise<string | null>;
+    exists?: (path: string) => Promise<boolean>;
+  } = {},
+): Promise<{ detail: string; missing: string[] } | null> {
+  if ((deps.libc ?? cachedHostLibc)() === 'musl') {
+    return {
+      detail:
+        'Desktop builds need a glibc host and this one runs musl (Alpine). Run them on the app-builder worker (backend/Dockerfile.builder, APP_BUILD_MODE=worker).',
+      missing: ['glibc'],
+    };
+  }
+  const shell = await (deps.shell ?? (() => resolveDesktopShell()))();
+  if (!shell) {
+    return {
+      detail: `The desktop shell is not on this host: ${DESKTOP_SHELL_ENV} is unset or does not point at a copy of packages/desktop-shell.`,
+      missing: ['desktop-shell'],
+    };
+  }
+  const local = await (deps.exists ?? pathExists)(localElectronBuilderPath(shell));
+  if (!local && !(await runner.available('npx'))) {
+    return {
+      detail: "electron-builder is not installed in the desktop shell and npx is not available to fetch it.",
+      missing: ['npx'],
+    };
+  }
+  return null;
+}
+
 /**
  * Whether this host can build a target at all, and what is missing.
  *
  * Checked before queueing rather than inside the job, so an operator
  * finds out immediately instead of watching something sit queued and
- * then fail.
+ * then fail. `reason` is what the person pressing Build reads; `detail`,
+ * when there is one, is the operator's version, for the server log.
  */
 export async function toolchainReadiness(
   target: string,
   runner: ToolchainRunner,
-  options: { bunCache?: () => Promise<string | null> } = {},
-): Promise<{ ready: boolean; missing: string[]; reason: string | null }> {
+  options: {
+    bunCache?: () => Promise<string | null>;
+    desktop?: () => Promise<{ detail: string; missing: string[] } | null>;
+  } = {},
+): Promise<{ ready: boolean; missing: string[]; reason: string | null; detail?: string }> {
   const tool = TOOL_FOR_TARGET[target];
   if (!tool) {
     return {
@@ -271,6 +364,13 @@ export async function toolchainReadiness(
       missing: [],
       reason: `${targetLabel(target)} does not produce a downloadable file.`,
     };
+  }
+
+  if (target === 'desktop') {
+    const problem = await (options.desktop ?? (() => desktopToolchainProblem(runner)))();
+    return problem
+      ? { ready: false, missing: problem.missing, reason: DESKTOP_UNAVAILABLE, detail: problem.detail }
+      : { ready: true, missing: [], reason: null };
   }
 
   const present = await runner.available(tool);
@@ -374,9 +474,10 @@ export function appEntrySources(config: unknown, clientEntry: string): { entry: 
  * electron-builder's platform and architecture flags for one of our
  * platform ids.
  *
- * Windows and Linux cross-build from anywhere. macOS does not: Apple's
- * bundle format needs tooling that only exists on a Mac, which is why
- * the desktop app on macOS is the one target that wants a Mac host.
+ * All of them build on a Linux (glibc) host, verified on the app-builder
+ * image: the zipped .app for macOS (electron-builder skips signing off a
+ * Mac, which rcodesign does afterwards), the AppImage for Linux and the
+ * NSIS installer for Windows. Only a .dmg would need a Mac.
  */
 export const ELECTRON_TARGETS: Record<string, { platform: string; arch: string; format: string }> = {
   'linux-x64': { platform: '--linux', arch: '--x64', format: 'AppImage' },
@@ -500,8 +601,10 @@ export function electronBuilderArgs(options: {
     `--config.buildVersion=${options.version}`,
     // Derived from the product, not from the npm package name. The
     // shell is published as "@almyty/desktop-shell", and Linux refuses
-    // an executable called "@almytydesktop-shell".
-    `--config.executableName=${options.executableName}`,
+    // an executable called "@almytydesktop-shell". Linux only: on macOS
+    // the executable name also names the bundle, and the app should
+    // install as "<product>.app", the name the handoff points at.
+    `--config.linux.executableName=${options.executableName}`,
     // Otherwise electron-builder picks Utility and says so on every
     // build. Choosing it deliberately is the same answer without the
     // warning.

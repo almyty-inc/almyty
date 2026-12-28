@@ -45,7 +45,7 @@ import { useNotifications } from '@/store/app'
 import { useOrganizationStore } from '@/store/organization'
 import type { Agent } from '@/types'
 import { BuildPanel } from './build-panel'
-import { CHANNEL_STATUS } from './channel-meta'
+import { channelStatusLook } from './channel-meta'
 import { channelKeys, channelsTabPath } from './channel-page-loader'
 import { useDiscardUntouchedChannel } from './use-discard-untouched-channel'
 import {
@@ -428,7 +428,7 @@ export function ChannelSettings({ agent, channel, inherited }: ChannelSettingsPr
     currentOrganization?.slug || currentOrganization?.name?.toLowerCase().replace(/\s+/g, '-') || 'org'
   const inbound = CHANNEL_INBOUND[type]
   const callbackUrl = channelCallbackUrl(getApiBaseUrl(), orgSlug, stored)
-  const status = CHANNEL_STATUS[stored.status] ?? CHANNEL_STATUS.draft
+  const status = channelStatusLook(stored)
 
   const usingCredential = credentialTouched ? credentialId : storedCredential
   const keysMissing = !live && (check?.refusals ?? []).some((r) => r.code === 'MISSING_CREDENTIALS')

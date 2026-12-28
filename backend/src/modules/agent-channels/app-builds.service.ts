@@ -13,7 +13,7 @@ import { In, IsNull, LessThan, Not, Repository } from 'typeorm';
 import { createHash } from 'crypto';
 
 import { AppBuild, BuildStatus } from '../../entities/app-build.entity';
-import { AgentChannel, ChannelType } from '../../entities/agent-channel.entity';
+import { AgentChannel, ChannelStatus, ChannelType } from '../../entities/agent-channel.entity';
 import { StorageService } from '../files/storage.service';
 import {
   BUILD_PLATFORMS,
@@ -28,6 +28,7 @@ import { signingReadiness } from './build-signing';
 import { downloadedFilename } from './build-handoff';
 import { buildsRunOnWorker } from './build-mode';
 import { ProcessToolchainRunner, TOOL_FOR_TARGET, targetLabel, toolchainReadiness } from './build-toolchain';
+import { WORKER_HEARTBEAT_KEY, WorkerHeartbeat, fleetReadiness, readHeartbeats } from './build-worker-heartbeat';
 import { Readable } from 'stream';
 import { buildVersionError, bundleIdError, isPackagedType } from './channel-rules';
 
@@ -74,6 +75,7 @@ export interface RequestBuildDto {
 export class AppBuildsService {
   private readonly logger = new Logger(AppBuildsService.name);
   private readonly toolchain = new ProcessToolchainRunner();
+  private readonly logged = new Set<string>();
 
   constructor(
     @InjectRepository(AppBuild)
@@ -139,8 +141,11 @@ export class AppBuildsService {
     const here = canBuildHere(dto.platform, target);
     if (!here.ok) throw new BadRequestException(here.reason ?? 'Cannot build that here.');
 
-    const readiness = await toolchainReadiness(target, this.toolchain);
-    if (!readiness.ready) throw new BadRequestException(readiness.reason ?? 'Cannot build that.');
+    const readiness = await this.readinessFor(target);
+    if (!readiness.ready) {
+      if (readiness.detail) this.logger.warn(`Refused a ${target} build for org ${organizationId}: ${readiness.detail}`);
+      throw new BadRequestException(readiness.reason ?? 'Cannot build that.');
+    }
 
     // Said now rather than after the compile: the artifact has to be
     // stored somewhere before anyone can download it.
@@ -189,6 +194,7 @@ export class AppBuildsService {
       throw error;
     }
 
+    await this.markChannel(channel.id, ChannelStatus.BUILDING);
     return build;
   }
 
@@ -241,20 +247,28 @@ export class AppBuildsService {
     const storageProblem = target in TOOL_FOR_TARGET ? ((await this.storage.writable?.()) ?? null) : null;
 
     // When builds run on a dedicated worker, this API pod has no
-    // toolchain of its own to probe — the worker image carries the full
-    // set (bun, npx, rcodesign, osslsigncode), so report that rather
-    // than the API pod's empty result, which would wrongly say nothing
-    // can be built or signed.
+    // toolchain of its own to probe. The answer is what the running
+    // workers checked on themselves (build-worker-heartbeat.ts): none
+    // running, or none able, means Build stays off.
     if (buildsRunOnWorker()) {
-      const known = target in TOOL_FOR_TARGET;
+      if (!(target in TOOL_FOR_TARGET)) {
+        return {
+          canBuild: false,
+          buildReason: `${targetLabel(target)} does not produce a downloadable file.`,
+          signing: kinds.map((kind) => ({ kind, ready: true, reason: null })),
+        };
+      }
+      const fleet = fleetReadiness(await this.workerHeartbeats(), target, kinds);
+      if (fleet.detail) this.logOnce(`${targetLabel(target)} builds unavailable: ${fleet.detail}`);
       return {
-        canBuild: known && !storageProblem,
-        buildReason: known ? storageProblem : `${target} does not produce a downloadable file.`,
-        signing: kinds.map((kind) => ({ kind, ready: true, reason: null })),
+        canBuild: fleet.canBuild && !storageProblem,
+        buildReason: fleet.buildReason ?? storageProblem,
+        signing: fleet.signing,
       };
     }
 
     const build = await toolchainReadiness(target, this.toolchain);
+    if (build.detail) this.logOnce(`${targetLabel(target)} builds unavailable: ${build.detail}`);
     const signing = await Promise.all(
       kinds.map(async (kind) => {
         const readiness = await signingReadiness(kind, this.toolchain);
@@ -267,6 +281,41 @@ export class AppBuildsService {
       buildReason: build.reason ?? storageProblem,
       signing,
     };
+  }
+
+  /**
+   * The build workers' fresh heartbeats, or none when Redis cannot be
+   * read (which then reads as "no build machine is running", the safe
+   * answer). Long-dead workers' fields are cleared on the way.
+   */
+  async workerHeartbeats(): Promise<WorkerHeartbeat[]> {
+    const client = (this.queue as any)?.client;
+    if (!client?.hgetall) return [];
+    try {
+      const { fresh, forgotten } = readHeartbeats(await client.hgetall(WORKER_HEARTBEAT_KEY));
+      if (forgotten.length) await client.hdel(WORKER_HEARTBEAT_KEY, ...forgotten).catch(() => undefined);
+      return fresh;
+    } catch (err: any) {
+      this.logger.warn(`Could not read build worker heartbeats: ${err?.message ?? err}`);
+      return [];
+    }
+  }
+
+  /** Whether `target` can be built now, here or on a worker. */
+  private async readinessFor(target: string): Promise<{ ready: boolean; reason: string | null; detail: string | null }> {
+    if (buildsRunOnWorker()) {
+      const fleet = fleetReadiness(await this.workerHeartbeats(), target, []);
+      return { ready: fleet.canBuild, reason: fleet.buildReason, detail: fleet.detail };
+    }
+    const local = await toolchainReadiness(target, this.toolchain);
+    return { ready: local.ready, reason: local.reason, detail: local.detail ?? null };
+  }
+
+  /** An operator detail, logged once per process rather than on every page view. */
+  private logOnce(message: string): void {
+    if (this.logged.has(message)) return;
+    this.logged.add(message);
+    this.logger.warn(message);
   }
 
   /**
@@ -446,7 +495,9 @@ export class AppBuildsService {
     build.finishedAt = new Date();
     build.artifactExpiresAt = expires;
 
-    return this.buildRepository.save(build);
+    const saved = await this.buildRepository.save(build);
+    await this.markChannel(build.channelId, ChannelStatus.BUILT);
+    return saved;
   }
 
   async fail(build: AppBuild, error: string, log: string): Promise<AppBuild> {
@@ -454,7 +505,28 @@ export class AppBuildsService {
     build.error = error;
     build.log = log;
     build.finishedAt = new Date();
-    return this.buildRepository.save(build);
+    // Said in the server log too: a failed build left no trace anywhere an
+    // operator looks, only on the customer's page.
+    this.logger.warn(`Build ${build.id} (${build.target} for ${build.platform}) failed: ${error}`);
+    const saved = await this.buildRepository.save(build);
+    await this.markChannel(build.channelId, ChannelStatus.FAILED);
+    return saved;
+  }
+
+  /**
+   * What the channel says about its builds: building while one is queued
+   * or running, built once one succeeded, build failed when the latest
+   * failed. A desktop or terminal app is never published, so without this
+   * it read "Draft" whatever its builds did. Best effort: the build row is
+   * the record, the channel's status only reflects it.
+   */
+  private async markChannel(channelId: string | null | undefined, status: ChannelStatus): Promise<void> {
+    if (!channelId) return;
+    try {
+      await this.channelRepository.update({ id: channelId }, { status });
+    } catch (err: any) {
+      this.logger.warn(`Could not mark channel ${channelId} ${status}: ${err?.message ?? err}`);
+    }
   }
 
   /**
@@ -559,7 +631,10 @@ export class AppBuildsService {
           finishedAt: now,
         },
       );
-      if ((result.affected ?? 0) > 0) failed += 1;
+      if ((result.affected ?? 0) > 0) {
+        failed += 1;
+        await this.markChannel(build.channelId, ChannelStatus.FAILED);
+      }
     }
     if (failed > 0) {
       this.logger.warn(`Gave up on ${failed} build(s) that never reported an outcome`);

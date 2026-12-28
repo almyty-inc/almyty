@@ -30,7 +30,7 @@ That is enforced three times over, because the failure is silent:
 | `single` | One call | `principal` |
 | `cascade` | Cheap drafts, verifier checks, only a failure escalates | `drafter`, `verifier`, `principal` |
 | `best_of_n` | N attempts, a judge picks | `principal`, `verifier` |
-| `panel` | Three roles answer, a judge writes the answer they agree on | three panelists; `judge` optional (else `principal`, else the organization's default routing) |
+| `panel` | Three roles answer, a judge writes one complete answer from what they say | three panelists; `judge` optional (else `principal`, else the organization's default routing) |
 | `explore_extract_patch` (experimental) | Explore in parallel, compress to a brief, act on the brief | `explorer`, `summariser`, `principal`, `verifier` |
 
 ## Compiling
@@ -196,7 +196,13 @@ hand-drawn graph.
 judging call — there is nothing to choose between.
 
 `consensus` asks the judge for two things: how many branches agree on the
-substance, and what that group says. It outputs
+substance, and one complete answer written from them -- what they agree
+on and what any of them raises that the others do not contradict, at the
+length and in the form the question asks for, never cut down to a verdict
+(`strategies/judging.ts`). A judge with instructions of its own is told
+to follow them on how to combine the answers. It replies with an
+`AGREEING: <n>` line and the answer under it (the older
+`{"agreeing": n, "answer": "..."}` reply is still read). It outputs
 
 ```json
 { "answer": "...", "agreement": 0.67, "consensusReached": true, "threshold": 0.5, "responses": 3 }

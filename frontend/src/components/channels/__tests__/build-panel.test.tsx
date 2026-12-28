@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor } from '@testing-library/react'
 
 import { render } from '../../../test/setup'
-import { BuildPanel } from '../build-panel'
+import { BuildPanel, signingNeedsSentence } from '../build-panel'
 import { agentChannelsApi as agentAppsApi, formatBytes, isBuildable } from '@/lib/agent-channels'
 import { credentialsApi } from '@/lib/api'
 
@@ -37,7 +37,7 @@ const macPlatform = {
   unsignedConsequence: 'macOS refuses to open it.',
   signing: {
     kind: 'apple' as const,
-    needs: ['A Developer ID Application certificate (.p12) and its password'],
+    needs: ['a Developer ID Application certificate (.p12) with its password'],
     note: 'Stored in your credential vault.',
   },
 }
@@ -535,5 +535,27 @@ describe('BuildPanel', () => {
     render(<BuildPanel agentId="agent-1" channel={channel} />)
     await screen.findByRole('button', { name: /Build/ })
     expect(screen.queryByRole('button', { name: /Download/ })).toBeNull()
+  })
+})
+
+describe('signingNeedsSentence', () => {
+  it('reads as one sentence with the two Apple items', () => {
+    // It said "add A Developer ID ... and An App Store Connect API key,
+    // for notarisation to your credentials."
+    expect(
+      signingNeedsSentence([
+        'a Developer ID Application certificate (.p12) with its password',
+        'an App Store Connect API key for notarisation',
+      ]),
+    ).toBe(
+      'To sign it, add a Developer ID Application certificate (.p12) with its password, and an App Store Connect API key for notarisation, to your credentials.',
+    )
+  })
+
+  it('needs no commas for one item, and nothing for none', () => {
+    expect(signingNeedsSentence(['a code-signing certificate (.pfx) and its password'])).toBe(
+      'To sign it, add a code-signing certificate (.pfx) and its password to your credentials.',
+    )
+    expect(signingNeedsSentence([])).toBe('')
   })
 })

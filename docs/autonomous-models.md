@@ -24,7 +24,7 @@ a job:
 | `drafter` | Cascade: takes each step first. | no |
 | `checker` | Refute-only review (cascade, explore-extract-patch); picks the best answer (best of N). | no |
 | `panelist` | Panel: answers the same question. | yes |
-| `judge` | Panel: writes the answer the panelists agree on. Optional; the main role judges without one. | no |
+| `judge` | Panel: writes one complete answer from the panelists' answers. Optional; the main role judges without one. | no |
 | `explorer` | Explore-extract-patch: gathers with the tools. | no |
 | `summariser` | Explore-extract-patch: compresses what the explorers found. | no |
 | `teammate` | Offered to the loop's model as a tool, `ask_<key>`, in every strategy. | yes |
@@ -93,12 +93,23 @@ and says so on the step.
 The main role runs the loop. When it answers, each panelist answers too:
 a model panelist over the same conversation with no tools, an agent
 panelist as its own run of that agent on the user's latest message. The
-judge, or the main role when there is none, then writes the answer they
-agree on (the workflow consensus prompt): the step records `agreement`
-and `consensusReached` (threshold 0.5) and which model judged. A judge
-that fails leaves the main role's answer. The judge is a model, never
-another agent; the page shows it as an optional Judge slot under Panel,
-added with **Add a judge**.
+judge, or the main role when there is none, then writes the answer
+(the consensus prompt in `strategies/judging.ts`): it gets the question,
+every answer whole and its own instructions, and writes one complete
+reply from what they agree on and what any of them raises that the others
+do not contradict, at the length and in the form the question asks for,
+never cut down to a verdict. That reply is the run's answer. The judge
+step records `agreement` and `consensusReached` (threshold 0.5), which
+model judged and the answer it wrote (`answer`). A judge that fails or
+writes nothing leaves the main role's answer (`fallback: 'main answer'`).
+The judge is a model, never another agent; the page shows it as an
+optional Judge slot under Panel, added with **Add a judge**, and it needs
+a name before the agent saves.
+
+Every answer is kept whole on its own `panel_answer` step (the main
+role's too, at no cost of its own: its call is charged on the loop's
+step), up to 32 KB each with a note saying how much was cut past that.
+The run view shows each one folded until **Show all**.
 
 ### Explore, extract, patch — needs `explorer`s, `summariser`, `main`, `checker`
 
