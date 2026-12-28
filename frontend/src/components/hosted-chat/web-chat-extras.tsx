@@ -9,6 +9,7 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { Disclosure } from '@/components/ui/disclosure'
 import { AssistantMarkdown } from '@/components/hosted-chat/assistant-markdown'
 import { getApiErrorMessage } from '@/lib/api-error'
+import { pluralized } from '@/lib/utils'
 import {
   hostedChatApi,
   type AgentSetup,
@@ -356,8 +357,8 @@ export function SetupBody({ setup }: { setup: AgentSetup }) {
       </SetupSection>
       <SetupSection title="Limits">
         <ul className="list-disc pl-5">
-          {limits.messagesPerHourPerVisitor != null && <li>{limits.messagesPerHourPerVisitor} messages an hour per visitor</li>}
-          {limits.messagesPerHourPerAddress != null && <li>{limits.messagesPerHourPerAddress} messages an hour per network address</li>}
+          {limits.messagesPerHourPerVisitor != null && <li>{pluralized(limits.messagesPerHourPerVisitor, 'message')} an hour per visitor</li>}
+          {limits.messagesPerHourPerAddress != null && <li>{pluralized(limits.messagesPerHourPerAddress, 'message')} an hour per network address</li>}
           {limits.costCapPerRunCents != null && <li>At most ${(limits.costCapPerRunCents / 100).toFixed(2)} of model use per answer</li>}
         </ul>
       </SetupSection>

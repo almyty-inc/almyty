@@ -234,16 +234,6 @@ export const hostedChatApi = {
       .get(`/public/chat/${slug}/settings`)
       .then((r) => unwrap<VisitorSettings>(r.data)),
 
-  /**
-   * A short-lived opaque token carrying this visitor's settings into sign-up:
-   * put it in the register link as `handoff`, with `template`. Null when the
-   * chat has nothing to carry. Never the settings themselves in a URL.
-   */
-  handoff: (slug: string) =>
-    client()
-      .get(`/public/chat/${slug}/handoff`)
-      .then((r) => unwrap<{ templateId: string; token: string; expiresAt: string } | null>(r.data) ?? null),
-
   /** Save some of this visitor's settings; answers all of them as they now are. */
   saveSettings: (slug: string, values: Record<string, number>) =>
     client()

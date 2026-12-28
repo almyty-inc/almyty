@@ -20,7 +20,6 @@ vi.mock('@/lib/hosted-chat', async () => {
       setup: vi.fn(),
       settings: vi.fn(),
       saveSettings: vi.fn(),
-      handoff: vi.fn(),
     },
   }
 })
