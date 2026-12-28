@@ -101,11 +101,13 @@ describe('the findings a judge lists after its answer', () => {
     { finding: 'Lien over stock', source: 'Clause 5.3', raisedBy: ['Main', 'Northgate side', 'Dutch and EU law'] },
   ];
 
-  it('asks for the list after the answer, by the names given', () => {
+  it('asks for the list after the answer, by the names given, each credit with a quote', () => {
     const prompt = consensusJudgePrompt(['a', 'b'], 'q', ['Main', 'Dutch and EU law']);
     expect(prompt).toContain('AGREEING: <integer>\n<the answer>\nFINDINGS:\n<a JSON array>');
-    expect(prompt).toMatch(/"raisedBy": \["<name>", \.\.\.\]/);
-    expect(prompt).toMatch(/raise that point, and only those/);
+    expect(prompt).toContain('"raisedBy": [{"name": "<name>", "quote": "<their words>"}, ...]');
+    expect(prompt).toMatch(/make that specific point, and only those/);
+    expect(prompt).toMatch(/touches the same clause but says something else did not raise it/);
+    expect(prompt).toMatch(/the quote must contain it/);
   });
 
   it('reads the list and takes it off the answer', () => {
@@ -179,11 +181,12 @@ describe('an autonomous panel with a judge', () => {
     ({ key, name, purpose: key === 'judge' ? 'judge' : key === 'main' ? 'main' : 'panelist', kind: 'model', providerId: `p-${key}`, model: `m-${key}`, ...(instructions ? { instructions } : {}) }) as any;
   const question = 'Northgate sent their draft. Can you review it before Friday?';
 
-  async function runPanel(judgeReply: string) {
+  async function runPanel(judgeReply: string, checkReply = '[]') {
     const sent: any[] = [];
+    const isCheck = (request: any) => String(request.messages.at(-1)?.content).startsWith('Each item is a finding');
     const chatStream = jest.fn(async (providerId: string, request: any) => {
       sent.push({ providerId, request });
-      const reply = providerId === 'p-judge' ? judgeReply : memo(providerId);
+      const reply = providerId !== 'p-judge' ? memo(providerId) : isCheck(request) ? checkReply : judgeReply;
       return { message: { content: reply }, cost: 0.01, usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 } };
     });
     const runner = new AutonomousStrategyRunner({ llmProvidersService: { chatStream } } as any, {} as any);
@@ -197,7 +200,12 @@ describe('an autonomous panel with a judge', () => {
       first: memo('main'),
       limits: {} as any,
     });
-    return { result, run, judgeCall: sent.find((s) => s.providerId === 'p-judge')!.request };
+    return {
+      result,
+      run,
+      judgeCall: sent.find((s) => s.providerId === 'p-judge' && !isCheck(s.request))!.request,
+      checkCall: sent.find((s) => s.providerId === 'p-judge' && isCheck(s.request))?.request,
+    };
   }
 
   it('answers with the memo the judge wrote, not a one-line verdict', async () => {
@@ -286,21 +294,50 @@ describe('an autonomous panel with a judge', () => {
     expect(cut).toMatch(/\(10 more characters not kept\)$/);
   });
 
-  it('records who answered and who raised each finding on the judge step, with the list off the answer', async () => {
-    const findings = [
-      { finding: 'No data processing agreement', source: 'Clause 6.1', raisedBy: ['Dutch and EU law'] },
-      { finding: 'No control over sub-processors', source: 'Clause 6.1', raisedBy: ['Northgate side', 'Dutch and EU law'] },
+  it('records who answered and who raised each finding on the judge step, each credit quoted and checked, with the list off the answer', async () => {
+    const dpaQuote = 'personal data goes to sub-processors with no data processing agreement';
+    const lienQuote = 'the lien over stored goods has no cap';
+    const listed = [
+      { finding: 'No data processing agreement', source: 'Clause 6.1', priority: 'high', raisedBy: [{ name: 'Dutch and EU law', quote: dpaQuote }] },
+      {
+        finding: 'Lien over stored goods has no cap',
+        source: 'Clause 4.1',
+        raisedBy: [
+          { name: 'Main', quote: lienQuote },
+          { name: 'Northgate side', quote: lienQuote },
+          { name: 'Dutch and EU law', quote: 'the lien is capped at one month of fees' },
+        ],
+      },
     ];
-    const { result, run } = await runPanel(`AGREEING: 2\n${combined}\nFINDINGS:\n${JSON.stringify(findings)}`);
+    // The checker confirms the first two credits and refutes the third.
+    const { result, run, checkCall } = await runPanel(`AGREEING: 2\n${combined}\nFINDINGS:\n${JSON.stringify(listed)}`, '["yes", "yes", "no"]');
     expect(result.content).toBe(combined);
     const judged = run.steps.find((s: any) => s.type === 'judge');
     expect(judged.output.answer).toBe(combined);
-    expect(judged.output.findings).toEqual(findings);
+    expect(judged.output.findings).toEqual([
+      { finding: 'No data processing agreement', source: 'Clause 6.1', priority: 'high', raisedBy: ['Dutch and EU law'], quotes: { 'Dutch and EU law': dpaQuote } },
+      { finding: 'Lien over stored goods has no cap', source: 'Clause 4.1', raisedBy: ['Main'], quotes: { Main: lienQuote } },
+    ]);
+    // The made-up quote never reached the checker; the three real ones did.
+    const asked = checkCall.messages.at(-1).content as string;
+    expect(asked).toContain(`Quote from Dutch and EU law: "${dpaQuote}"`);
+    expect(asked).not.toContain('capped at one month');
+    expect(run.steps.find((s: any) => s.output?.status === 'attribution_check').output).toMatchObject({ credits: 3, confirmed: 2 });
     expect(judged.output.reviewers).toEqual([
       { label: 'Main', roleKey: 'main' },
       { label: 'Northgate side', roleKey: 'panelist_1', model: 'm-panelist_1' },
       { label: 'Dutch and EU law', roleKey: 'panelist_2', model: 'm-panelist_2' },
     ]);
+  });
+
+  it('a check whose reply cannot be read leaves every credit unconfirmed, never counted as raised', async () => {
+    const listed = [{ finding: 'Lien over stored goods has no cap', source: 'Clause 4.1', raisedBy: [{ name: 'Main', quote: 'the lien over stored goods has no cap' }] }];
+    const { run } = await runPanel(`AGREEING: 2\n${combined}\nFINDINGS:\n${JSON.stringify(listed)}`, 'I think they are all fine.');
+    const judged = run.steps.find((s: any) => s.type === 'judge');
+    expect(judged.output.findings).toEqual([
+      { finding: 'Lien over stored goods has no cap', source: 'Clause 4.1', raisedBy: [], unconfirmed: ['Main'], quotes: { Main: 'the lien over stored goods has no cap' } },
+    ]);
+    expect(run.steps.find((s: any) => s.output?.status === 'attribution_check').output).toMatchObject({ credits: 1, unread: true });
   });
 
   it('a judge with no answer leaves the main role\'s answer, and says so', async () => {

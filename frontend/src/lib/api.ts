@@ -1044,11 +1044,12 @@ export const agentsApi = {
   // Templates
   getTemplates: () => apiGet('/agents/templates'),
   /** Your own draft from a catalog template (a "Build this" link); `models` among your own connections. */
-  createFromTemplate: (templateId: string, models?: AgentModels, settings?: Record<string, number>) =>
+  createFromTemplate: (templateId: string, models?: AgentModels, settings?: Record<string, number>, handoff?: string | null) =>
     apiPost<Agent>('/agents/from-template', {
       templateId,
       ...(models ? { models } : {}),
       ...(settings && Object.keys(settings).length ? { settings } : {}),
+      ...(handoff ? { handoff } : {}),
     }),
   // Versioning
   getVersions: (id: string) => apiGet(`/agents/${id}/versions`),

@@ -56,3 +56,15 @@ export function openHandoff(token: unknown, now = Date.now(), secret = process.e
     return null;
   }
 }
+
+/**
+ * The dashboard's sign-up page for this template, carrying the token
+ * (`<FRONTEND_URL>/auth/register?template=<id>&handoff=<token>`), or null
+ * when the dashboard's address is unknown.
+ */
+export function handoffSignUpUrl(frontendUrl: string | undefined, templateId: string, token: string): string | null {
+  let base = frontendUrl?.trim() ?? '';
+  while (base.endsWith('/')) base = base.slice(0, -1);
+  if (!base.startsWith('https://') && !base.startsWith('http://')) return null;
+  return `${base}/auth/register?template=${encodeURIComponent(templateId)}&handoff=${encodeURIComponent(token)}`;
+}

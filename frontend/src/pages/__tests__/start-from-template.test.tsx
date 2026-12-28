@@ -66,6 +66,14 @@ describe('StartFromTemplatePage (/start/<id>)', () => {
     expect((agentsApi.createFromTemplate as any).mock.calls[0][2]).toEqual({ travelMinutes: 60 })
   })
 
+  it('passes on a try page handoff token for the server to open', async () => {
+    const token = `sealed-handoff_${'a'.repeat(40)}`
+    ctl.search = `handoff=${token}`
+    render(<StartFromTemplatePage />)
+    await waitFor(() => expect(agentsApi.createFromTemplate).toHaveBeenCalled())
+    expect((agentsApi.createFromTemplate as any).mock.calls[0][3]).toBe(token)
+  })
+
   it('an id outside the catalog leads to an empty new agent and creates nothing', async () => {
     ctl.templateId = 'not-an-example'
     render(<StartFromTemplatePage />)

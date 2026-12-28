@@ -83,6 +83,22 @@ export interface VisitorSettings {
 }
 
 /** A finished run the chat shows first, labelled as a recorded test run. */
+/**
+ * The try page's sign-up button, shown once the visitor has had an answer.
+ * Its link carries the visitor's settings into their own draft (a sealed
+ * handoff token through sign-up and the confirmation email's new tab).
+ */
+export const TEMPLATE_START_LABEL = 'Start from this template'
+
+/** A sealed token of this visitor's settings and the sign-up link carrying it. */
+export interface TemplateHandoff {
+  templateId: string
+  token: string
+  expiresAt: string
+  /** Null when the server does not know its dashboard's address. */
+  signUpUrl: string | null
+}
+
 export interface RecordedRun {
   status: 'completed' | 'failed'
   input: string
@@ -205,6 +221,11 @@ export function reloadAfterVisitorDeletion(): void {
   window.location.reload()
 }
 
+/** Kept as a seam so the sign-up hand-off can be tested without navigating jsdom. */
+export function openSignUpPage(url: string): void {
+  window.location.assign(url)
+}
+
 export const hostedChatApi = {
   branding: (slug: string) =>
     client()
@@ -221,6 +242,15 @@ export const hostedChatApi = {
     client()
       .get(`/public/chat/${slug}/recorded-run`)
       .then((r) => unwrap<RecordedRun | null>(r.data) ?? null),
+
+  /**
+   * The sign-up link that carries this visitor's settings into their own
+   * copy of the agent (a sealed token), or null when the chat has none.
+   */
+  handoff: (slug: string) =>
+    client()
+      .get(`/public/chat/${slug}/handoff`)
+      .then((r) => unwrap<TemplateHandoff | null>(r.data) ?? null),
 
   /** How the agent is set up, when the chat shows it. */
   setup: (slug: string) =>

@@ -127,6 +127,36 @@ model the way it reads an `llm_call`'s, so a judge role removed later
 shows up there as `Judge on "consensus" needs a provider or routing
 policy`.
 
+### Who caught what: credits backed by quotes
+
+An autonomous panel's judge also lists each finding of its answer and the
+reviewers that made it. Every credit must come with a short quote, copied
+from that reviewer's answer, and the server checks it before the run view
+shows a mark (`strategies/attribution.ts`):
+
+- the quote is in that reviewer's full answer (case, quote marks, markdown
+  and spacing set aside; a quote of six or more words may differ by one
+  word in ten);
+- every figure and abbreviation the finding names (EUR 17,100, 12 months,
+  DPA) is in the quote, so a figure one reviewer worked out is not
+  credited to the others;
+- a finding that something is missing has a quote that says so ("they will
+  likely accept a standard DPA" does not say the contract has none);
+- when the finding names a clause, the reviewer's answer mentions it.
+
+The credits that pass go to the judge's model in one more call, which
+answers yes or no for each: does the quote state the finding, or only
+touch the same subject? A no drops the credit. A check that fails leaves
+the credit unconfirmed: shown as "?", never counted towards "Only X caught
+this". A finding with no credit left is dropped. Where the answer claims
+"all three reviewers" for a clause the quotes back fewer for, the phrase is
+replaced by the names the quotes back; other claims that go further than
+the quotes are listed under the comparison (`memoNotes`).
+
+The run view shows at most eight findings, the ones a single reviewer
+caught first, then the must-change ones (`priority: "high"`), with "Show
+all" for the rest. Opening a finding shows the quotes.
+
 ### What a compiled strategy answers with
 
 An output node with no mapping answers with every node's output keyed by
