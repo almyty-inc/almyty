@@ -2,6 +2,7 @@ export default {
   index: 'Overview',
 
   'guides-separator': { type: 'separator', title: 'Step-by-step guides' },
+  'ask-me-first': 'Ask me first: will you make the meeting?',
   'customer-support-assistant': 'Customer support assistant',
   'sales-assistant-slack': 'Sales assistant in Slack',
   'website-product-chat': 'Product chat for your website',
