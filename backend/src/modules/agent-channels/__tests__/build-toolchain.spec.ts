@@ -242,7 +242,8 @@ describe('electronBuilderArgs', () => {
     expect(args[args.indexOf('--linux') + 1]).toBe('AppImage');
 
     const win = electronBuilderArgs({ ...base, platformId: 'windows-x64' })!;
-    expect(win[win.indexOf('--win') + 1]).toBe('nsis');
+    // portable, not nsis: the NSIS build runs its uninstaller under Wine.
+    expect(win[win.indexOf('--win') + 1]).toBe('portable');
 
     const mac = electronBuilderArgs({ ...base, platformId: 'macos-arm64' })!;
     expect(mac[mac.indexOf('--mac') + 1]).toBe('zip');

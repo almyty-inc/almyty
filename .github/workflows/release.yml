@@ -61,6 +61,7 @@ jobs:
             runner: ubuntu-24.04-arm
             context: ./frontend
             file: ./frontend/Dockerfile
+            target: production
           # The app-build worker: the api's code plus the build toolchain,
           # deployed with APP_BUILD_MODE=worker.
           - image: app-builder
@@ -75,7 +76,6 @@ jobs:
             context: ./backend
             file: ./backend/Dockerfile.builder
             target: worker
-            target: production
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
