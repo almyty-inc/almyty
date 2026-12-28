@@ -14,6 +14,8 @@ import { In, Raw, Repository } from 'typeorm';
 import { Tool } from '../../entities/tool.entity';
 import { loadAgentTools } from './agent-tool-scope';
 import { explorersWithoutReadTools } from './read-only-run';
+import { handoffSettings, toolsForTemplate } from './template-tools';
+import { ToolsService } from '../tools/tools.service';
 
 import { Agent, AgentStatus, AgentPipeline } from '../../entities/agent.entity';
 import { AgentExecution } from '../../entities/agent-execution.entity';
@@ -1388,11 +1390,12 @@ export class AgentsService {
    *
    * Only a catalog id is used; anything else is a 404 the page ignores. The
    * draft takes the template's words (name, description, personality,
-   * instructions) and steps, and nothing else: no tools, connections,
-   * credentials, memory or channels, so nobody's access travels with it.
-   * `models` is the caller's choice among their own organization's
-   * connections (the page picks one) and goes through createAgent's checks
-   * like any new agent's.
+   * instructions), steps and the tools it ships (code in the catalog, such
+   * as ask-me-first's time check; toolsForTemplate), and nothing else: no
+   * connections, credentials, memory or channels, so nobody's access
+   * travels with it. `models` is the caller's choice among their own
+   * organization's connections (the page picks one) and goes through
+   * createAgent's checks like any new agent's.
    *
    * Signing in twice (the sign-up tab and the confirmation tab both do)
    * must not leave two drafts: a draft this user made from the same
@@ -1402,11 +1405,13 @@ export class AgentsService {
     templateId: string,
     organizationId: string,
     userId: string,
-    options: { models?: CreateAgentInput['models']; settings?: Record<string, number> } = {},
+    options: { models?: CreateAgentInput['models']; settings?: Record<string, number>; handoff?: string | null } = {},
   ): Promise<{ agent: Agent; created: boolean }> {
     // `settings`: what the visitor changed on the try page (travel time),
     // whole numbers the template declares, written into its instructions.
-    const template = renderAgentTemplate(templateId, options.settings ?? {});
+    // `handoff`: the same, sealed by the try page (template-handoff.ts).
+    const carried = { ...handoffSettings(templateId, options.handoff), ...(options.settings ?? {}) };
+    const template = renderAgentTemplate(templateId, carried);
     if (!template) throw new NotFoundException('There is no example with that id.');
 
     const since = new Date(Date.now() - TEMPLATE_DRAFT_REUSE_MS);
@@ -1422,6 +1427,7 @@ export class AgentsService {
     if (existing) return { agent: existing, created: false };
 
     const mode = template.mode ?? (template.pipeline.nodes.length > 0 ? 'workflow' : 'autonomous');
+    const toolIds = mode === 'autonomous' ? await this.templateTools(template, organizationId, userId) : [];
     const agent = await this.createAgent(
       {
         name: await this.freeAgentName(organizationId, template.name),
@@ -1431,6 +1437,7 @@ export class AgentsService {
         pipeline: mode === 'workflow' ? JSON.parse(JSON.stringify(template.pipeline)) : undefined,
         personality: template.personality,
         instructions: template.instructions,
+        ...(toolIds.length ? { toolIds } : {}),
         ...(mode === 'autonomous' && options.models ? { models: options.models } : {}),
         visibility: 'private',
         metadata: { [AGENT_TEMPLATE_METADATA_KEY]: template.id },
@@ -1439,6 +1446,17 @@ export class AgentsService {
       userId,
     );
     return { agent, created: true };
+  }
+
+  /** The tools a template ships, made (or found) in the organization. */
+  private async templateTools(template: AgentTemplate, organizationId: string, userId: string): Promise<string[]> {
+    if (!template.tools?.length) return [];
+    const tools = this.moduleRef?.get(ToolsService, { strict: false });
+    if (!tools) throw new BadRequestException('This example brings a tool, and tools cannot be made here');
+    return toolsForTemplate(template, organizationId, userId, {
+      tools: this.agentRepository.manager.getRepository(Tool),
+      createTool: (dto, org, user) => tools.createTool(dto as any, org, user),
+    });
   }
 
   // ── Import / Export ──

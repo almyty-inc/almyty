@@ -18,6 +18,7 @@ import { windowNote } from './date-arithmetic';
 import { editorContextNote } from './client-tools';
 import { UNFINISHED_RUN_STATUSES, actionsOf, leaveOutRuns, unfinishedWakesNote } from './always-on/unfinished-wakes';
 import { toolIdsOf } from './run-actions';
+import { visitorSettingsNote } from './visitor-settings-note';
 
 /**
  * How a save is written: a plain statement that is true now, dates resolved.
@@ -150,6 +151,11 @@ export class AgentRuntimeBuilders {
 
     // [INSTRUCTIONS] — what to do
     parts.push(`[INSTRUCTIONS]\n${agent.instructions || 'You are a helpful autonomous agent.'}`);
+
+    // [VISITOR SETTINGS] — what the web chat visitor set for themselves
+    // (a travel time, a buffer), kept per visitor and given to every run.
+    const visitorSettings = visitorSettingsNote(run);
+    if (visitorSettings) parts.push(visitorSettings);
 
     // [ALREADY REPORTED — DO NOT LIST AGAIN] — right beside the task, for an
     // agent told not to repeat earlier reports: what its earlier answers

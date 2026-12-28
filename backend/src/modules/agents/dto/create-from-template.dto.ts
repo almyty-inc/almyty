@@ -22,4 +22,15 @@ export class CreateFromTemplateDto {
   @IsOptional()
   @IsObject()
   settings?: Record<string, number>;
+
+  /**
+   * The same, as a try page hands it over: a sealed, short-lived token from
+   * GET /public/chat/:slug/handoff (template-handoff.ts). Only for this
+   * template; a bad or old token is ignored.
+   */
+  @ApiPropertyOptional({ description: 'A handoff token from a try page, carrying the visitor settings' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  handoff?: string;
 }

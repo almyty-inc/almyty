@@ -96,8 +96,8 @@ this page is stale: run `npm run mcp:coverage` in `backend/`.
 
 | | Routes |
 | --- | ---: |
-| Controller routes (src/modules + ee/modules) | 611 |
-| Excluded (an MCP client must not or cannot use them) | 155 |
+| Controller routes (src/modules + ee/modules) | 616 |
+| Excluded (an MCP client must not or cannot use them) | 160 |
 | In scope | 456 |
 | Covered by a dedicated tool | 79 (17.3%) |
 | Covered by an operation | 377 (82.7%) |
@@ -128,7 +128,7 @@ this page is stale: run `npm run mcp:coverage` in `backend/`.
 | ee/rbac | 12 | 0 | 12 | 0 | 0 |
 | ee/sso | 31 | 0 | 7 | 0 | 24 |
 | files | 5 | 0 | 3 | 0 | 2 |
-| gateways | 79 | 6 | 40 | 0 | 33 |
+| gateways | 84 | 6 | 40 | 0 | 38 |
 | health | 3 | 0 | 0 | 0 | 3 |
 | hosted-runners | 16 | 0 | 13 | 0 | 3 |
 | kms | 4 | 0 | 4 | 0 | 0 |
@@ -472,6 +472,11 @@ Status: **tool** = a dedicated MCP tool; **operation** = `search_operations` / `
 | gateways | `DELETE /public/chat/:slug/me` (HostedChatController.deleteMe) |  | excluded |
 | gateways | `GET /public/chat/:slug/export` (HostedChatController.exportMe) |  | excluded |
 | gateways | `GET /public/chat/:slug/conversations` (HostedChatController.listConversations) |  | excluded |
+| gateways | `GET /public/chat/:slug/recorded-run` (HostedChatController.recordedRun) |  | excluded |
+| gateways | `GET /public/chat/:slug/setup` (HostedChatController.setup) |  | excluded |
+| gateways | `GET /public/chat/:slug/handoff` (HostedChatController.handoff) |  | excluded |
+| gateways | `GET /public/chat/:slug/settings` (HostedChatController.settings) |  | excluded |
+| gateways | `PUT /public/chat/:slug/settings` (HostedChatController.saveSettings) |  | excluded |
 | gateways | `POST /public/chat/:slug/attachments` (HostedChatController.uploadAttachment) |  | excluded |
 | gateways | `POST /public/chat/:slug/messages` (HostedChatController.postMessage) |  | excluded |
 | gateways | `GET /public/chat/:slug/stream` (HostedChatController.stream) |  | excluded |
@@ -787,7 +792,7 @@ Status: **tool** = a dedicated MCP tool; **operation** = `search_operations` / `
 - OAuth redirect callback or OAuth client document: reached by a browser coming back from a provider, or fetched by the provider itself.
   `CredentialSignInController.clientMetadata`, `CredentialSignInController.callback`, `OAuth2Controller.callback`, `ChannelInstallController.installSlack`, `ChannelInstallController.installSlackCallback`, `CompanySigninController.start`, `CompanySigninController.callback`, `CompanySigninController.approve`
 - Public endpoint for visitors of a published chat, widget or hosted-chat page: what an agent's channel serves, not organization management.
-  `HostedChatSsoController.login`, `HostedChatSsoController.callback`, `HostedChatSsoController.samlAcs`, `HostedChatSsoController.samlComplete`, `HostedChatEmailAuthController.start`, `HostedChatEmailAuthController.verify`, `HostedChatOAuthController.login`, `HostedChatOAuthController.callback`, `HostedChatController.byHost`, `HostedChatController.branding`, `HostedChatController.me`, `HostedChatController.deleteConversation`, `HostedChatController.deleteMe`, `HostedChatController.exportMe`, `HostedChatController.listConversations`, `HostedChatController.uploadAttachment`, `HostedChatController.postMessage`, `HostedChatController.stream`, `HostedChatController.messages`, `ChannelWidgetController.widgetScript`, `ChannelWidgetController.widgetPreview`, `ChannelWidgetController.widgetPreviewScript`, `ChannelWidgetController.widgetConfig`, `ChannelWidgetController.uploadAttachment`, `ChannelWidgetController.postMessage`, `ChannelWidgetController.listMessages`, `ChannelWidgetController.streamReply`, `ChannelWidgetController.exportThread`, `ChannelWidgetController.deleteThread`
+  `HostedChatSsoController.login`, `HostedChatSsoController.callback`, `HostedChatSsoController.samlAcs`, `HostedChatSsoController.samlComplete`, `HostedChatEmailAuthController.start`, `HostedChatEmailAuthController.verify`, `HostedChatOAuthController.login`, `HostedChatOAuthController.callback`, `HostedChatController.byHost`, `HostedChatController.branding`, `HostedChatController.me`, `HostedChatController.deleteConversation`, `HostedChatController.deleteMe`, `HostedChatController.exportMe`, `HostedChatController.listConversations`, `HostedChatController.uploadAttachment`, `HostedChatController.postMessage`, `HostedChatController.stream`, `HostedChatController.messages`, `HostedChatController.recordedRun`, `HostedChatController.setup`, `HostedChatController.settings`, `HostedChatController.saveSettings`, `HostedChatController.handoff`, `ChannelWidgetController.widgetScript`, `ChannelWidgetController.widgetPreview`, `ChannelWidgetController.widgetPreviewScript`, `ChannelWidgetController.widgetConfig`, `ChannelWidgetController.uploadAttachment`, `ChannelWidgetController.postMessage`, `ChannelWidgetController.listMessages`, `ChannelWidgetController.streamReply`, `ChannelWidgetController.exportThread`, `ChannelWidgetController.deleteThread`
 - Inbound webhook from a third party (Stripe, an email provider, a push-wake subscription): authenticated by the sender's signature, not by a user.
   `BillingWebhookController.handleWebhook`, `ChannelEmailInboundController.inbound`, `PushWakeReceiverController.receive`
 - A protocol endpoint itself (MCP, A2A, UTCP, OAuth for MCP clients, the OpenAI- and Anthropic-compatible APIs): the MCP client already speaks to agents and gateways through these, and invoke_agent runs an agent.
