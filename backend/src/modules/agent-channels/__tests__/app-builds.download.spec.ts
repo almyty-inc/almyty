@@ -276,12 +276,24 @@ describe('AppBuildsService capabilities in worker mode', () => {
   afterEach(() => { if (orig === undefined) delete process.env.APP_BUILD_MODE; else process.env.APP_BUILD_MODE = orig; });
 
   it('reports the worker toolchain, not this pod which has none', async () => {
-    // An API pod delegating to a worker must not report "cannot build" —
-    // it has no tools of its own to probe. The worker image carries the
-    // full set.
+    // An API pod delegating to a worker must not report "cannot build"
+    // from its own empty toolchain; it answers from the worker's
+    // heartbeat (build-worker-heartbeat.spec covers the rest).
     process.env.APP_BUILD_MODE = 'off';
     const { service } = makeService({ canPresign: false });
     (service as any).toolchain = { available: jest.fn(async () => false), run: jest.fn() };
+    const ready = { ready: true, reason: null };
+    (service as any).queue.client = {
+      hgetall: jest.fn(async () => ({
+        w: JSON.stringify({
+          worker: 'w',
+          at: Date.now(),
+          image: null,
+          targets: { tui: ready, desktop: ready },
+          signing: { apple: ready, authenticode: ready },
+        }),
+      })),
+    };
 
     const desktop = await service.capabilities('desktop' as any);
     expect(desktop.canBuild).toBe(true);

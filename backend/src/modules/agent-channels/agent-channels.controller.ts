@@ -34,7 +34,7 @@ import {
   VisitorDataRequestBodyDto,
 } from './dto/agent-channels-controller.dto';
 import { platformsFor, signingRequirementFor } from './build-targets';
-import { downloadedFilename, handoffFor } from './build-handoff';
+import { handoffForBuild } from './build-handoff';
 import { effectiveBranding } from './channel-rules';
 import { VisitorDataRequestsService } from './visitor-data-requests.service';
 
@@ -368,17 +368,12 @@ export class AgentChannelsController {
     const name = effectiveBranding(agent, channel).appName;
     // What to tell whoever the download is handed to. Computed rather
     // than stored: it depends on how the build turned out and on what
-    // the app is called now.
+    // the app is called now. Only a finished build has a file to hand out.
     return {
       success: true,
       data: builds.map((build) => ({
         ...publicBuild(build),
-        handoff: handoffFor(
-          build.platform,
-          build.signed,
-          name,
-          downloadedFilename(channel.slug ?? 'app', build.version, build.platform, build.artifactKey),
-        ),
+        handoff: handoffForBuild(build, name, channel.slug ?? 'app'),
       })),
     };
   }

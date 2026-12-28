@@ -44,6 +44,19 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 /**
+ * "To sign it, add ... to your credentials.", with the server's needs
+ * (lowercase phrases) joined as a sentence: "a, and b," for two or more,
+ * so the closing "to your credentials" does not read as part of the last.
+ */
+export function signingNeedsSentence(needs: string[]): string {
+  const items = needs.map((need) => need.trim()).filter(Boolean)
+  if (items.length === 0) return ''
+  const list =
+    items.length === 1 ? items[0] : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]},`
+  return `To sign it, add ${list} to your credentials.`
+}
+
+/**
  * Building a download and getting a link to it.
  *
  * The build runs on our machines, so this is a button rather than a
@@ -161,7 +174,7 @@ export function BuildPanel({
             <span>{chosen.unsignedConsequence}</span>
           </p>
           <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80">
-            To sign it, add {chosen.signing.needs.join(' and ')} to your credentials.{' '}
+            {signingNeedsSentence(chosen.signing.needs)}{' '}
             {chosen.signing.note}
           </p>
         </div>

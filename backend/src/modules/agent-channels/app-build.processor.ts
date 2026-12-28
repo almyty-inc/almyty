@@ -1,18 +1,23 @@
 import { InjectQueue, Process, Processor } from '@nestjs/bull';
-import { Logger, OnApplicationBootstrap, Optional } from '@nestjs/common';
+import { Logger, OnApplicationBootstrap, OnModuleDestroy, Optional } from '@nestjs/common';
 import type { Job, Queue } from 'bull';
 import { promises as fs } from 'fs';
-import { tmpdir } from 'os';
+import { hostname, tmpdir } from 'os';
 import { join } from 'path';
 import { randomBytes } from 'crypto';
 
 import { AppBuildsService, APP_BUILD_QUEUE } from './app-builds.service';
 import { BuildSignerService } from './build-signer.service';
+import { buildMode } from './build-mode';
+import { HEARTBEAT_INTERVAL_MS, WORKER_HEARTBEAT_KEY, collectHeartbeat } from './build-worker-heartbeat';
 import {
   BUN_TARGETS,
+  DESKTOP_SHELL_ENV,
+  DESKTOP_UNAVAILABLE,
   ELECTRON_TARGETS,
   ProcessToolchainRunner,
   BUN_BUILD_SCRIPT,
+  TERMINAL_UNAVAILABLE,
   appEntrySources,
   bunBuildScript,
   bunCompileArgs,
@@ -20,6 +25,7 @@ import {
   electronBuilderArgs,
   electronBuilderCommand,
   electronVersionOf,
+  resolveDesktopShell,
   safeExecutableName,
 } from './build-toolchain';
 import { artifactExtension, type MacPackaging } from './build-targets';
@@ -131,9 +137,12 @@ export function terminalAppConfig(
 }
 
 @Processor(APP_BUILD_QUEUE)
-export class AppBuildProcessor implements OnApplicationBootstrap {
+export class AppBuildProcessor implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(AppBuildProcessor.name);
   private readonly toolchain = new ProcessToolchainRunner();
+  private heartbeatTimer: NodeJS.Timeout | null = null;
+  private readonly workerName = hostname();
+  private lastProblems: string | null = null;
 
   constructor(
     private readonly builds: AppBuildsService,
@@ -144,14 +153,53 @@ export class AppBuildProcessor implements OnApplicationBootstrap {
   ) {}
 
   /**
-   * Arm the artifact sweep.
+   * Say what this worker can build, for the API's capabilities answer
+   * (build-worker-heartbeat.ts). Never throws: a missed heartbeat only
+   * makes the worker look absent for a while.
+   */
+  async publishHeartbeat(): Promise<void> {
+    try {
+      const beat = await collectHeartbeat(this.toolchain, { worker: this.workerName });
+      await (this.queue as any).client.hset(WORKER_HEARTBEAT_KEY, beat.worker, JSON.stringify(beat));
+      // Logged when it changes, not every heartbeat.
+      const problems = Object.entries(beat.targets)
+        .filter(([, said]) => !said.ready)
+        .map(([target, said]) => `${target}: ${said.detail ?? said.reason}`)
+        .join('; ');
+      if (problems !== this.lastProblems) {
+        if (problems) this.logger.warn(`This worker cannot build ${problems}`);
+        else this.logger.log('This worker can build every target');
+        this.lastProblems = problems;
+      }
+    } catch (err: any) {
+      this.logger.warn(`Could not publish the build worker heartbeat: ${err?.message ?? err}`);
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (!this.heartbeatTimer) return;
+    clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+    // Gone at once rather than after the freshness window, so the API
+    // stops offering builds this pod would have run.
+    await (this.queue as any).client?.hdel?.(WORKER_HEARTBEAT_KEY, this.workerName)?.catch?.(() => undefined);
+  }
+
+  /**
+   * Arm the artifact sweep, and on a dedicated worker the heartbeat.
    *
-   * Without this the expiry was enforced on download and nowhere else:
-   * links stopped working on schedule while the bytes stayed in storage
-   * for ever.
+   * Without the sweep the expiry was enforced on download and nowhere
+   * else: links stopped working on schedule while the bytes stayed in
+   * storage for ever.
    */
   async onApplicationBootstrap(): Promise<void> {
     if (process.env.NODE_ENV === 'test') return;
+
+    if (buildMode() === 'worker') {
+      await this.publishHeartbeat();
+      this.heartbeatTimer = setInterval(() => void this.publishHeartbeat(), HEARTBEAT_INTERVAL_MS);
+      this.heartbeatTimer.unref?.();
+    }
 
     const cron = (process.env.APP_ARTIFACT_SWEEP_CRON || DEFAULT_SWEEP_CRON).trim();
 
@@ -234,11 +282,10 @@ export class AppBuildProcessor implements OnApplicationBootstrap {
         // client and should not: it only ever hands the path to bun.
         const entry = await resolveClientEntry();
         if (!entry) {
-          await this.builds.fail(
-            build,
-            'The terminal client is not available on this build host. Set APP_BUILD_CLIENT_ENTRY to the built client, or install @almyty/chat.',
-            log,
+          this.logger.error(
+            `Terminal build ${build.id}: the terminal client is not on this host. Set APP_BUILD_CLIENT_ENTRY to the built client, or install @almyty/chat.`,
           );
+          await this.builds.fail(build, TERMINAL_UNAVAILABLE, log);
           return;
         }
 
@@ -368,14 +415,16 @@ export class AppBuildProcessor implements OnApplicationBootstrap {
       return { ok: false, log: '', error: `Desktop apps cannot be built for ${build.platform}.` };
     }
 
-    const shell = await this.resolveDesktopShell();
+    // Same check the capabilities endpoint runs (build-toolchain
+    // resolveDesktopShell), so the two cannot disagree about the shell.
+    const shell = await resolveDesktopShell();
     if (!shell) {
-      return {
-        ok: false,
-        log: '',
-        error:
-          'The desktop shell is not available on this build host. Set APP_BUILD_DESKTOP_SHELL to it.',
-      };
+      // The person who pressed Build cannot set an environment variable;
+      // the operator reads what is missing in the server log.
+      this.logger.error(
+        `Desktop build for channel ${build.channelId}: the desktop shell is not on this host (${DESKTOP_SHELL_ENV} unset or not a copy of packages/desktop-shell).`,
+      );
+      return { ok: false, log: '', error: DESKTOP_UNAVAILABLE };
     }
 
     // The Electron release is the one the shell pins, read from the shell
@@ -460,7 +509,12 @@ export class AppBuildProcessor implements OnApplicationBootstrap {
     const command = await electronBuilderCommand(shell, args!);
     const result = await this.toolchain.run(command.tool, command.args, { cwd: projectDir });
     if (!result.ok) {
-      return { ok: false, log: result.output, error: result.error ?? 'Packaging failed.' };
+      // The tool's own words, with host paths, stay in the server log and
+      // the build's log column; the page says what happened.
+      this.logger.error(
+        `Desktop build for channel ${build.channelId} failed: ${result.error}\n${result.output.slice(-2000)}`,
+      );
+      return { ok: false, log: result.output, error: 'Packaging the desktop app failed.' };
     }
 
     if (icon.reason) this.logger.log(`Desktop build for channel ${build.channelId}: ${icon.reason}`);
@@ -507,22 +561,5 @@ export class AppBuildProcessor implements OnApplicationBootstrap {
   /** A bundle identifier every packager will accept; the same default a new channel starts with. */
   private bundleIdFor(slug: string): string {
     return defaultBundleId(slug);
-  }
-
-  /**
-   * Where the desktop shell lives on this host.
-   *
-   * Same shape as the terminal client: explicit configuration, then the
-   * monorepo layout. Returns null so the build fails with a sentence
-   * rather than a stack trace.
-   */
-  private async resolveDesktopShell(): Promise<string | null> {
-    const configured = process.env.APP_BUILD_DESKTOP_SHELL;
-    if (configured) {
-      return (await fs.stat(configured).catch(() => null)) ? configured : null;
-    }
-
-    const inRepo = join(process.cwd(), '..', 'packages', 'desktop-shell');
-    return (await fs.stat(inRepo).catch(() => null)) ? inRepo : null;
   }
 }
