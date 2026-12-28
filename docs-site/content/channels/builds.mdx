@@ -63,8 +63,8 @@ A self-hosted deployment that builds apps needs these tools on the build host:
 | Tool | For |
 |---|---|
 | `bun` | Terminal apps |
-| `electron-builder` (via `npx`) | Desktop apps |
+| `electron-builder` with the desktop shell, on a glibc Linux, macOS or Windows host | Desktop apps |
 | `rcodesign` | signing and notarising macOS apps |
 | `osslsigncode` | signing Windows executables |
 
-Desktop builds download a pinned framework release, so the host needs outbound network access at build time. The recommended layout keeps the API image lean and runs builds on a dedicated worker image; see the self-hosting notes for the trade-offs.
+The `almyty/app-builder` image carries all of these. Run it as its own deployment with `APP_BUILD_MODE=worker` and the same database, Redis and storage settings as the API, give it a writable `/tmp`, and set `APP_BUILD_MODE=off` on the API. The API's own image is Alpine and cannot package desktop apps, so without a worker the desktop channel says desktop apps can't be built on this deployment. Desktop builds download a pinned framework release, so the worker needs outbound network access at build time. The Windows installer needs an amd64 worker.

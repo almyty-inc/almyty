@@ -127,8 +127,7 @@ export function handoffFor(
   // whole of the barrier.
   if (isBundle) {
     return {
-      summary:
-        'macOS refuses to open this on download. Recipients either right-click the app in Finder and choose Open, or run the command below once after moving it to Applications.',
+      summary: `Recipients unzip the download and move ${appName} to Applications. macOS refuses to open it the first time because it is not notarised: they right-click the app and choose Open, or open it once and choose Open Anyway under System Settings > Privacy & Security. Or they run the command below once in Terminal.`,
       command: `xattr -dr com.apple.quarantine ${shellQuote(`/Applications/${appName}.app`)}`,
       commandNote: MACOS_QUARANTINE_NOTE,
     };
@@ -141,4 +140,32 @@ export function handoffFor(
     command: `${chmod} && xattr -d com.apple.quarantine ${file}`,
     commandNote: `Marks it executable and clears the quarantine flag macOS sets on anything downloaded from a browser. Only run this on a file you know the origin of.`,
   };
+}
+
+/**
+ * The handoff for one build, or null when it has nothing to hand out.
+ *
+ * Only a build that succeeded and stored a file has a download. A failed
+ * desktop build used to carry the terminal app's chmod-and-run text,
+ * because with no artifact the filename had no extension and so read as a
+ * bare program.
+ */
+export function handoffForBuild(
+  build: {
+    status: string;
+    platform: string;
+    signed: boolean;
+    version: string | null;
+    artifactKey: string | null;
+  },
+  appName: string,
+  appSlug: string,
+): Handoff | null {
+  if (build.status !== 'succeeded' || !build.artifactKey) return null;
+  return handoffFor(
+    build.platform,
+    build.signed,
+    appName,
+    downloadedFilename(appSlug, build.version, build.platform, build.artifactKey),
+  );
 }
