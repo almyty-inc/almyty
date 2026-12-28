@@ -477,12 +477,17 @@ export function appEntrySources(config: unknown, clientEntry: string): { entry: 
  * All of them build on a Linux (glibc) host, verified on the app-builder
  * image: the zipped .app for macOS (electron-builder skips signing off a
  * Mac, which rcodesign does afterwards), the AppImage for Linux and the
- * NSIS installer for Windows. Only a .dmg would need a Mac.
+ * portable .exe for Windows. Only a .dmg would need a Mac.
+ *
+ * Windows is `portable`, a single .exe that runs without installing, not
+ * `nsis`: building the NSIS installer on Linux runs its uninstaller under
+ * Wine, which the worker image does not carry (it failed with "spawn wine
+ * ENOENT" after makensis had already written the installer).
  */
 export const ELECTRON_TARGETS: Record<string, { platform: string; arch: string; format: string }> = {
   'linux-x64': { platform: '--linux', arch: '--x64', format: 'AppImage' },
   'linux-arm64': { platform: '--linux', arch: '--arm64', format: 'AppImage' },
-  'windows-x64': { platform: '--win', arch: '--x64', format: 'nsis' },
+  'windows-x64': { platform: '--win', arch: '--x64', format: 'portable' },
   'macos-arm64': { platform: '--mac', arch: '--arm64', format: 'zip' },
   'macos-x64': { platform: '--mac', arch: '--x64', format: 'zip' },
 };
