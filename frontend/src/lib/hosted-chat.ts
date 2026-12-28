@@ -86,9 +86,10 @@ export interface VisitorSettings {
 /**
  * The try page's sign-up button, shown once the visitor has had an answer.
  * Its link carries the visitor's settings into their own draft (a sealed
- * handoff token through sign-up and the confirmation email's new tab).
+ * handoff token through sign-up and the confirmation email's new tab),
+ * checked end to end on staging, so it may say it keeps them.
  */
-export const TEMPLATE_START_LABEL = 'Start from this template'
+export const TEMPLATE_START_LABEL = 'Keep my changes'
 
 /** A sealed token of this visitor's settings and the sign-up link carrying it. */
 export interface TemplateHandoff {
