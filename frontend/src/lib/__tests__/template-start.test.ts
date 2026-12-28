@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 
 import {
+  handoffFromStartPath,
   parseTemplateSettings,
+  readHandoff,
   readTemplateId,
   readTemplateSettings,
   settingsFromStartPath,
@@ -9,6 +11,9 @@ import {
   templateFromStartPath,
   templateStartPath,
 } from '../template-start'
+
+/** The shape of a sealed handoff token (base64url). */
+const TOKEN = 'q1W2e3R4t5Y6u7I8o9P0a1S2d3F4g5H6j7K8l9Z0x1C2v3B4n5M6_-Ab'
 
 describe('the example a "Build this" link carries', () => {
   it('reads a template id of the catalog shape only', () => {
@@ -45,5 +50,23 @@ describe('the example a "Build this" link carries', () => {
     expect(templateFromStartPath('/agents/new')).toBeNull()
     expect(templateFromStartPath(null)).toBeNull()
     expect(settingsFromStartPath('/agents?settings=travelMinutes:60')).toBeNull()
+    expect(handoffFromStartPath(`/agents?handoff=${TOKEN}`)).toBeNull()
+  })
+
+  it('carries a try page handoff token through /start/<id> and the sign-in returnTo, opaque', () => {
+    expect(readHandoff(TOKEN)).toBe(TOKEN)
+    for (const bad of [null, '', 'short', `${TOKEN}=`, `${TOKEN}/x`, 'a'.repeat(2049)]) {
+      expect(readHandoff(bad)).toBeNull()
+    }
+    const path = templateStartPath('ask-me-first', null, TOKEN)
+    expect(path).toBe(`/start/ask-me-first?handoff=${TOKEN}`)
+    expect(handoffFromStartPath(path)).toBe(TOKEN)
+    expect(templateStartPath('ask-me-first', 'travelMinutes:60', TOKEN)).toBe(
+      `/start/ask-me-first?settings=travelMinutes%3A60&handoff=${TOKEN}`,
+    )
+    expect(templateStartPath('ask-me-first', null, 'not a token')).toBe('/start/ask-me-first')
+    expect(signInForTemplate('ask-me-first', null, TOKEN)).toBe(
+      `/auth/login?returnTo=${encodeURIComponent(`/start/ask-me-first?handoff=${TOKEN}`)}`,
+    )
   })
 })

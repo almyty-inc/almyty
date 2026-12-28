@@ -4,6 +4,7 @@ import {
   parseTemplateSettings,
   sanitizeTemplateSettings,
 } from '../agents/agent-templates';
+import { openHandoff } from '../gateways/channels/template-handoff';
 
 /**
  * Where a sign-up came from, as the marketing site's link said it: the
@@ -61,6 +62,16 @@ export function sanitizeSignupAttribution(raw: unknown): SignupAttribution | nul
     if (!trimmed || !ALLOWED.test(trimmed)) continue;
     if (key === 'template' && !isKnownAgentTemplateId(trimmed)) continue;
     out[key] = trimmed;
+  }
+  // A try page's sealed token (`template_handoff`, gateways/channels/
+  // template-handoff.ts) is opened here and kept only as the settings it
+  // carries, for the same template: the token itself is never stored.
+  if (out.template && !out.template_settings) {
+    const opened = openHandoff((raw as Record<string, unknown>).template_handoff);
+    if (opened && opened.templateId === out.template) {
+      const settings = sanitizeTemplateSettings(out.template, opened.settings);
+      if (Object.keys(settings).length) out.template_settings = encodeTemplateSettings(settings);
+    }
   }
   return Object.keys(out).length > 0 ? out : null;
 }
