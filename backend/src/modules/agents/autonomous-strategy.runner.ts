@@ -12,7 +12,7 @@ import { checkRunLimits, costCapOf, type ResolvedRunLimits } from './run-limits'
 import { Costs, Spent, addCosts, addSpend, costsOf, normaliseCurrency, spentCosts, usdOf } from '../../common/money';
 import { remainingCap } from '../../common/cost-caps';
 import { EXTRACT_CONTEXT_INSTRUCTION, ExtractedContext, parseExtractedContext } from './strategies/extract-context';
-import { bestOfNJudgePrompt, consensusJudgePrompt, parseBestOfNPick, parseConsensus } from './strategies/judging';
+import { bestOfNJudgePrompt, consensusJudgePrompt, parseBestOfNPick, parseConsensus, responseLabels } from './strategies/judging';
 import { AgentRoleCall, ModelRoleCall, RoleStamp, TeamRole, stampOf } from './autonomous-team';
 import { EXPLORER_TOOL_CALLS_DEFAULT } from './autonomous-models';
 
@@ -498,6 +498,12 @@ export class AutonomousStrategyRunner {
    * (keptText), the main role's on a step of its own: the main role's
    * call step ends up recording the judged answer. They were cut to 200
    * characters, so a panel's memos could not be read back from the run.
+   *
+   * The judge sees each answer under its role's name, so it can say who
+   * raised what. The main role's step names the model that wrote its
+   * answer (`firstModel`, the loop's call) and says where that call's cost
+   * is counted (`costCountedIn: 'answer'`, the main role's answer step),
+   * so it does not read as a free call.
    */
   async panel(opts: {
     run: AgentRun;
@@ -506,40 +512,59 @@ export class AutonomousStrategyRunner {
     judge: ModelRoleCall;
     loopRequest: ChatRequest;
     first: string;
+    /** The model the loop's call answered on, which wrote `first`. */
+    firstModel?: string;
     limits: ResolvedRunLimits;
   }): Promise<{ content: string; agreement?: number; consensusReached: boolean; answers: number }> {
-    const { run, main, panelists, judge, loopRequest, first, limits } = opts;
+    const { run, main, panelists, judge, loopRequest, first, firstModel, limits } = opts;
     const answers: string[] = [first];
+    const names: string[] = [main.name];
+    // Who answered, in the order the judge reads them: the run view's columns.
+    const who: Array<{ roleKey: string; model?: string }> = [{ roleKey: main.key, ...(firstModel ? { model: firstModel } : {}) }];
     const question = latestUserText(loopRequest.messages, run.input);
     const results = await Promise.all(
-      panelists.map(async (p) => {
+      panelists.map(async (p): Promise<{ text: string; model?: string }> => {
         if (p.kind === 'agent') {
           const child = await this.runChild(run, p, p.agentId, question, limits);
           this.record(run, p, 'llm_call', { status: 'panel_answer', childRunId: child.childRunId, content: keptText(child.output), ...(child.error ? { error: child.error } : {}) }, null, { cost: child.cost, costs: child.costs, duration: child.duration, tokens: child.tokens });
-          return child.status === 'completed' ? child.output : '';
+          return { text: child.status === 'completed' ? child.output : '' };
         }
         const answer = await this.answerOver(run, p, loopRequest);
         this.record(run, p, 'llm_call', { status: 'panel_answer', content: keptText(answer.content) }, answer);
-        return answer.content;
+        return { text: answer.content, model: answer.model };
       }),
     );
-    for (const r of results) if (r && r.trim()) answers.push(r);
-    // The main role's own answer: its call is charged on the loop's step,
-    // which records the judged answer, so this step costs nothing.
-    this.record(run, main, 'llm_call', { status: 'panel_answer', content: keptText(first) }, null);
+    results.forEach((r, i) => {
+      if (r.text && r.text.trim()) {
+        answers.push(r.text);
+        names.push(panelists[i].name);
+        who.push({ roleKey: panelists[i].key, ...(r.model ? { model: r.model } : {}) });
+      }
+    });
+    // The main role's own answer: its call is charged on the main role's
+    // answer step (the loop's call), so this step names the model and
+    // points there instead of showing a cost of nothing.
+    this.record(
+      run,
+      main,
+      'llm_call',
+      { status: 'panel_answer', content: keptText(first), ...(firstModel ? { model: firstModel } : {}), costCountedIn: 'answer' },
+      null,
+    );
 
     if (answers.length < 2) {
       this.record(run, judge, 'judge', { strategy: 'panel', candidates: answers.length, agreement: 1, consensusReached: true, skipped: 'one answer' }, null);
       return { content: answers[0], agreement: 1, consensusReached: true, answers: answers.length };
     }
+    const labels = responseLabels(answers.length, names);
     const verdict = await this.callModel(run, judge, {
       messages: [
         ...(judge.instructions ? [{ role: 'system' as any, content: judge.instructions }] : []),
-        { role: 'user' as any, content: consensusJudgePrompt(answers, question) },
+        { role: 'user' as any, content: consensusJudgePrompt(answers, question, names) },
       ],
     });
     const threshold = 0.5;
-    const read = parseConsensus(verdict.content, answers.length, threshold);
+    const read = parseConsensus(verdict.content, answers.length, threshold, labels);
     // A judge that failed outright leaves the main role's answer standing.
     const fellBack = !!verdict.error || !read.answer.trim();
     const content = fellBack ? first : read.answer;
@@ -553,7 +578,10 @@ export class AutonomousStrategyRunner {
         agreement: read.agreement,
         consensusReached: read.consensusReached,
         threshold,
-        ...(fellBack ? { fallback: 'main answer' } : { answer: keptText(content) }),
+        // The columns of the run view's findings comparison, and its rows:
+        // which of them raised each finding (judging.ts splitFindings).
+        reviewers: labels.map((label, i) => ({ label, ...who[i] })),
+        ...(fellBack ? { fallback: 'main answer' } : { answer: keptText(content), ...(read.findings ? { findings: read.findings } : {}) }),
       },
       verdict,
     );

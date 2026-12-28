@@ -95,6 +95,9 @@ const CASCADE_RUN = run({
 function openRun(r: AgentRun) {
   renderWithProviders(<RunsTab runs={[r]} />)
   fireEvent.click(screen.getByRole('button', { expanded: false }))
+  // Cost by role sits closed under the steps: open it to read its table.
+  const cost = screen.queryByTestId('role-costs-section')
+  if (cost) fireEvent.click(within(cost).getByRole('button', { name: /Cost by role/ }))
 }
 
 describe('an autonomous run with several models', () => {
@@ -171,7 +174,7 @@ describe('an autonomous run with several models', () => {
     expect(verify).toHaveTextContent('Checker')
   })
 
-  it('puts a cost-by-role table at the top of the steps, most expensive first', () => {
+  it('puts a cost-by-role table under the steps, most expensive first', () => {
     openRun(CASCADE_RUN)
     const table = screen.getByTestId('role-costs')
     expect(table).toHaveTextContent('Cost by role')
@@ -190,9 +193,9 @@ describe('an autonomous run with several models', () => {
     // The exact amount stays in the tooltip.
     expect(within(within(table).getByTestId('role-cost-main')).getByText('$0.02')).toHaveAttribute('title', '$0.0204')
 
-    // Above the steps, not after them.
+    // Under the steps: the run view leads with what the run found.
     const steps = screen.getByRole('heading', { name: 'Steps' })
-    expect(table.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(steps.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('renders an older run without roles as it always did', () => {

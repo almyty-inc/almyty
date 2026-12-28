@@ -11,8 +11,13 @@
   * {
     @apply border-border;
   }
+  /* Manrope's common ligatures turn "(c)" into a copyright sign and "->"
+     into an arrow. Text here is often what someone wrote and has to stay
+     as written (a contract's "(a), (b), (c)" list read "(a), (b), ©" in a
+     run's answer), so the font draws the characters, not ligatures. */
   body {
     font-family: var(--am-font-interface);
+    font-variant-ligatures: no-common-ligatures;
     @apply bg-background text-foreground antialiased;
   }
   code, kbd, samp, pre {
