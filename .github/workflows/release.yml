@@ -44,24 +44,28 @@ jobs:
             context: ./backend
             file: ./backend/Dockerfile
             target: production
+            build_contexts: chat-client-src=./packages/chat-cli
           - image: api
             platform: arm64
             runner: ubuntu-24.04-arm
             context: ./backend
             file: ./backend/Dockerfile
             target: production
+            build_contexts: chat-client-src=./packages/chat-cli
           - image: frontend
             platform: amd64
             runner: ubuntu-latest
             context: ./frontend
             file: ./frontend/Dockerfile
             target: production
+            build_contexts: ''
           - image: frontend
             platform: arm64
             runner: ubuntu-24.04-arm
             context: ./frontend
             file: ./frontend/Dockerfile
             target: production
+            build_contexts: ''
           # The app-build worker: the api's code plus the build toolchain,
           # deployed with APP_BUILD_MODE=worker.
           - image: app-builder
@@ -70,12 +74,18 @@ jobs:
             context: ./backend
             file: ./backend/Dockerfile.builder
             target: worker
+            build_contexts: |
+              chat-client-src=./packages/chat-cli
+              desktop-shell-src=./packages/desktop-shell
           - image: app-builder
             platform: arm64
             runner: ubuntu-24.04-arm
             context: ./backend
             file: ./backend/Dockerfile.builder
             target: worker
+            build_contexts: |
+              chat-client-src=./packages/chat-cli
+              desktop-shell-src=./packages/desktop-shell
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -98,7 +108,7 @@ jobs:
           # client (backend/Dockerfile, stage chat-client); the app-builder
           # also packages this commit's desktop shell
           # (backend/Dockerfile.builder); other images get nothing.
-          build-contexts: ${{ matrix.image == 'api' && 'chat-client-src=./packages/chat-cli' || matrix.image == 'app-builder' && 'chat-client-src=./packages/chat-cli,desktop-shell-src=./packages/desktop-shell' || '' }}
+          build-contexts: ${{ matrix.build_contexts }}
           platforms: linux/${{ matrix.platform }}
           provenance: true
           sbom: true
