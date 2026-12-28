@@ -13,16 +13,18 @@ import { Costs, Spent, addCosts, addSpend, costsOf, normaliseCurrency, spentCost
 import { remainingCap } from '../../common/cost-caps';
 import { EXTRACT_CONTEXT_INSTRUCTION, ExtractedContext, parseExtractedContext } from './strategies/extract-context';
 import {
+  applyRecall,
   bestOfNJudgePrompt,
   confirmFindings,
   consensusJudgePrompt,
   creditsToConfirm,
+  markExclusive,
   parseBestOfNPick,
   parseConsensus,
   responseLabels,
   type JudgedFinding,
 } from './strategies/judging';
-import { checkMemo, entailmentPrompt, parseEntailment, type MemoNote } from './strategies/attribution';
+import { checkMemo, entailmentPrompt, parseEntailment, parseRecall, recallPrompt, type MemoNote } from './strategies/attribution';
 import { AgentRoleCall, ModelRoleCall, RoleStamp, TeamRole, stampOf } from './autonomous-team';
 import { EXPLORER_TOOL_CALLS_DEFAULT } from './autonomous-models';
 
@@ -278,6 +280,31 @@ export const ANSWER_CHECK_ROLE: RoleStamp = { key: 'answer_check', name: 'Answer
  * $0.89 of $1.82).
  */
 export const CONTEXT_SUMMARY_ROLE: RoleStamp = { key: 'context_summary', name: 'Context summaries', purpose: 'summariser', kind: 'model' };
+
+/**
+ * The recall pass of a panel's attribution (AutonomousStrategyRunner
+ * recallCredits): the cheapest model the organization can route to whose
+ * context holds the prompt (about three characters a token) and a reply,
+ * within the judge's privacy tier and regions when the judge has them.
+ * Its calls are a line of their own in "Cost by role".
+ */
+export function attributionCheckRole(judge: Pick<ModelRoleCall, 'routing'>, promptChars: number): ModelRoleCall {
+  const { privacyTier, regions } = judge.routing ?? {};
+  return {
+    key: 'attribution_check',
+    name: 'Attribution check',
+    purpose: 'checker',
+    kind: 'model',
+    temperature: 0,
+    maxTokens: 4096,
+    routing: {
+      objective: 'cheapest',
+      minContextLength: Math.max(16_000, Math.ceil(promptChars / 3) + 4096),
+      ...(privacyTier ? { privacyTier } : {}),
+      ...(regions?.length ? { regions } : {}),
+    },
+  };
+}
 
 /** The request a model role makes: the base request on the role's model and sampling. */
 export function requestFor(role: ModelRoleCall, base: ChatRequest): ChatRequest {
@@ -574,19 +601,23 @@ export class AutonomousStrategyRunner {
       ],
     });
     const threshold = 0.5;
-    const read = parseConsensus(verdict.content, answers.length, threshold, labels, answers);
+    // Findings none of whose judge credits stood are kept: the recall pass may credit them.
+    const read = parseConsensus(verdict.content, answers.length, threshold, labels, answers, { keepUncredited: true });
     // A judge that failed outright leaves the main role's answer standing.
     const fellBack = !!verdict.error || !read.answer.trim();
     let content = fellBack ? first : read.answer;
     let findings = read.findings;
     let memoNotes: MemoNote[] = [];
     if (!fellBack && findings?.length) {
-      findings = await this.confirmCredits(run, judge, findings);
-      // The memo must not claim more agreement than the quotes back.
+      // Who raised what, read from each answer whole, then confirmed.
+      findings = await this.recallCredits(run, judge, findings, labels, answers);
+      findings = markExclusive(await this.confirmCredits(run, judge, findings), labels);
+      // The memo must not claim more agreement than the quotes and answers back.
       const checked = checkMemo(
         content,
         findings.map((f) => ({ source: f.source, raisedBy: [...f.raisedBy, ...(f.unconfirmed ?? [])] })),
         labels,
+        answers,
       );
       content = checked.memo;
       memoNotes = checked.notes;
@@ -615,21 +646,71 @@ export class AutonomousStrategyRunner {
   }
 
   /**
-   * The entailment check on a panel judge's credits (attribution.ts
+   * The recall pass (attribution.ts recallPrompt): one call per reviewer
+   * over that reviewer's whole answer with the whole findings list, on the
+   * cheapest model the organization can route to that holds the answer
+   * (attributionCheckRole, routing objective "cheapest", the judge's
+   * privacy tier and regions kept). A call that fails or a reply that
+   * cannot be read is tried once more on the judge's model; a reviewer
+   * still without a reading keeps the judge's credits (applyRecall). Each
+   * call is a step of its own (`attribution_check`, `pass: 'recall'`) with
+   * its cost, charged to the "Attribution check" line.
+   */
+  private async recallCredits(run: AgentRun, judge: ModelRoleCall, findings: JudgedFinding[], labels: string[], answers: string[]): Promise<JudgedFinding[]> {
+    const recall = await Promise.all(
+      labels.map(async (name, j) => {
+        const answer = answers[j] ?? '';
+        const prompt = recallPrompt(
+          name,
+          answer,
+          findings.map((f) => ({ finding: f.finding, ...(f.source ? { source: f.source } : {}), ...(f.unconfirmed?.includes(name) && f.quotes?.[name] ? { hint: f.quotes[name] } : {}) })),
+        );
+        const request = { messages: [{ role: 'user' as any, content: prompt }] };
+        const cheap = attributionCheckRole(judge, prompt.length);
+        let check = await this.callModel(run, cheap, request);
+        let entries = check.error ? null : parseRecall(check.content, findings.length);
+        let by: ModelRoleCall = cheap;
+        if (!entries) {
+          this.record(run, cheap, 'llm_call', { status: 'attribution_check', pass: 'recall', reviewer: name, findings: findings.length, unread: true }, check);
+          check = await this.callModel(run, judge, request);
+          entries = check.error ? null : parseRecall(check.content, findings.length);
+          by = judge;
+        }
+        this.record(
+          run,
+          by,
+          'llm_call',
+          {
+            status: 'attribution_check',
+            pass: 'recall',
+            reviewer: name,
+            findings: findings.length,
+            ...(entries ? { quoted: entries.filter((e) => typeof e === 'object').length } : { unread: true }),
+          },
+          check,
+        );
+        return entries;
+      }),
+    );
+    return applyRecall(findings, labels, answers, recall);
+  }
+
+  /**
+   * The entailment check on a panel's credits (attribution.ts
    * entailmentPrompt), on the judge's model, in one call recorded as a
    * step of its own. Its verdicts confirm or drop each credit; a call that
    * fails or a reply that cannot be read leaves every credit unconfirmed.
    */
   private async confirmCredits(run: AgentRun, judge: ModelRoleCall, findings: JudgedFinding[]): Promise<JudgedFinding[]> {
     const items = creditsToConfirm(findings);
-    if (!items.length) return findings;
+    if (!items.length) return confirmFindings(findings, []);
     const check = await this.callModel(run, judge, { messages: [{ role: 'user' as any, content: entailmentPrompt(items) }] });
     const verdicts = check.error ? null : parseEntailment(check.content, items.length);
     this.record(
       run,
       judge,
       'llm_call',
-      { status: 'attribution_check', credits: items.length, ...(verdicts ? { confirmed: verdicts.filter(Boolean).length } : { unread: true }) },
+      { status: 'attribution_check', pass: 'entailment', credits: items.length, ...(verdicts ? { confirmed: verdicts.filter(Boolean).length } : { unread: true }) },
       check,
     );
     return confirmFindings(findings, verdicts);
