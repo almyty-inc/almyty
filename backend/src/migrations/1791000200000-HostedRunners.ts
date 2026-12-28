@@ -165,17 +165,24 @@ export class HostedRunners1791000200000 implements MigrationInterface {
     await q.query(`CREATE INDEX IF NOT EXISTS "IDX_workspaces_suspended_sweep" ON "workspaces" ("lastActiveAt") WHERE "status" = 'suspended'`);
   }
 
-  /** Every CHECK on workspaces that mentions the status column, whatever Postgres named it. */
+  /**
+   * Every CHECK on workspaces that covers the status column, whatever
+   * Postgres named it. Matched through conkey, never by deparsing:
+   * pg_get_constraintdef opens the constraint's table with
+   * AccessShareLock, and as a filter it ran on every CHECK in the
+   * database. While this transaction held AccessExclusiveLock on its own
+   * workspaces, that waited on another schema's workspaces held the same
+   * way, and two migration runs at once (parallel test schemas)
+   * deadlocked.
+   */
   private async dropStatusChecks(q: QueryRunner): Promise<void> {
     const rows: Array<{ conname: string }> = await q.query(`
       SELECT c.conname
         FROM pg_constraint c
-        JOIN pg_class t ON t.oid = c.conrelid
-        JOIN pg_namespace n ON n.oid = t.relnamespace
-       WHERE t.relname = 'workspaces'
-         AND n.nspname = current_schema()
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attname = 'status'
+       WHERE c.conrelid = 'workspaces'::regclass
          AND c.contype = 'c'
-         AND pg_get_constraintdef(c.oid) LIKE '%status%'
+         AND a.attnum = ANY (c.conkey)
     `);
     for (const row of rows) {
       await q.query(`ALTER TABLE "workspaces" DROP CONSTRAINT IF EXISTS "${row.conname.replace(/"/g, '""')}"`);
