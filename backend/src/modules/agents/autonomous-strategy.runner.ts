@@ -12,7 +12,17 @@ import { checkRunLimits, costCapOf, type ResolvedRunLimits } from './run-limits'
 import { Costs, Spent, addCosts, addSpend, costsOf, normaliseCurrency, spentCosts, usdOf } from '../../common/money';
 import { remainingCap } from '../../common/cost-caps';
 import { EXTRACT_CONTEXT_INSTRUCTION, ExtractedContext, parseExtractedContext } from './strategies/extract-context';
-import { bestOfNJudgePrompt, consensusJudgePrompt, parseBestOfNPick, parseConsensus, responseLabels } from './strategies/judging';
+import {
+  bestOfNJudgePrompt,
+  confirmFindings,
+  consensusJudgePrompt,
+  creditsToConfirm,
+  parseBestOfNPick,
+  parseConsensus,
+  responseLabels,
+  type JudgedFinding,
+} from './strategies/judging';
+import { checkMemo, entailmentPrompt, parseEntailment, type MemoNote } from './strategies/attribution';
 import { AgentRoleCall, ModelRoleCall, RoleStamp, TeamRole, stampOf } from './autonomous-team';
 import { EXPLORER_TOOL_CALLS_DEFAULT } from './autonomous-models';
 
@@ -564,10 +574,23 @@ export class AutonomousStrategyRunner {
       ],
     });
     const threshold = 0.5;
-    const read = parseConsensus(verdict.content, answers.length, threshold, labels);
+    const read = parseConsensus(verdict.content, answers.length, threshold, labels, answers);
     // A judge that failed outright leaves the main role's answer standing.
     const fellBack = !!verdict.error || !read.answer.trim();
-    const content = fellBack ? first : read.answer;
+    let content = fellBack ? first : read.answer;
+    let findings = read.findings;
+    let memoNotes: MemoNote[] = [];
+    if (!fellBack && findings?.length) {
+      findings = await this.confirmCredits(run, judge, findings);
+      // The memo must not claim more agreement than the quotes back.
+      const checked = checkMemo(
+        content,
+        findings.map((f) => ({ source: f.source, raisedBy: [...f.raisedBy, ...(f.unconfirmed ?? [])] })),
+        labels,
+      );
+      content = checked.memo;
+      memoNotes = checked.notes;
+    }
     this.record(
       run,
       judge,
@@ -579,13 +602,37 @@ export class AutonomousStrategyRunner {
         consensusReached: read.consensusReached,
         threshold,
         // The columns of the run view's findings comparison, and its rows:
-        // which of them raised each finding (judging.ts splitFindings).
+        // which of them raised each finding, each credit with the
+        // reviewer's quote (judging.ts splitFindings, attribution.ts).
         reviewers: labels.map((label, i) => ({ label, ...who[i] })),
-        ...(fellBack ? { fallback: 'main answer' } : { answer: keptText(content), ...(read.findings ? { findings: read.findings } : {}) }),
+        ...(fellBack
+          ? { fallback: 'main answer' }
+          : { answer: keptText(content), ...(findings?.length ? { findings } : {}), ...(memoNotes.length ? { memoNotes } : {}) }),
       },
       verdict,
     );
     return { content, agreement: read.agreement, consensusReached: read.consensusReached, answers: answers.length };
+  }
+
+  /**
+   * The entailment check on a panel judge's credits (attribution.ts
+   * entailmentPrompt), on the judge's model, in one call recorded as a
+   * step of its own. Its verdicts confirm or drop each credit; a call that
+   * fails or a reply that cannot be read leaves every credit unconfirmed.
+   */
+  private async confirmCredits(run: AgentRun, judge: ModelRoleCall, findings: JudgedFinding[]): Promise<JudgedFinding[]> {
+    const items = creditsToConfirm(findings);
+    if (!items.length) return findings;
+    const check = await this.callModel(run, judge, { messages: [{ role: 'user' as any, content: entailmentPrompt(items) }] });
+    const verdicts = check.error ? null : parseEntailment(check.content, items.length);
+    this.record(
+      run,
+      judge,
+      'llm_call',
+      { status: 'attribution_check', credits: items.length, ...(verdicts ? { confirmed: verdicts.filter(Boolean).length } : { unread: true }) },
+      check,
+    );
+    return confirmFindings(findings, verdicts);
   }
 
   /**

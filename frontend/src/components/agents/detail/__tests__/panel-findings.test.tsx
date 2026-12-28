@@ -32,7 +32,7 @@ const judge = (output: Record<string, unknown>) => ({ type: 'judge', role: { key
 
 describe('reading who caught what', () => {
   it('takes the reviewers and findings off the panel judge', () => {
-    expect(panelFindingsOf({ steps: [judge({ reviewers, findings })] as any })).toEqual({ reviewers, findings })
+    expect(panelFindingsOf({ steps: [judge({ reviewers, findings })] as any })).toEqual({ reviewers, findings, memoNotes: [] })
   })
 
   it('shows nothing when the judge gave no list, or the list names nobody on the panel', () => {
@@ -78,6 +78,61 @@ describe('the comparison', () => {
     const items = within(screen.getByTestId('panel-findings-list')).getAllByRole('listitem')
     expect(items[0]).toHaveTextContent('Only Dutch and EU law caught this')
     expect(items[1]).toHaveTextContent('Raised by Northgate side, Dutch and EU law')
+  })
+})
+
+describe('checked credits, from run e7ef9c4f', () => {
+  const dpaQuote = 'This clause gives no data processing agreement (DPA), no limits on sub-processors'
+  const checked = [
+    { finding: 'Sub-processors at Northgate\'s discretion', source: '6.1', priority: 'high', raisedBy: ['Main', 'Northgate side', 'Dutch and EU law'], quotes: { Main: 'Provider can use data processors at its discretion', 'Northgate side': 'may pass buyer names to any carrier partner it chooses', 'Dutch and EU law': 'Northgate can use sub-processors as it likes' } },
+    { finding: 'No data processing agreement (DPA)', source: '6.1', priority: 'high', raisedBy: ['Dutch and EU law'], quotes: { 'Dutch and EU law': dpaQuote } },
+    { finding: 'Liability cap of roughly EUR 17,100', source: '5.1', raisedBy: ['Northgate side'], quotes: { 'Northgate side': 'that cap is roughly EUR 17,100' } },
+    { finding: 'Lien over all stock', source: '4.1', raisedBy: ['Main'], unconfirmed: ['Dutch and EU law'], quotes: { Main: 'Provider has a lien over our stock', 'Dutch and EU law': 'Northgate gets a lien over all our stock' } },
+  ]
+
+  it('opening a finding shows each reviewer\'s own words', () => {
+    render(<PanelFindings run={{ steps: [judge({ reviewers, findings: checked })] as any }} />)
+    // One reviewer alone first, in the judge's order: the DPA, then the figure.
+    expect(screen.getByTestId('panel-finding-0')).toHaveTextContent('No data processing agreement (DPA)')
+    expect(screen.getByTestId('panel-finding-0-only')).toHaveTextContent('Only Dutch and EU law caught this')
+    expect(screen.getByTestId('panel-finding-1')).toHaveTextContent('EUR 17,100')
+    expect(screen.queryByTestId('panel-finding-0-quotes')).toBeNull()
+    fireEvent.click(screen.getByTestId('panel-finding-0-toggle'))
+    expect(screen.getByTestId('panel-finding-0-quotes')).toHaveTextContent(`Dutch and EU law: “${dpaQuote}”`)
+    // Hovering the mark shows the same quote.
+    expect(within(screen.getByTestId('panel-finding-0')).getByLabelText('Raised by Dutch and EU law').closest('span[title]')).toHaveAttribute('title', `Dutch and EU law: “${dpaQuote}”`)
+  })
+
+  it('an unconfirmed credit is a "?" and never makes a finding "only X"', () => {
+    const lien = checked[3] as any
+    expect(onlyOneCaught(lien, 3)).toBeNull()
+    render(<PanelFindings run={{ steps: [judge({ reviewers, findings: checked })] as any }} />)
+    const row = screen.getByTestId('panel-finding-3')
+    expect(within(row).getByLabelText('Quoted, not confirmed: Dutch and EU law')).toHaveTextContent('?')
+    expect(screen.queryByTestId('panel-finding-3-only')).toBeNull()
+  })
+
+  it('shows the top findings, one reviewer alone and must-change first, and the rest on request', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ finding: `Point ${i + 1}`, raisedBy: ['Main', 'Northgate side'], quotes: {} }))
+    many[10] = { finding: 'Point 11', raisedBy: ['Northgate side'], quotes: {} }
+    many[11] = { ...many[11], priority: 'high' } as any
+    render(<PanelFindings run={{ steps: [judge({ reviewers, findings: many })] as any }} />)
+    const table = screen.getByTestId('panel-findings-table')
+    expect(within(table).getAllByRole('row')).toHaveLength(1 + 8)
+    expect(screen.getByTestId('panel-finding-0')).toHaveTextContent('Point 11')
+    expect(screen.getByTestId('panel-finding-1')).toHaveTextContent('Point 12')
+    expect(screen.getByTestId('panel-finding-2')).toHaveTextContent('Point 1')
+    fireEvent.click(screen.getByTestId('panel-findings-show-all'))
+    expect(within(table).getAllByRole('row')).toHaveLength(1 + 12)
+    expect(screen.getByTestId('panel-findings-show-all')).toHaveTextContent('Show the top 8')
+  })
+
+  it('lists the answer\'s sentences that go further than the quotes', () => {
+    const memoNotes = [{ source: '4.2', said: '**Why it matters:** Dutch and EU law treated it as part of the same package.', backedBy: ['Main', 'Northgate side'] }]
+    render(<PanelFindings run={{ steps: [judge({ reviewers, findings: checked, memoNotes })] as any }} />)
+    const notes = screen.getByTestId('panel-memo-notes')
+    expect(notes).toHaveTextContent('1 sentence in the answer goes further than the quotes')
+    expect(notes).toHaveTextContent('Clause 4.2: “Why it matters: Dutch and EU law treated it as part of the same package.” The quotes back Main, Northgate side.')
   })
 })
 
