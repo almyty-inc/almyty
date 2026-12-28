@@ -777,6 +777,7 @@ export class AgentTechDocHelper {
       tools.push(
         { name: BUILT_IN_TOOLS.store_memory.name, description: BUILT_IN_TOOLS.store_memory.description },
         { name: BUILT_IN_TOOLS.recall_memory.name, description: BUILT_IN_TOOLS.recall_memory.description },
+        { name: BUILT_IN_TOOLS.forget_memory.name, description: BUILT_IN_TOOLS.forget_memory.description },
       );
     }
     if (agent.agentConfig?.canCreateAgents) {

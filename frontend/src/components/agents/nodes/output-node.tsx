@@ -2,6 +2,31 @@ import React from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { LogOut } from 'lucide-react'
 
+import { pluralized } from '@/lib/utils'
+
+const MAX = 40
+
+function cut(text: string): string {
+  return text.length > MAX ? `${text.substring(0, MAX)}...` : text
+}
+
+/**
+ * The output mapping in words: a template as written, a structured
+ * mapping by its field names. A mapping object used to print as
+ * "[object Object]" (Second Look 2 Challengers).
+ */
+export function describeOutputMapping(mapping: unknown): string {
+  if (mapping === undefined || mapping === null || mapping === '') return 'No mapping'
+  if (typeof mapping === 'string') return cut(mapping)
+  if (Array.isArray(mapping)) return cut(pluralized(mapping.length, 'item'))
+  if (typeof mapping === 'object') {
+    const fields = Object.keys(mapping as Record<string, unknown>)
+    if (fields.length === 0) return 'No mapping'
+    return cut(`Fields: ${fields.join(', ')}`)
+  }
+  return cut(String(mapping))
+}
+
 export function OutputNode({ data, selected }: NodeProps) {
   return (
     <div className={`rounded-xl border-2 bg-card shadow-sm w-[220px] hover:shadow-md transition-shadow ${selected ? 'border-primary ring-2 ring-primary' : 'border-border'}`}>
@@ -12,8 +37,8 @@ export function OutputNode({ data, selected }: NodeProps) {
       </div>
       <div className="p-3">
         <div className="text-sm font-medium truncate">What the run returns</div>
-        <div className="text-xs text-muted-foreground truncate mt-0.5">
-          {data.mapping ? String(data.mapping).substring(0, 40) + (String(data.mapping).length > 40 ? '...' : '') : 'No mapping'}
+        <div className="text-xs text-muted-foreground truncate mt-0.5" data-testid="output-node-mapping">
+          {describeOutputMapping(data.mapping)}
         </div>
       </div>
     </div>

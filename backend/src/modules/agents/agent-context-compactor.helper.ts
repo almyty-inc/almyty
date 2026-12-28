@@ -58,7 +58,7 @@ export interface TakenAction {
 const MAX_TAKEN_ACTIONS = 40;
 
 /** Built-ins that do not change anything outside the run. */
-const NOT_ACTIONS = new Set(['wait', 'ask_user', 'request_approval', 'recall_memory', 'store_memory', 'search_tools', 'get_tool', 'list_tools']);
+const NOT_ACTIONS = new Set(['wait', 'ask_user', 'request_approval', 'recall_memory', 'store_memory', 'forget_memory', 'search_tools', 'get_tool', 'list_tools']);
 
 /**
  * Which calls change something, from the run's tools: a tool marked

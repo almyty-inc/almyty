@@ -34,7 +34,7 @@ export { READ_ONLY_RUNNER_METHODS };
 export const READ_ONLY_BUILT_INS: ReadonlySet<string> = new Set(['wait']);
 
 /** Every built-in a read-only run is refused (agent-builtin-tools.helper.ts, the memory tools). */
-const WRITING_BUILT_INS: ReadonlySet<string> = new Set(['ask_user', 'request_approval', 'store_memory', 'create_agent', 'invoke_agent']);
+const WRITING_BUILT_INS: ReadonlySet<string> = new Set(['ask_user', 'request_approval', 'store_memory', 'forget_memory', 'create_agent', 'invoke_agent']);
 
 type ReadableTool = ClassifiableTool & { description?: string | null; runnerConfig?: { method?: string | null } | null };
 

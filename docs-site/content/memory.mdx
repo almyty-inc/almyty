@@ -39,7 +39,7 @@ On an autonomous assistant, the **Memory** section decides what it remembers and
 
 | Choice | What the assistant reads and writes |
 |---|---|
-| **Each person has their own** | A separate memory for each person it talks to. A visitor of the hosted web chat gets their own too, but it is only written when the assistant's visitor settings allow keeping visitor memory. The website widget, messaging channels (Slack, WhatsApp, email and the rest) and calls over A2A do not identify a person this way, so they get no memory of their own here. A run for nobody in particular (a scheduled check, a call from another agent) has no memory either. |
+| **Each person has their own** | A separate memory for each person it talks to. It is kept in that person's own memory, so what they add on the Memory page reaches every assistant that remembers them; what an assistant saves there is read back by that assistant only, never by another one of theirs. A visitor of the hosted web chat gets their own too, but it is only written when the assistant's visitor settings allow keeping visitor memory. The website widget, messaging channels (Slack, WhatsApp, email and the rest) and calls over A2A do not identify a person this way, so they get no memory of their own here. A run for nobody in particular (a scheduled check, a call from another agent) has no memory either. |
 | **This agent's own** | This assistant's alone; no other assistant reads it. It appears on the assistant's **Memory** tab, visible only to people who can see the assistant. |
 | **Shared by all agents** | The organization's memory, read and written by every assistant that shares it. |
 
@@ -49,7 +49,7 @@ On an autonomous assistant, the **Memory** section decides what it remembers and
 - **Whole conversations**: each exchange is saved as it was said.
 - **Only when asked**: nothing is saved on its own; the assistant saves something only when the person asks it to remember it.
 
-Whatever you choose, the assistant can also save a memory on purpose while it works.
+Whatever you choose, the assistant can also save a memory on purpose while it works, and delete one when someone asks it to forget something.
 
 **Never save.** Write rules, one per line, such as "card numbers, passwords, home addresses". Before anything is saved, the assistant removes what the rules cover. If nothing is left, nothing is saved, and if the check cannot be made, nothing is saved either.
 
@@ -95,6 +95,6 @@ Changing a memory does not overwrite it: the new version is saved and the old on
 
 **Backends and sync.** A per-scope router can point a scope at a different store; only almyty-native (Postgres + pgvector) has bi-temporal history, TTL and hybrid search. Operations a backend does not support fall back to almyty-native or return a clean error. A scope can mirror to a second backend: every write is mirrored best-effort, and a scheduled reconciliation job keeps the two in step (last write wins).
 
-**Agent memory settings on the server.** Every setting is applied by the server on each run. An organization memory account is used with the organization's credential; an agent's own account is used as the run, so its connection's scope applies (a private connection only for an agent private to the same owner, a team one only for that team's agents). The agent saves on purpose with its `store_memory` tool; what a run saves after it ends is a `memory_save` step on the run, with its cost. In an outside account, memories past their keep period are deleted through that service's API about once an hour.
+**Agent memory settings on the server.** Every setting is applied by the server on each run. An organization memory account is used with the organization's credential; an agent's own account is used as the run, so its connection's scope applies (a private connection only for an agent private to the same owner, a team one only for that team's agents). The agent saves on purpose with its `store_memory` tool and deletes with `forget_memory`; what a run saves after it ends is a `memory_save` step on the run, with its cost. In an outside account, memories past their keep period are deleted through that service's API about once an hour; `forget_memory` deletes in almyty's own store only, and says so for an outside account.
 
 **Access from your tools.** The MCP control plane exposes `memory_put`, `memory_search`, `memory_supersede` and more; see [Control almyty via MCP](/control-via-mcp). Memory is also available over REST in the [API reference](/api-reference/authentication).
