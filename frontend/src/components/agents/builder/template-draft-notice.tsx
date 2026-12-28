@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { AlertCircle, CheckCircle2 } from 'lucide-react'
 
 import { asProviderList, useModelCards, useProviderList } from '@/components/model-picker'
-import { agentsApi } from '@/lib/api'
+import { agentTemplatesQuery } from '@/lib/list-queries'
 import { templateNeeds, type TemplateSummary } from '@/lib/template-draft'
 import { pluralized } from '@/lib/utils'
 import type { AgentModels } from '@/types'
@@ -23,13 +23,10 @@ export interface TemplateDraftNoticeProps {
  * Said before the first run, not after it fails.
  */
 export function TemplateDraftNotice({ templateId, models, toolIds }: TemplateDraftNoticeProps) {
-  const templatesQuery = useQuery({
-    queryKey: ['agent-templates'],
-    queryFn: async () => ((await agentsApi.getTemplates()) || []) as TemplateSummary[],
-  })
+  const templatesQuery = useQuery(agentTemplatesQuery)
   const providersQuery = useProviderList()
   const cardsQuery = useModelCards()
-  const template = (templatesQuery.data ?? []).find((t) => t.id === templateId)
+  const template = ((templatesQuery.data ?? []) as TemplateSummary[]).find((t) => t.id === templateId)
   if (!template || !template.needs?.length || !providersQuery.data || !cardsQuery.data) return null
 
   const lines = templateNeeds(template, {

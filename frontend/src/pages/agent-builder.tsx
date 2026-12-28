@@ -26,6 +26,7 @@ import { asProviderList, useModelCards, useProviderList } from '@/components/mod
 import { starterDefault } from '@/lib/starter-model'
 
 import { agentsApi, toolsApi } from '@/lib/api'
+import { agentTemplatesQuery } from '@/lib/list-queries'
 import { captureEvent } from '@/lib/analytics'
 import { useOrganizationStore } from '@/store/organization'
 import { useNotifications } from '@/store/app'
@@ -173,11 +174,7 @@ export function AgentBuilderPage() {
 
   // Fetch templates for template-based creation
   const { data: templatesData } = useQuery({
-    queryKey: ['agent-templates'],
-    queryFn: async () => {
-      const d = await agentsApi.getTemplates()
-      return d || []
-    },
+    ...agentTemplatesQuery,
     enabled: !!templateId && !isEditing,
   })
 

@@ -7,6 +7,7 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { DETAIL_TITLE_CLASSES } from '@/components/layout/page-header'
 import { asProviderList, useModelCards, useProviderList } from '@/components/model-picker'
 import { agentsApi } from '@/lib/api'
+import { agentTemplatesQuery } from '@/lib/list-queries'
 import { captureEvent } from '@/lib/analytics'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { parseTemplateSettings, readTemplateId, readTemplateSettings } from '@/lib/template-start'
@@ -32,10 +33,7 @@ export function StartFromTemplatePage() {
   const navigate = useNavigate()
   const providersQuery = useProviderList()
   const cardsQuery = useModelCards()
-  const templatesQuery = useQuery({
-    queryKey: ['agent-templates'],
-    queryFn: async () => ((await agentsApi.getTemplates()) || []) as TemplateSummary[],
-  })
+  const templatesQuery = useQuery(agentTemplatesQuery)
   const started = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -48,7 +46,7 @@ export function StartFromTemplatePage() {
       return
     }
     if (templatesQuery.isLoading || providersQuery.isLoading || cardsQuery.isLoading) return
-    const template = (templatesQuery.data ?? []).find((t) => t.id === templateId)
+    const template = ((templatesQuery.data ?? []) as TemplateSummary[]).find((t) => t.id === templateId)
     if (!template && !templatesQuery.isError) {
       started.current = true
       navigate(UNKNOWN_TEMPLATE_PATH, { replace: true })
