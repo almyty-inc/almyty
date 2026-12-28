@@ -239,8 +239,9 @@ describe('Hosted chat: try page extras', () => {
       expect(screen.queryByRole('region', { name: 'Before: recorded test run' })).not.toBeInTheDocument()
     })
 
-    it('"Start from this template" fetches a fresh token of the visitor\'s settings and opens sign-up with it', async () => {
+    it('"Keep my changes" fetches a fresh token of the visitor\'s settings and opens sign-up with it', async () => {
       await openIt()
+      expect(TEMPLATE_START_LABEL).toBe('Keep my changes')
       const button = await screen.findByRole('button', { name: `${TEMPLATE_START_LABEL} →` })
       vi.mocked(hostedChatApi.handoff).mockResolvedValue(handoff('https://app.example/auth/register?template=ask-me-first&handoff=tok-2', 'tok-2'))
       fireEvent.click(button)
