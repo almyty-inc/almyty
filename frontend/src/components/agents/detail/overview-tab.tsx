@@ -276,14 +276,14 @@ export function OverviewTab({
       settled = invokeAndSettle(agent.id, input, {
         // The run page says "Started from: Try it".
         source: 'try_it',
-        ...(files.length ? { attachments: files } : {}),
         // Listed, and counted in the header, from the moment it starts.
         onStarted: () => {
-          // Sent: the files go with this run, not the next message.
-          if (files.length) attachments.clear()
           queryClient.invalidateQueries({ queryKey: ['agent-runs', agent.id] })
           queryClient.invalidateQueries({ queryKey: ['agent', agent.id] })
+          // Sent: the files go with this run, not the next message.
+          if (files.length) attachments.clear()
         },
+        ...(files.length ? { attachments: files } : {}),
       })
     }
     settled

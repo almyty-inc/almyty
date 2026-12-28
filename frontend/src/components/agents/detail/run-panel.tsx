@@ -81,14 +81,14 @@ export function RunPanel({ agent, onClose }: RunPanelProps) {
       return invokeAndSettle(agent.id, input, {
         // The run page says "Started from: Dashboard" (the header's Run button).
         source: 'manual',
-        ...(files.length ? { attachments: files } : {}),
         // Listed, and counted in the header, from the moment it starts.
         onStarted: () => {
-          // Sent with this run: a second run needs them attached again.
-          if (files.length) attachments.clear()
           queryClient.invalidateQueries({ queryKey: ['agent-runs', agent.id] })
           queryClient.invalidateQueries({ queryKey: ['agent', agent.id] })
+          // Sent with this run: a second run needs them attached again.
+          if (files.length) attachments.clear()
         },
+        ...(files.length ? { attachments: files } : {}),
       })
     },
     // A run that finishes is not a run that worked. The endpoint answers
