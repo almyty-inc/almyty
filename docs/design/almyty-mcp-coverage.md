@@ -262,7 +262,7 @@ Status: **tool** = a dedicated MCP tool; **operation** = `search_operations` / `
 | agent-channels | `GET /agents/:agentId/channels/:channelId/platforms` (AgentChannelsController.platforms) | `channels.list_platforms` (read) | operation |
 | agent-channels | `GET /agents/:agentId/channels/:channelId/capabilities` (AgentChannelsController.capabilities) | `channels.get_capabilities` (read) | operation |
 | agent-channels | `POST /agents/:agentId/channels/:channelId/builds` (AgentChannelsController.requestBuild) | `build_channel` | tool |
-| agent-channels | `GET /agents/:agentId/channels/:channelId/builds` (AgentChannelsController.listBuilds) | `list_builds` | tool |
+| agent-channels | `GET /agents/:agentId/channels/:channelId/builds` (AgentChannelsController.listBuilds) | `list_builds`, `wait_for_build` | tool |
 | agent-channels | `GET /agents/:agentId/channels/:channelId/builds/:buildId/download` (AgentChannelsController.download) | `channels.get_build_download_link` (read) | operation |
 | agent-channels | `GET /agents/:agentId/channels/:channelId/builds/:buildId/artifact` (AgentChannelsController.artifact) |  | excluded |
 | agent-constraints | `GET /agents/:agentId/constraints` (AgentConstraintsController.list) | `agents.list_constraints` (read) | operation |

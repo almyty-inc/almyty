@@ -263,6 +263,10 @@ export class AppBuildProcessor implements OnApplicationBootstrap, OnModuleDestro
 
     const workDir = join(tmpdir(), `almyty-build-${randomBytes(8).toString('hex')}`);
     let log = '';
+    // The identifier electron-builder wrote into the app's Info.plist,
+    // so an unsigned macOS app is ad-hoc signed under it even when the
+    // channel never set one (the packager falls back to a default).
+    let packagedBundleId: string | undefined;
 
     try {
       await this.builds.markRunning(build);
@@ -336,6 +340,7 @@ export class AppBuildProcessor implements OnApplicationBootstrap, OnModuleDestro
           await this.builds.fail(build, packaged.error!, log);
           return;
         }
+        packagedBundleId = packaged.appId;
       }
 
       const artifact = await fs.readFile(outfile);
@@ -355,6 +360,7 @@ export class AppBuildProcessor implements OnApplicationBootstrap, OnModuleDestro
         artifactPath: outfile,
         workDir,
         runner: this.toolchain,
+        bundleId: packagedBundleId,
       });
 
       // The tool's own output goes in the log, which stays server side
@@ -362,9 +368,10 @@ export class AppBuildProcessor implements OnApplicationBootstrap, OnModuleDestro
       if (signing.log) log = `${log}\n${signing.log}`.trim();
       if (signing.error) log = `${log}\n${signing.error}`.trim();
 
-      // Re-read after signing: the tools rewrite the file in place, so
-      // the bytes read before this are the unsigned ones.
-      const finished = signing.signed ? await fs.readFile(outfile) : artifact;
+      // Re-read after signing: the tools rewrite the file in place, and
+      // an unsigned macOS app is ad-hoc signed too, so the bytes read
+      // before this may be the ones without a complete signature.
+      const finished = await fs.readFile(outfile);
 
       await this.builds.succeed(build, finished, {
         signed: signing.signed,
@@ -403,7 +410,7 @@ export class AppBuildProcessor implements OnApplicationBootstrap, OnModuleDestro
     workDir: string,
     outfile: string,
     options: { bundleId?: string; customDomain?: string } = {},
-  ): Promise<{ ok: boolean; log: string; error?: string }> {
+  ): Promise<{ ok: boolean; log: string; error?: string; appId?: string }> {
     const bundleId = options.bundleId ?? '';
     const version = build.version ?? '';
     // Both reach electron-builder's command line and the signer's; checked
@@ -490,15 +497,16 @@ export class AppBuildProcessor implements OnApplicationBootstrap, OnModuleDestro
       this.files ? async (fileId) => (await this.files!.download(fileId, channel.organizationId)).buffer : null,
     );
 
+    // The identifier the operator set on this channel, because it is
+    // theirs and has to match what they registered with Apple or
+    // Microsoft. Only fall back when they have not set one.
+    const appId = bundleId || this.bundleIdFor(slug);
     const args = electronBuilderArgs({
       platformId: build.platform,
       projectDir,
       outputDir,
       productName: branding.appName,
-      // The identifier the operator set on this channel, because
-      // it is theirs and has to match what they registered with Apple
-      // or Microsoft. Only fall back when they have not set one.
-      appId: bundleId || this.bundleIdFor(slug),
+      appId,
       version: version || '1.0.0',
       executableName: safeExecutableName(slug),
       electronVersion,
@@ -532,7 +540,7 @@ export class AppBuildProcessor implements OnApplicationBootstrap, OnModuleDestro
     }
 
     await fs.rename(produced, outfile);
-    return { ok: true, log: result.output };
+    return { ok: true, log: result.output, appId };
   }
 
   /** The one packaged file, ignoring the working files beside it. */

@@ -74,6 +74,15 @@ describe('FormPage', () => {
     expect(buttons.filter((b) => b.getAttribute('type') === 'submit')).toHaveLength(1)
   })
 
+  it('the sticky footer is opaque, so nothing shows through it that it would then take the click of', () => {
+    // Second Look 2: a channel's Download button showed through the
+    // translucent footer, and the click landed on Save/Cancel.
+    renderWithDataRouter()
+    const classes = screen.getByTestId('form-page-footer').className.split(/\s+/)
+    expect(classes).toContain('bg-background')
+    expect(classes.some((c) => /bg-background\/\d+/.test(c) || c.startsWith('backdrop-blur'))).toBe(false)
+  })
+
   it('focuses the first invalid field after a failed submit', async () => {
     renderWithDataRouter()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'bad' } })
