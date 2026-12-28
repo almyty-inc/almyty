@@ -18,6 +18,8 @@ import { getApiErrorMessage } from '@/lib/api-error'
 import { readSignupAttribution } from '@/lib/signup-attribution'
 import { loginReturnTo } from '@/lib/return-to'
 import {
+  handoffFromStartPath,
+  readHandoff,
   readTemplateId,
   readTemplateSettings,
   settingsFromStartPath,
@@ -61,20 +63,29 @@ export function RegisterPage() {
   // returnTo from the sign-in page). After sign-in the person lands on
   // their own draft of it; an invite takes precedence.
   const templateId = inviteToken ? null : readTemplateId(searchParams.get('template')) ?? templateFromStartPath(linkReturnTo)
-  // What the visitor changed on the try page (?settings=travelMinutes:60).
+  // What the visitor changed on the try page (?settings=travelMinutes:60),
+  // or the try page's sealed token of it (?handoff=<token>). The token goes
+  // to the server with the form, which keeps only the settings it carries,
+  // so the confirmation email's new tab knows them too.
   const templateSettings = templateId
     ? readTemplateSettings(searchParams.get('settings')) ?? settingsFromStartPath(linkReturnTo)
     : null
+  const templateHandoff = templateId ? readHandoff(searchParams.get('handoff')) ?? handoffFromStartPath(linkReturnTo) : null
   // Where the sign-up came from (utm_* / cta / template on the link).
   // Read from this page's URL and sent with the form, never stored.
   const attribution = React.useMemo(() => {
     const fromLink = readSignupAttribution(searchParams, typeof document === 'undefined' ? undefined : document.referrer)
     if (!templateId) return fromLink
-    return { ...fromLink, template: templateId, ...(templateSettings ? { template_settings: templateSettings } : {}) }
-  }, [searchParams, templateId, templateSettings])
+    return {
+      ...fromLink,
+      template: templateId,
+      ...(templateSettings ? { template_settings: templateSettings } : {}),
+      ...(templateHandoff ? { template_handoff: templateHandoff } : {}),
+    }
+  }, [searchParams, templateId, templateSettings, templateHandoff])
   const returnTo = inviteToken
     ? `/invite/accept?token=${encodeURIComponent(inviteToken)}`
-    : linkReturnTo ?? (templateId ? templateStartPath(templateId, templateSettings) : null)
+    : linkReturnTo ?? (templateId ? templateStartPath(templateId, templateSettings, templateHandoff) : null)
   const signInTo = returnTo ? `/auth/login?returnTo=${encodeURIComponent(returnTo)}` : '/auth/login'
 
   // Referral attribution for ?ref= links: ask the backend to set the

@@ -89,7 +89,7 @@ export function LoginPage() {
   const linkTemplate = readTemplateId(query.get('template'))
   const returnTo =
     loginReturnTo(query.get('returnTo'), import.meta.env.ALMYTY_API_BASE_URL || '') ??
-    (linkTemplate ? templateStartPath(linkTemplate, query.get('settings')) : null)
+    (linkTemplate ? templateStartPath(linkTemplate, query.get('settings'), query.get('handoff')) : null)
 
   const onSubmit = async (data: LoginFormData) => {
     setLoginError(null)
