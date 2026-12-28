@@ -20,10 +20,10 @@ import {
 import type { Page } from '@playwright/test'
 
 /**
- * Open the agent's run that ran in work mode `label` (its "Cost by role"
- * table is headed with the mode) and wait for it to say completed;
+ * Open the agent's run that ran in work mode `label` (the run's header
+ * says "Work mode" among its facts) and wait for it to say completed;
  * returns the run's text. A mode that runs helpers as runs of their own
- * (the explorers) lists those too, each headed "Single".
+ * (the explorers) lists those too, each in work mode "Single".
  */
 async function runInMode(page: Page, agentId: string, label: string): Promise<string> {
   const rows = page.getByRole('row', { name: /^Open the run of/ })
@@ -37,9 +37,8 @@ async function runInMode(page: Page, agentId: string, label: string): Promise<st
     const runs = page.getByRole('tabpanel', { name: 'Runs' })
     await expect(runs.getByRole('heading', { name: 'Steps' })).toBeVisible({ timeout: 60_000 })
     const text = (await runs.innerText()).replace(/\s+/g, ' ')
-    // The Purpose and Model columns are hidden when every row's value is
-    // empty, so the header after "Role" may be Purpose, Model or Calls.
-    const mode = text.match(/Cost by role\s*(.+?) Role (?:Purpose|Model|Calls)/)?.[1] ?? '?'
+    // The facts read "Work mode <mode> Steps <n> Cost ...".
+    const mode = text.match(/Work mode (.+?) Steps \d/)?.[1] ?? '?'
     seen.push(mode)
     if (mode === label) {
       // Status labels are sentence case ("Completed").

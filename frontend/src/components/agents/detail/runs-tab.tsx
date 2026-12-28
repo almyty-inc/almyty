@@ -44,6 +44,8 @@ import { DeleteRunButton } from './delete-run-button'
 import { useCanManageAgent } from '@/hooks/use-organization-role'
 import { RouteTraceTimeline } from './route-trace-timeline'
 import { RoleCostTable, SpecialistLine, StepRoleLine, hasStepSummary, stepSummary, teammateToolLabels } from './run-roles'
+import { STRATEGY_LABELS } from '@/components/agents/builder/agent-models'
+import type { AutonomousStrategyKey } from '@/types/agent-models'
 import { DeliveryNote } from './schedule-card'
 import { executionModels } from './routing-attribution'
 import { STEP_NAMES, stepNameOf } from '../step-values'
@@ -122,6 +124,17 @@ export function runRouted(run: Pick<AgentRun, 'steps'>): boolean {
   return (run.steps ?? []).some((s) => !!(s.output as any)?.routing)
 }
 
+/**
+ * The work mode the run ran in (`run.metadata.strategy`), as a fact in the
+ * opened run's header. It was shown only beside "Cost by role", which now
+ * sits closed under the steps; the mode belongs with the run's other facts.
+ * Nothing for a run that does not record one.
+ */
+export function workModeFact(run: Pick<AgentRun, 'metadata'>): Array<[label: string, value: string]> {
+  const strategy = run.metadata?.strategy as AutonomousStrategyKey | undefined
+  if (!strategy || typeof strategy !== 'string') return []
+  return [['Work mode', STRATEGY_LABELS[strategy] ?? strategy]]
+}
 /** The statuses of the step that carries the main role's answer call, and its cost. */
 const ANSWER_STEP_STATUSES = new Set(['drafted', 'completed'])
 
@@ -585,6 +598,7 @@ function OpenedRun({
           </>
         }
         facts={[
+          ...workModeFact(run),
           ['Steps', String(runStepCount(run)), runTurnsTitle(run)],
           ['Cost', formatCosts(run.costs, run.totalCost), costsTitle(run.costs, run.totalCost)],
           ['Tokens', run.totalTokens > 0 ? run.totalTokens.toLocaleString() : '--'],
