@@ -23,6 +23,9 @@ import {
   renderAgentTemplate,
   sanitizeTemplateSettings,
 } from '../agent-templates';
+import { ToolsService } from '../../tools/tools.service';
+import { sealHandoff } from '../../gateways/channels/template-handoff';
+import { snapshotEnv } from '../../../test/env';
 
 /**
  * A "Build this" link on the website (`/auth/register?template=<id>`) ends
@@ -64,6 +67,11 @@ function setup(existing: any = null) {
   return { rows, agentRepo, queries };
 }
 
+let toolsCreated: any[] = [];
+beforeEach(() => {
+  toolsCreated = [];
+});
+
 async function serviceWith(agentRepo: any): Promise<AgentsService> {
   const module = await Test.createTestingModule({
     providers: [
@@ -83,6 +91,16 @@ async function serviceWith(agentRepo: any): Promise<AgentsService> {
         },
       },
       { provide: AgentChannelsService, useValue: { removeAllOf: jest.fn() } },
+      // The tools a template ships (ask-me-first's time check) are made through ToolsService.
+      {
+        provide: ToolsService,
+        useValue: {
+          createTool: jest.fn(async (dto: any) => {
+            toolsCreated.push(dto);
+            return { id: `tool-${toolsCreated.length}`, ...dto };
+          }),
+        },
+      },
     ],
   }).compile();
   return module.get(AgentsService);
@@ -122,7 +140,7 @@ describe('the launch examples in the template catalog', () => {
 });
 
 describe('AgentsService.createFromTemplate', () => {
-  it('makes a private draft of the example for the caller, with the template id in metadata and no tools', async () => {
+  it('makes a private draft of the example for the caller, with the template id in metadata and only the tool it ships', async () => {
     const { agentRepo } = setup();
     const service = await serviceWith(agentRepo);
     const { agent, created } = await service.createFromTemplate('ask-me-first', 'org-1', 'user-1');
@@ -135,13 +153,25 @@ describe('AgentsService.createFromTemplate', () => {
       status: AgentStatus.DRAFT,
       personality: t.personality,
       instructions: t.instructions,
-      toolIds: [],
+      // Its time check: code the catalog ships, made as a JavaScript tool in this org.
+      toolIds: ['tool-1'],
       memoryConfig: null,
       visibility: 'private',
       createdBy: 'user-1',
       organizationId: 'org-1',
     });
+    expect(toolsCreated).toEqual([
+      expect.objectContaining({ name: 'check_arrival_time', executionMethod: 'custom', code: t.tools![0].code, metadata: { template: 'ask-me-first' } }),
+    ]);
     expect(agent.metadata).toEqual({ [AGENT_TEMPLATE_METADATA_KEY]: 'ask-me-first' });
+  });
+
+  it('a template without tools makes none', async () => {
+    const { agentRepo } = setup();
+    const service = await serviceWith(agentRepo);
+    const { agent } = await service.createFromTemplate('get-another-opinion', 'org-1', 'user-1');
+    expect(agent.toolIds).toEqual([]);
+    expect(toolsCreated).toEqual([]);
   });
 
   it('starts on the models the caller chose among their own connections', async () => {
@@ -203,6 +233,24 @@ describe('a change the visitor made before signing up', () => {
     const { agent } = await service.createFromTemplate('ask-me-first', 'org-1', 'user-1', { settings: { travelMinutes: 60 } });
     expect(agent.instructions).toContain('travel time from landing to the first meeting is 60 minutes');
     expect(agent.instructions).not.toContain('{{');
+  });
+
+  it('a try page handoff token carries the change the same way; a bad one is ignored', async () => {
+    const restore = snapshotEnv('JWT_SECRET');
+    process.env.JWT_SECRET = 'from-template-test-secret';
+    try {
+      const { agentRepo } = setup();
+      const service = await serviceWith(agentRepo);
+      const handoff = sealHandoff({ templateId: 'ask-me-first', settings: { travelMinutes: 60 } });
+      const { agent } = await service.createFromTemplate('ask-me-first', 'org-1', 'user-1', { handoff });
+      expect(agent.instructions).toContain('travel time from landing to the first meeting is 60 minutes');
+
+      const other = setup();
+      const plain = await (await serviceWith(other.agentRepo)).createFromTemplate('ask-me-first', 'org-1', 'user-1', { handoff: 'forged-token-forged-token-forged-token-0123456789' });
+      expect(plain.agent.instructions).toContain('is 30 minutes');
+    } finally {
+      restore();
+    }
   });
 });
 

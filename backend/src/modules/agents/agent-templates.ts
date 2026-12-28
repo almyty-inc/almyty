@@ -1,4 +1,5 @@
 import { AgentPipeline } from '../../entities/agent.entity';
+import { askMeFirstTemplate } from './ask-me-first.template';
 
 /** Something a draft made from a template needs before it can run as shown. */
 export interface AgentTemplateNeed {
@@ -28,6 +29,16 @@ export interface AgentTemplate {
    */
   settings?: AgentTemplateSetting[];
   pipeline: AgentPipeline;
+  /**
+   * JavaScript tools the template brings (ask-me-first: its time check),
+   * made in the caller's organization with the draft. Code the template
+   * ships, never anything a link carries.
+   */
+  tools?: AgentTemplateTool[];
+  /** The line a web chat of this agent opens with. */
+  greeting?: string;
+  /** Example messages to start with. */
+  suggestedPrompts?: string[];
 }
 
 export interface AgentTemplateSetting {
@@ -36,6 +47,18 @@ export interface AgentTemplateSetting {
   default: number;
   min: number;
   max: number;
+  /** Shown after the number ("minutes"). */
+  unit?: string;
+}
+
+/** A JavaScript tool a template brings, made in the organization with the draft. */
+export interface AgentTemplateTool {
+  name: string;
+  description: string;
+  /** The body of an async function with `params` bound (JavaScript tool sandbox). */
+  code: string;
+  /** JSON Schema of its arguments. */
+  parameters: Record<string, any>;
 }
 
 /**
@@ -135,37 +158,13 @@ function rawTemplates(): AgentTemplate[] {
 /**
  * The three examples the website's "Build this" buttons link to
  * (`/auth/register?template=<id>`). Their ids are part of that link: keep
- * them stable. Each is an autonomous agent made of words only (a name, a
- * personality, instructions). No tools, connections, keys or memory come
- * with it: whoever builds one connects their own (`needs` says what).
+ * them stable. Each is an autonomous agent made of words (a name, a
+ * personality, instructions) and, for ask-me-first, the code of its own
+ * time check tool. No connections, keys or memory come with it: whoever
+ * builds one connects their own (`needs` says what).
  */
 const LAUNCH_TEMPLATES: AgentTemplate[] = [
-  {
-    id: 'ask-me-first',
-    name: 'Ask me first',
-    description: 'Spots a clash between a flight and a meeting, suggests one fix, and waits for your OK before anything changes.',
-    category: 'example',
-    mode: 'autonomous',
-    launchExample: true,
-    personality: 'Friendly, calm and short. Lead with the news, then one clear question. No filler.',
-    instructions: [
-      'You look after one person\'s day. They paste in their plans: flights, meetings, and where each one is.',
-      '',
-      'My rule: travel time from landing to the first meeting is {{travelMinutes}} minutes. (Change this number to your own.)',
-      '',
-      'Check every meeting against the travel before it. When the gap is shorter than the rule, say what clashes in one sentence, for example: "Your flight lands at 09:20 and the meeting starts at 10:00; with 60 minutes to get there you would be 20 minutes late." Then offer one concrete fix and ask: "Shall I ...?"',
-      '',
-      'When everything fits, say so in one line. Do not invent a problem.',
-      '',
-      'You cannot see or change a real calendar, and you cannot send anything. Never say you moved a meeting or wrote to someone: you suggest, and you ask.',
-    ].join('\n'),
-    needs: [{ kind: 'model', label: 'A model' }],
-    // The rule a visitor can change on the try page before signing up; the
-    // link carries it (`settings=travelMinutes:60`) into their draft.
-    settings: [{ key: 'travelMinutes', label: 'Travel time from landing to the first meeting, in minutes', default: 30, min: 0, max: 600 }],
-    typicalRun: { modelCalls: 1, inputTokens: 2_000, outputTokens: 300 },
-    pipeline: { nodes: [], edges: [] },
-  },
+  askMeFirstTemplate(),
   {
     id: 'get-another-opinion',
     name: 'Get another opinion',

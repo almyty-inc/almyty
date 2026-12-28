@@ -79,6 +79,15 @@ export class EndUser {
   @Column({ type: 'timestamptz', nullable: true })
   lastSeenAt: Date | null;
 
+  /**
+   * What this visitor set for themselves on a web chat that offers
+   * settings (gateways/channels/web-chat-extras.ts): key to number. Read
+   * only through visitorSettingValues, which drops what the channel no
+   * longer offers or allows.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  settings: Record<string, number> | null;
+
   @CreateDateColumn()
   createdAt: Date;
 
