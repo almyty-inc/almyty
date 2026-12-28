@@ -27,7 +27,7 @@ import {
   webChatUrl,
   type AgentChannel,
 } from '@/lib/agent-channels'
-import { ChannelIcon, CHANNEL_STATUS } from './channel-meta'
+import { ChannelIcon, channelStatusLook } from './channel-meta'
 import { channelKeys } from './channel-page-loader'
 import { useCanManageAgent } from '@/hooks/use-organization-role'
 
@@ -115,7 +115,7 @@ export function ChannelsTab({ agentId, agentName, agentOwnerId, viewerCanManage 
             </span>
           )
         }
-        const status = CHANNEL_STATUS[row.original.status] ?? CHANNEL_STATUS.draft
+        const status = channelStatusLook(row.original)
         return <Badge variant={status.variant}>{status.label}</Badge>
       },
     },

@@ -7,20 +7,25 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Optional,
   Request,
   Res,
   UseGuards,
   ValidationPipe,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Response } from 'express';
+import { In, Repository } from 'typeorm';
 
+import { AgentFile } from '../../entities/file.entity';
 import { AgentsService } from './agents.service';
 import { AgentExecutionEngine, StreamEvent } from './agent-execution.engine';
 import { AgentRuntimeService } from './agent-runtime.service';
 import { AgentNotActive, agentIsTryable, runsOnAutonomousRuntime } from './agent-invocation';
 import { InvokeAgentDto, autonomousInputProblem } from './dto/invoke-agent.dto';
+import { inputWithAttachmentLines, invokeAttachments } from './invoke-attachments';
 import { callbackUrlOf } from './run-callback.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -44,6 +49,9 @@ export class AgentExecutionController {
     private readonly agentsService: AgentsService,
     private readonly executionEngine: AgentExecutionEngine,
     private readonly runtimeService: AgentRuntimeService,
+    // @Optional() so the harnesses that build this controller with three
+    // arguments keep working; without it an invoke with attachments is refused.
+    @Optional() @InjectRepository(AgentFile) private readonly files?: Repository<AgentFile>,
   ) {}
 
   @Post(':id/invoke')
@@ -101,13 +109,25 @@ export class AgentExecutionController {
           throw new HttpException({ success: false, message: problem, error: 'INVALID_INPUT' }, HttpStatus.BAD_REQUEST);
         }
         const source = typeof invokeDto.metadata?.source === 'string' ? invokeDto.metadata.source.slice(0, 64) : 'api';
+        // Files attached in Try it or the Run dialog, checked before anything starts.
+        const sent = await invokeAttachments(this.files, { organizationId, userId, agentId: id }, invokeDto.attachments);
         const run = await this.runtimeService.startRun(
           id,
           organizationId,
           userId,
-          invokeDto.input,
-          { principal, metadata: { source }, ...(callbackUrl ? { callbackUrl } : {}) },
+          inputWithAttachmentLines(invokeDto.input, sent.lines),
+          {
+            principal,
+            metadata: { source },
+            ...(callbackUrl ? { callbackUrl } : {}),
+            ...(sent.parts.length ? { attachments: sent.parts } : {}),
+          },
         );
+        // Filed under the run and its conversation, as a channel's files are:
+        // that is what retention and run deletion find them by.
+        if (sent.fileIds.length && this.files) {
+          await this.files.update({ id: In(sent.fileIds), organizationId }, { runId: run.id, ...(run.conversationId ? { conversationId: run.conversationId } : {}) });
+        }
         return {
           success: true,
           data: run,
@@ -115,12 +135,15 @@ export class AgentExecutionController {
         };
       }
 
+      // A workflow takes its files as `input.attachments` (attached-files.ts),
+      // checked the same way first.
+      const files = await invokeAttachments(this.files, { organizationId, userId, agentId: id }, invokeDto.attachments);
       const execution = await this.executionEngine.execute(
         agent,
         organizationId,
         userId,
         {
-          input: invokeDto.input,
+          input: files.parts.length ? { ...(invokeDto.input ?? {}), attachments: files.parts } : invokeDto.input,
           variables: invokeDto.variables,
           metadata: invokeDto.metadata,
           ...(callbackUrl ? { callbackUrl } : {}),

@@ -58,16 +58,14 @@ Set CPU, memory, ephemeral-storage, wall-clock, output-size, and concurrency lim
 
 ## Readiness and rollout
 
-`GET /agents/:agentId/channels/:channelId/capabilities` should report the worker fleet's capability, not the API pod's local binaries. Publish a short-lived readiness record from each worker containing its image digest, platforms, compiler versions, signing tools, and last heartbeat; the API aggregates healthy workers by target and platform.
+`GET /agents/:agentId/channels/:channelId/capabilities` reports the worker fleet's capability, not the API pod's local binaries. Each worker publishes a readiness record every 30 seconds (`build-worker-heartbeat.ts`): per target, whether it can build and, if not, why; per signing kind, whether the tool is there; its host name, the time, and its image when `APP_BUILDER_IMAGE` is set. The records live in one Redis hash (`almyty:app-build:workers`, a field per worker). The API trusts records younger than 90 seconds: a target is buildable when one fresh worker can build it, and with no fresh worker Build stays off with "no build machine is running". A worker removes its record on shutdown.
 
 Roll out in four steps:
 
-1. Build the dedicated image and run the existing queue processor in a separate deployment. Remove build binaries and the processor from the API deployment.
-2. Add worker heartbeats and make the capabilities endpoint read them. Keep the UI refusal when no compatible worker is healthy.
+1. Build the dedicated image and run the existing queue processor in a separate deployment. Remove build binaries and the processor from the API deployment. (Done: `almyty/app-builder`.)
+2. Add worker heartbeats and make the capabilities endpoint read them. Keep the UI refusal when no compatible worker is healthy. (Done.)
 3. Add per-target resource classes and autoscale from queue depth and oldest-job age.
 4. Introduce an optional Kubernetes Job launcher using the same image and build contract for high-isolation tenants or signing workloads.
-
-The staging warning that Bun is absent is useful evidence: the UI is correctly refusing a build, but installing Bun into the API pod is not the production fix. Deploying a compatible builder worker is.
 
 ## Both modes are supported
 
@@ -75,12 +73,34 @@ The code supports running builds in the API pod or on a dedicated worker, chosen
 
 | `APP_BUILD_MODE` | Who builds | Toolchain it needs | Use |
 |---|---|---|---|
-| `in-api` (default) | the API pod | bun and rcodesign, already in the API image | single deployments, dev, staging |
-| `worker` | the dedicated worker | the full set in `backend/Dockerfile.builder` | the worker deployment in production |
+| `in-api` (default) | the API pod | bun and rcodesign, already in the API image | single deployments, local development |
+| `worker` | the dedicated worker | the full set in `backend/Dockerfile.builder` | the worker deployment |
 | `off` | nobody in this process | none | the API pods once a worker exists, so they do not grab jobs they cannot fully run |
 
-In the default `in-api` mode a terminal app and macOS signing build in the API pod; a Windows-signing or desktop build reports a clear "not available on this deployment". That is enough for small self-hosters and for staging.
+In the default `in-api` mode a terminal app and macOS signing build in the API pod. The API image is Alpine (musl), and electron-builder's helpers need glibc, so a desktop build there is refused before it is queued: the page says desktop apps can't be built on this deployment, and the server log says why (musl host, no desktop shell, no electron-builder).
 
-For the full toolchain, deploy `backend/Dockerfile.builder` (glibc base with bun, rcodesign, osslsigncode, and electron-builder) with `APP_BUILD_MODE=worker`, and set `APP_BUILD_MODE=off` on the API pods. The worker consumes the same build queue; the API keeps validation, authorization, queueing, status, and downloads. When builds run on the worker, the capabilities endpoint reports the worker toolchain rather than probing the API pod, so the UI does not wrongly claim a target cannot be built.
+For the full toolchain, deploy `backend/Dockerfile.builder` with `APP_BUILD_MODE=worker` and set `APP_BUILD_MODE=off` on the API pods. The worker consumes the same build queue; the API keeps validation, authorization, queueing, status, and downloads.
 
-The worker image (`almyty/builder`) is built and deployed through the managed deployment pipeline.
+## The worker image
+
+`almyty/app-builder`, built from `backend/Dockerfile.builder` by `build-publish.yml` (moving `dev`/`staging`/`prod` tags) and `release.yml` (semver tags), the same tags as `almyty/api`. The build context is `backend/`, with the terminal client and the desktop shell passed as named build contexts so the image carries both from the same commit:
+
+```bash
+docker build -f backend/Dockerfile.builder \
+  --build-context chat-client-src=packages/chat-cli \
+  --build-context desktop-shell-src=packages/desktop-shell \
+  -t almyty/app-builder:local backend
+```
+
+It runs as uid 1001 on a read-only root filesystem; `/tmp` must be a writable volume (it is `HOME`, the build scratch space, and where electron-builder caches the Electron release and its helpers between builds). Desktop builds download the pinned Electron release and electron-builder's helpers (7-Zip, AppImage and NSIS tools) from GitHub on first use, so the worker needs outbound HTTPS.
+
+The worker is the full backend process with `APP_BUILD_MODE=worker`, so it also consumes the other queues the API consumes and needs the same database, Redis, storage and encryption configuration. Run it with `DB_MIGRATIONS_RUN=false`; the API runs migrations.
+
+What builds from Linux (verified on the arm64 image, 2026-12-28; production nodes are amd64):
+
+| Target | Result |
+|---|---|
+| macOS, Apple silicon and Intel | zipped `.app` (about 115 MB), electron-builder skips signing off a Mac and the build then ad-hoc signs or signs with the customer's identity through rcodesign |
+| Linux x64 and arm64 | `.AppImage` (about 125 MB) |
+| Windows x64 | NSIS installer `.exe`. `makensis` is an x86-64 Linux binary, so this needs an amd64 worker; it fails on an arm64 one |
+| macOS `.dmg` | not built: needs Apple's tools |

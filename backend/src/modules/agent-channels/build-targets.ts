@@ -217,7 +217,10 @@ export function canBuildHere(
 /** Credential a platform needs before we can sign for the customer. */
 export interface SigningRequirement {
   kind: SigningKind;
-  /** What the operator has to provide, in their words. */
+  /**
+   * What the operator has to provide, in their words: lowercase phrases
+   * that read inside a sentence ("To sign it, add ... to your credentials").
+   */
   needs: string[];
   note: string;
 }
@@ -226,14 +229,14 @@ export const SIGNING_REQUIREMENTS: Record<SigningKind, SigningRequirement | null
   none: null,
   authenticode: {
     kind: 'authenticode',
-    needs: ['A code-signing certificate (.pfx) and its password'],
+    needs: ['a code-signing certificate (.pfx) and its password'],
     note: 'Stored in your credential vault, encrypted at rest, and used only inside the build.',
   },
   apple: {
     kind: 'apple',
     needs: [
-      'A Developer ID Application certificate (.p12) and its password',
-      'An App Store Connect API key, for notarisation',
+      'a Developer ID Application certificate (.p12) with its password',
+      'an App Store Connect API key for notarisation',
     ],
     // Both steps run on Linux via rcodesign, so uploading these is
     // enough regardless of what the build host is.

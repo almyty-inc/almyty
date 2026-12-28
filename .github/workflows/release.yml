@@ -61,6 +61,20 @@ jobs:
             runner: ubuntu-24.04-arm
             context: ./frontend
             file: ./frontend/Dockerfile
+          # The app-build worker: the api's code plus the build toolchain,
+          # deployed with APP_BUILD_MODE=worker.
+          - image: app-builder
+            platform: amd64
+            runner: ubuntu-latest
+            context: ./backend
+            file: ./backend/Dockerfile.builder
+            target: worker
+          - image: app-builder
+            platform: arm64
+            runner: ubuntu-24.04-arm
+            context: ./backend
+            file: ./backend/Dockerfile.builder
+            target: worker
             target: production
     runs-on: ${{ matrix.runner }}
     steps:
@@ -81,9 +95,10 @@ jobs:
           file: ${{ matrix.file }}
           target: ${{ matrix.target }}
           # The api image compiles terminal apps from this commit's chat
-          # client (backend/Dockerfile, stage chat-client); other images
-          # have no such stage and get nothing.
-          build-contexts: ${{ matrix.image == 'api' && 'chat-client-src=./packages/chat-cli' || '' }}
+          # client (backend/Dockerfile, stage chat-client); the app-builder
+          # also packages this commit's desktop shell
+          # (backend/Dockerfile.builder); other images get nothing.
+          build-contexts: ${{ matrix.image == 'api' && 'chat-client-src=./packages/chat-cli' || matrix.image == 'app-builder' && 'chat-client-src=./packages/chat-cli,desktop-shell-src=./packages/desktop-shell' || '' }}
           platforms: linux/${{ matrix.platform }}
           provenance: true
           sbom: true
@@ -126,7 +141,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [api, frontend]
+        image: [api, frontend, app-builder]
     steps:
       - name: Resolve version
         id: ver

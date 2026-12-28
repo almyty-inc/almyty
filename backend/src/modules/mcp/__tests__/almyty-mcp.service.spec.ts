@@ -914,8 +914,57 @@ describe('AlmytyMcpService', () => {
       expect(mockAgentChannelsService.list).toHaveBeenCalledWith('org-1', 'agent-1', ME);
       expect(parse(res).total).toBe(1);
       expect(parse(res).channels[0]).toEqual({
-        id: 'channel-1', type: 'slack', status: 'draft', slug: null, gatewayId: null, endpoint: '/channels/channel-1',
+        id: 'channel-1', type: 'slack', status: 'draft', slug: null, gatewayId: null, endpoint: '/channels/channel-1', url: null,
       });
+    });
+
+    // The Second Look test: Claude told the user a production address for a
+    // staging web chat, because no channel tool said where it answers.
+    it('returns the web chat address the channel page shows, and its custom domain', async () => {
+      const web = {
+        id: 'channel-web', name: 'Web chat', type: 'web', status: 'live', slug: 'second-look-chat', gatewayId: 'gw-1', endpoint: '/channels/channel-web',
+        publicUrl: 'https://second-look-chat.staging.almyty.app', customDomainUrl: 'https://chat.northwind.example', configuration: { secret: 'never' },
+      };
+      mockAgentChannelsService.publish.mockResolvedValueOnce(web);
+      mockAgentChannelsService.get.mockResolvedValueOnce({ ...web, effective: {} });
+      const published = parse(await callTool('publish_channel', { agentId: 'agent-1', channelId: 'channel-web' }));
+      expect(published.url).toBe('https://second-look-chat.staging.almyty.app');
+      expect(published.customDomainUrl).toBe('https://chat.northwind.example');
+      expect(published).not.toHaveProperty('configuration');
+      expect(published).not.toHaveProperty('next');
+      const got = parse(await callTool('get_channel', { agentId: 'agent-1', channelId: 'channel-web' }));
+      expect(got.url).toBe('https://second-look-chat.staging.almyty.app');
+    });
+
+    it('a web chat not yet live says to publish it', async () => {
+      mockAgentChannelsService.add.mockResolvedValueOnce({
+        id: 'channel-web', type: 'web', status: 'draft', slug: 'second-look-chat', gatewayId: null, endpoint: '/channels/channel-web', publicUrl: 'https://second-look-chat.staging.almyty.app',
+      });
+      const added = parse(await callTool('add_channel', { agentId: 'agent-1', type: 'web' }));
+      expect(added.url).toBe('https://second-look-chat.staging.almyty.app');
+      expect(added.next).toMatch(/publish_channel/);
+    });
+
+    it('a desktop app channel says how to build and fetch it', async () => {
+      mockAgentChannelsService.add.mockResolvedValueOnce({ id: 'channel-mac', type: 'desktop', status: 'draft', slug: 'second-look', gatewayId: null, endpoint: '/channels/channel-mac', publicUrl: null });
+      const added = parse(await callTool('add_channel', { agentId: 'agent-1', type: 'desktop' }));
+      expect(added.url).toBeNull();
+      expect(added.next).toMatch(/build_channel/);
+      expect(added.next).toMatch(/macos-arm64/);
+      expect(added.next).toMatch(/get_build_download_link/);
+    });
+
+    it('names desktop and terminal apps in the tool list, so a request for a Mac app finds them', async () => {
+      const res = await call('tools/list');
+      const tool = (n: string) => res.result.tools.find((t: any) => t.name === n);
+      expect(tool('add_channel').description).toMatch(/Mac, Windows or Linux app/);
+      expect(tool('add_channel').inputSchema.properties.type.enum).toEqual(expect.arrayContaining(['web', 'desktop', 'tui']));
+      expect(tool('build_channel').description).toMatch(/Mac, Windows or Linux app/);
+      expect(tool('build_channel').inputSchema.properties.platform.enum).toContain('macos-arm64');
+      expect(tool('create_agent').description).toMatch(/add_channel/);
+      expect(tool('create_agent').inputSchema.properties.pipeline.properties.nodes.items.properties.type.enum).toEqual(
+        expect.arrayContaining(['verify', 'extract_context', 'decision', 'code']),
+      );
     });
 
     it('add_channel forwards the type, settings and credential as the caller', async () => {

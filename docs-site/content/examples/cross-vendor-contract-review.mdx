@@ -47,13 +47,15 @@ Under **Work mode**, open **Work mode** and pick **Panel**. Fill in the slots:
 | Slot | Model | Its angle (under **Advanced**, **Extra instructions**) |
 |---|---|---|
 | **Main** | OpenAI **gpt-4o** | none: it follows the agent's instructions, so it reads for Larkspur's own risks |
-| **Panelist 1** | Anthropic **claude-sonnet-4-5** | `Read the contract as Northgate's lawyer: which clauses they will defend hardest, and where they can give way.` |
+| **Panelist 1** | Anthropic **claude-sonnet-4-6** | `Read the contract as Northgate's lawyer: which clauses they will defend hardest, and where they can give way.` |
 | **Panelist 2** | OpenAI **gpt-4.1** | `Check the contract against Dutch and EU law: GDPR (a data processing agreement, sub-processors), governing law and courts, and clauses a Dutch court may not enforce.` |
-| **Judge** (click **Add a judge**) | Anthropic **claude-sonnet-4-5** | `Do not pick one reading. Combine every clause the readers raised into one risk memo: one line (sign as drafted, or not yet), then "Must change before signing", then "Worth negotiating", each with the clause number, what it says, why it matters and what to ask for. End with where the readers disagreed.` |
+| **Judge** (click **Add a judge**) | Anthropic **claude-sonnet-4-6** | `Do not pick one reading. Combine every clause the readers raised into one risk memo: one line (sign as drafted, or not yet), then "Must change before signing", then "Worth negotiating", each with the clause number, what it says, why it matters and what to ask for. End with where the readers disagreed.` |
 
-Under each panelist's **Advanced**, also give it a **Name** (`Northgate side`, `Dutch and EU law`), so the run shows who said what.
+Under each panelist's **Advanced**, also give it a **Name** (`Northgate side`, `Dutch and EU law`), so the run shows who said what. The judge needs a name too: open its **Advanced** and type `Judge`. Until it has one, **Save** stays blocked with "Name the judge role".
 
-Why the judge needs its own instructions: by default a panel's judge looks for the answer most panelists agree on and returns that one. Here every panelist reads for something different on purpose, so the judge is told to combine them instead. It sees only the panel's answers, not the agent's instructions, which is why the memo format is repeated there.
+If a model in the table is not in your model list, pick the closest current one from the same company. The list shows only the models your connected providers can run.
+
+Why the judge has its own instructions: the judge always writes one memo from what all three readers said, but it sees only the question and their answers, not the agent's instructions. Its instructions tell it the format, and to keep every clause the readers raised.
 
 ![Work mode Panel: main model, two panelists, a judge](/screenshots/examples/cross-vendor-contract-review/03-panel.png)
 
@@ -78,6 +80,8 @@ In `#legal-review`, upload the contract PDF and write in the same message:
 ```
 @Contract review Northgate sent their draft for the Venlo warehouse. Can you review it before my call with them on Friday?
 ```
+
+To try it before Slack is set up, use **Try it** on the agent's page: click the paperclip, pick the PDF, type the same request without the mention and press Enter.
 
 A minute later the memo is in the thread:
 

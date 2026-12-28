@@ -1,4 +1,7 @@
-import { IsOptional, IsObject, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsOptional, IsObject, IsString, IsUUID, MaxLength } from 'class-validator';
+
+/** The most files one invoke attaches (the channels' limit, ChannelAttachmentReader.MAX_ATTACHMENTS). */
+export const MAX_INVOKE_ATTACHMENTS = 5;
 
 export class InvokeAgentDto {
   @IsOptional()
@@ -21,6 +24,19 @@ export class InvokeAgentDto {
   @IsString()
   @MaxLength(2048)
   callbackUrl?: string;
+
+  /**
+   * Files that go with the input: ids of files the caller uploaded to
+   * `POST /files/upload` and has not sent with anything yet. An autonomous
+   * run gets them on its first message the way a channel's files arrive
+   * (ChannelAttachmentReader.fromFiles); a workflow run gets them as
+   * `input.attachments` (attached-files.ts inputAttachments).
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_INVOKE_ATTACHMENTS)
+  @IsUUID('all', { each: true })
+  attachments?: string[];
 }
 
 /**
