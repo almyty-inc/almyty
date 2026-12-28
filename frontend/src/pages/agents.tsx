@@ -38,7 +38,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { agentsApi, externalAgentsApi } from '@/lib/api'
-import { agentsQuery } from '@/lib/list-queries'
+import { agentTemplatesQuery, agentsQuery } from '@/lib/list-queries'
 import { pluralized } from '@/lib/utils'
 import { runNumbers } from '@/lib/agent-run-numbers'
 import { useOrganizationStore } from '@/store/organization'
@@ -92,11 +92,7 @@ export function AgentsPage() {
 
   // Fetch templates
   const { data: templatesData } = useQuery({
-    queryKey: ['agent-templates'],
-    queryFn: async () => {
-      const d = await agentsApi.getTemplates()
-      return d || []
-    },
+    ...agentTemplatesQuery,
     enabled: !!currentOrganization,
   })
 

@@ -1121,10 +1121,15 @@ describe('AgentsService', () => {
   // ── getTemplates ──────────────────────────────────────────────────────────
 
   describe('getTemplates', () => {
-    it('should return 4 templates', () => {
+    it('should return the 4 workflow templates and the 3 launch examples', () => {
       const templates = service.getTemplates();
 
-      expect(templates).toHaveLength(4);
+      expect(templates).toHaveLength(7);
+      expect(templates.filter((t) => t.launchExample).map((t) => t.id)).toEqual([
+        'ask-me-first',
+        'get-another-opinion',
+        'let-someone-else-use-it',
+      ]);
     });
 
     it('should return templates with required fields', () => {

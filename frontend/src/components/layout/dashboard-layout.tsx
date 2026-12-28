@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import { settingsFromStartPath, signInForTemplate, templateFromStartPath } from '@/lib/template-start'
 import { AlmytyMark } from './almyty-logo'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -179,10 +180,14 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   // sign-in page before /auth/profile had a chance to answer.
   useEffect(() => {
     if (hasHydrated && authChecked && !isAuthenticated) {
-      navigate('/auth/login')
+      // A "Build this" link opened while signed out keeps its example
+      // through sign-in (/start/<id> makes the draft afterwards).
+      const here = `${location.pathname}${location.search}`
+      const templateId = templateFromStartPath(here)
+      navigate(templateId ? signInForTemplate(templateId, settingsFromStartPath(here)) : '/auth/login')
       return
     }
-  }, [isAuthenticated, hasHydrated, authChecked, navigate])
+  }, [isAuthenticated, hasHydrated, authChecked, navigate, location.pathname, location.search])
 
   // A persisted profile can predate a newly-created organization. Do not let
   // it overwrite the saved selection while checkAuth is fetching memberships.

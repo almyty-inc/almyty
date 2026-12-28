@@ -39,6 +39,7 @@ export const SPA_ROUTES: string[] = [
   '/tool-hub',
   '/agents',
   '/agents/new',
+  '/start/:templateId',
   '/agents/import',
   '/agents/:id',
   '/agents/:id/runs/:runId',

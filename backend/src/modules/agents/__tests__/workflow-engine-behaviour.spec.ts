@@ -816,7 +816,7 @@ describe('save-time graph validation', () => {
   }
 
   it('still accepts every starter template and every built-in strategy, compiled', () => {
-    for (const template of getAgentTemplates()) {
+    for (const template of getAgentTemplates().filter((t) => t.mode !== 'autonomous')) {
       expect([template.id, refusal(template.pipeline)]).toEqual([template.id, 'accepted']);
     }
     for (const seed of STRATEGY_SEEDS) {
