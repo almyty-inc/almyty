@@ -45,6 +45,7 @@ import { collectAgentReferences, collectProviderReferences } from './agent-refer
 import { LlmProvider } from '../../entities/llm-provider.entity';
 import { usableProviders } from '../llm-providers/private-provider';
 import { AgentRunStats, FINISHED_RUN_STATUSES, loadAgentRunStats } from './agent-run-stats';
+import { withCanvasShape } from './pipeline-canvas-shape';
 
 /**
  * The mode a new agent gets when the request names none: autonomous, the
@@ -183,11 +184,15 @@ const NOT_AN_EDIT = new Set(['version', 'status', 'visibility', 'teamId']);
 /**
  * The agent's fields named in `keys` as one comparable string: object keys
  * sorted (jsonb hands them back in its own order) and a missing value the
- * same as null.
+ * same as null. A pipeline is compared in its canvas shape, so the
+ * positions and `data` a save fills in (withCanvasShape) are not an edit.
  */
 export function agentDefinition(agent: Partial<Agent>, keys: Iterable<string>): string {
   const picked: Record<string, unknown> = {};
-  for (const key of keys) if (!NOT_AN_EDIT.has(key)) picked[key] = (agent as any)[key];
+  for (const key of keys) {
+    if (NOT_AN_EDIT.has(key)) continue;
+    picked[key] = key === 'pipeline' ? withCanvasShape((agent as any).pipeline) : (agent as any)[key];
+  }
   return JSON.stringify(picked, (_key, v) =>
     v === undefined
       ? null
@@ -603,6 +608,8 @@ export class AgentsService {
       // A new agent starts autonomous; a workflow is one click away. A
       // caller that sends a pipeline and no mode means a workflow.
       const mode = defaultAgentMode(createDto);
+      // Positions and `data` the canvas needs, for a pipeline written over the API or MCP.
+      if (createDto.pipeline) createDto.pipeline = withCanvasShape(createDto.pipeline);
       // Validate pipeline (only for workflow mode)
       if (mode === 'workflow' && createDto.pipeline) {
         this.validation.validatePipeline(createDto.pipeline);
@@ -965,6 +972,8 @@ export class AgentsService {
 
     // If pipeline is being updated, validate it (only for workflow mode) and auto-save a version snapshot
     const effectiveMode = updateDto.mode || agent.mode || 'workflow';
+    // Positions and `data` the canvas needs, for a pipeline written over the API or MCP.
+    if (updateDto.pipeline) updateDto.pipeline = withCanvasShape(updateDto.pipeline);
     if (updateDto.pipeline && effectiveMode === 'workflow') {
       this.validation.validatePipeline(updateDto.pipeline, id);
 

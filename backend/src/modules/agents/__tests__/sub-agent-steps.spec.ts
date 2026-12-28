@@ -53,6 +53,57 @@ describe("a specialist's step", () => {
     expect(step.cost).toBeUndefined();
     expect(step.costs).toBeUndefined();
   });
+
+  // An autonomous agent calling a workflow agent used to fail with "Agent
+  // is not in autonomous mode": the call went to startRun, which only
+  // runs autonomous agents.
+  it('calls a workflow agent on the workflow engine, with its answer and spend', async () => {
+    const calls: any[] = [];
+    const seen = await runAgent({
+      models: single,
+      modelConfig: mainModelConfig,
+      agent: { agentConfig: { canCallAgents: true, callableAgentIds: ['agent-flow'] } },
+      otherAgents: [{ ...other('agent-flow', 'Second Look'), mode: 'workflow' }],
+      workflows: { 'agent-flow': { status: 'completed', output: { claude: 'Do not sign.', gpt: 'Ask for a DPA.' }, costs: { USD: 0.038 }, calls } },
+      streams: {
+        'claude-sonnet-5': [
+          anthropicTool('claude-sonnet-5', 'call_agent_Second_Look', { input: 'Review this contract' }, 90, 10),
+          anthropicText('claude-sonnet-5', 120, ['Both say do not sign.'], 4),
+        ],
+      },
+    });
+    expect(seen.run.status).toBe(AgentRunStatus.COMPLETED);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].input).toBe('Review this contract');
+    expect(calls[0].options.parentRunId).toBe('run-1');
+    // No child run: a workflow is not an autonomous run.
+    expect(await seen.runRepository.findOne({ where: { parentRunId: 'run-1' } })).toBeFalsy();
+    const step = seen.run.steps.find((s: any) => s.type === 'sub_agent_call') as any;
+    expect(step.input).toEqual({ agentId: 'agent-flow', agentName: 'Second Look', input: 'Review this contract' });
+    expect(step.output).toEqual({ claude: 'Do not sign.', gpt: 'Ask for a DPA.' });
+    expect(step.error).toBeUndefined();
+    expect(step.costs).toEqual({ USD: 0.038 });
+    expect(seen.run.costs?.USD).toBeGreaterThanOrEqual(0.038);
+  });
+
+  it('a workflow agent that does not complete is a failed call the model is told about', async () => {
+    const seen = await runAgent({
+      models: single,
+      modelConfig: mainModelConfig,
+      agent: { agentConfig: { canCallAgents: true, callableAgentIds: ['agent-flow'] } },
+      otherAgents: [{ ...other('agent-flow', 'Second Look'), mode: 'workflow' }],
+      workflows: { 'agent-flow': { status: 'failed', error: 'model refused', costs: { USD: 0.01 } } },
+      streams: {
+        'claude-sonnet-5': [
+          anthropicTool('claude-sonnet-5', 'call_agent_Second_Look', { input: 'Review' }, 90, 10),
+          anthropicText('claude-sonnet-5', 120, ['It failed.'], 4),
+        ],
+      },
+    });
+    const step = seen.run.steps.find((s: any) => s.type === 'sub_agent_call') as any;
+    expect(step.error).toBe('Sub-agent execution failed: model refused');
+    expect(step.costs).toEqual({ USD: 0.01 });
+  });
 });
 
 describe('linkSubAgentSteps (runs recorded before steps named their run)', () => {

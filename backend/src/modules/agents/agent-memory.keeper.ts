@@ -21,6 +21,7 @@ import type { AgentAccountUse } from '../memory/canonical/memory-accounts.servic
 import type { EarlierItem } from './answer-checks';
 import { Costs, addCosts, costsOf, subtractCosts } from '../../common/money';
 import { newMemories, sameMemory } from '../memory/canonical/memory-dedupe.helper';
+import { recallForAgent } from './memory-recall-scope';
 
 /** The most facts one run adds. */
 export const FACTS_PER_RUN_MAX = 5;
@@ -792,15 +793,25 @@ export class AgentMemoryKeeper {
    * added on the Memory page lives in almyty's own store (outside memory
    * services keep facts only), so an agent whose memories go to an
    * outside account looks there for facts and here for documents.
+   *
+   * In a person's memory, which every per-person agent of theirs shares,
+   * another agent's memories count only when on topic (memory-recall-scope.ts);
+   * more are looked up so that dropping those still leaves `topK`.
    */
   private async search(agent: Agent, run: AgentRun, scope: ScopeRef, query: string, topK: number): Promise<RankedItem[]> {
+    const person = scope.scope_type === 'user';
+    const found = await this.searchScope(agent, run, scope, query, person ? topK * 3 : topK);
+    return recallForAgent(found, { scopeType: scope.scope_type, agentId: agent.id, query }).slice(0, topK);
+  }
+
+  private async searchScope(agent: Agent, run: AgentRun, scope: ScopeRef, query: string, topK: number): Promise<RankedItem[]> {
     const s = this.settings(agent);
     if (s.account === NATIVE_MEMORY_ACCOUNT) {
       const q = { scope, query, top_k: topK };
       if (this.s.memoryAccounts) return this.s.memoryAccounts.search(run.organizationId, s.account, q, this.accountUse(agent, run, s));
       return this.s.memoryService.search(q);
     }
-    if (!this.s.memoryAccounts) throw new Error(`The memory account "${s.account}" is not reachable here`);
+    if (!this.s.memoryAccounts) throw new Error(`The memory account \"${s.account}\" is not reachable here`);
     const facts = await this.s.memoryAccounts.search(
       run.organizationId,
       s.account,

@@ -14,6 +14,7 @@ import { openAiResponseFormat } from '../structured-output';
 import { orderForMistral } from './mistral-request';
 import { replyText } from '../reply-text';
 import { providerCallTimeout } from '../call-timeout';
+import { callOpenAIResponses, rememberResponsesForTools, shouldRetryOnResponses, usesResponsesForTools } from './openai-responses';
 
 
 /**
@@ -126,6 +127,12 @@ export async function callOpenAI(
   const responseFormat = openAiResponseFormat(request, provider.type);
   if (responseFormat) openaiRequest.response_format = responseFormat;
 
+  // A model that takes tools only on the Responses API (openai-responses.ts).
+  const model = openaiRequest.model as string;
+  if (usesResponsesForTools(provider, model, tools)) {
+    return callOpenAIResponses(provider, request, conversation, tools, startTime, calculateProviderCost, headers);
+  }
+
   const config: AxiosRequestConfig = {
     method: 'POST',
     url: chatCompletionsUrl(provider),
@@ -141,7 +148,14 @@ export async function callOpenAI(
   // llmCallOptionsFor: Ollama providers may target private URLs when
   // OLLAMA_ALLOW_PRIVATE_URLS=true (self-hosted); every other type
   // always gets the full SSRF gate.
-  const response: AxiosResponse = await callLlmProviderHttp(config, llmCallOptionsFor(provider));
+  let response: AxiosResponse;
+  try {
+    response = await callLlmProviderHttp(config, llmCallOptionsFor(provider));
+  } catch (err) {
+    if (!shouldRetryOnResponses(provider, tools, err)) throw err;
+    rememberResponsesForTools(provider, model);
+    return callOpenAIResponses(provider, request, conversation, tools, startTime, calculateProviderCost, headers);
+  }
   const responseTime = Date.now() - startTime;
 
   const choice = response.data.choices[0];
@@ -282,6 +296,17 @@ export async function callOpenAIStream(
 
   const openaiRequest = buildOpenAIRequestBody(provider, request, conversation, tools, true);
 
+  // A model that takes tools only on the Responses API (openai-responses.ts):
+  // answered there in one piece, then handed on as if streamed.
+  const model = openaiRequest.model as string;
+  const viaResponses = async (): Promise<ChatResponse> => {
+    const answer = await callOpenAIResponses(provider, request, conversation, tools, startTime, calculateProviderCost, headers);
+    stepKindSignal(onChunk).decide(answer.message.toolCalls?.length ? 'tool' : 'text');
+    if (answer.message.content) onChunk({ content: answer.message.content as string });
+    return answer;
+  };
+  if (usesResponsesForTools(provider, model, tools)) return viaResponses();
+
   const config: AxiosRequestConfig = {
     method: 'POST',
     url: chatCompletionsUrl(provider),
@@ -291,7 +316,14 @@ export async function callOpenAIStream(
     signal: request.signal,
   };
 
-  const response: AxiosResponse = await callLlmProviderHttpStream(config, llmCallOptionsFor(provider));
+  let response: AxiosResponse;
+  try {
+    response = await callLlmProviderHttpStream(config, llmCallOptionsFor(provider));
+  } catch (err) {
+    if (!shouldRetryOnResponses(provider, tools, err)) throw err;
+    rememberResponsesForTools(provider, model);
+    return viaResponses();
+  }
 
   // Parse SSE stream
   let contentAccumulator = '';

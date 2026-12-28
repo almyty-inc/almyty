@@ -34,13 +34,69 @@ import { AgentRuntimeService } from '../agents/agent-runtime.service';
 import { AgentChannelsService } from '../agent-channels/agent-channels.service';
 import { AppBuildsService } from '../agent-channels/app-builds.service';
 import { ChannelType } from '../../entities/agent-channel.entity';
+import { hostedChatBaseDomain } from '../gateways/channels/hosted-chat.config';
 
 /** The channel types an MCP caller may name. */
 const CHANNEL_TYPE_NAMES: string[] = Object.values(ChannelType);
 
-/** What the channel tools say about a channel: never its configuration. */
-function channelSummary(channel: { id: string; name?: string; type: string; status: string; slug: string | null; gatewayId: string | null; endpoint?: string }) {
-  return { id: channel.id, name: channel.name, type: channel.type, status: channel.status, slug: channel.slug, gatewayId: channel.gatewayId, endpoint: channel.endpoint };
+type ChannelLike = {
+  id: string;
+  name?: string;
+  type: string;
+  status: string;
+  slug: string | null;
+  gatewayId: string | null;
+  endpoint?: string;
+  publicUrl?: string | null;
+  customDomainUrl?: string | null;
+};
+
+/** What to do next with a channel, said in the result so a client does not guess. */
+function channelNext(channel: ChannelLike): string | undefined {
+  if (channel.type === ChannelType.DESKTOP || channel.type === ChannelType.TUI) {
+    return 'A download, never published: build it with build_channel (platform e.g. macos-arm64, windows-x64, linux-x64), follow list_builds, then fetch the file with the channels.get_build_download_link operation. The app opens the agent\'s published web chat, so the agent needs a live web channel too.';
+  }
+  if (channel.type === ChannelType.WEB && channel.status !== 'live') {
+    return 'Not answering yet: call publish_channel. `url` is where it will answer once live.';
+  }
+  return undefined;
+}
+
+/**
+ * What the channel tools say about a channel: never its configuration.
+ * `url` is the address people open (a web chat's own subdomain on this
+ * deployment), the same one the channel page shows; hand it over as it
+ * is rather than building one.
+ */
+function channelSummary(channel: ChannelLike) {
+  const next = channelNext(channel);
+  return {
+    id: channel.id,
+    name: channel.name,
+    type: channel.type,
+    status: channel.status,
+    slug: channel.slug,
+    gatewayId: channel.gatewayId,
+    endpoint: channel.endpoint,
+    url: channel.publicUrl ?? null,
+    ...(channel.customDomainUrl ? { customDomainUrl: channel.customDomainUrl } : {}),
+    ...(next ? { next } : {}),
+  };
+}
+
+/** The server instructions, with this deployment's own addresses. */
+export function managementInstructions(env: Record<string, any> = process.env): string {
+  let api = String(env.PUBLIC_API_URL ?? '').trim();
+  while (api.endsWith('/')) api = api.slice(0, -1);
+  const chatDomain = hostedChatBaseDomain(env);
+  return [
+    'Manage this almyty organization: connect APIs, generate and activate tools, publish gateways, build and run agents, and put agents in front of people through channels.',
+    'Channels (list_channels, add_channel, publish_channel, build_channel) are how an agent reaches people: a web chat on its own link (web), a chat bubble for a website (widget), messaging platforms, other agents (a2a), and downloadable apps: a desktop app for macOS, Windows or Linux (desktop) and a terminal app (tui).',
+    'When someone asks for a Mac app, a desktop app, a Windows app or a terminal app for an agent, do not write one yourself: add a web channel and publish it, add a desktop (or tui) channel, then build_channel for the platform (macos-arm64, macos-x64, windows-x64, linux-x64) and follow list_builds. The app opens the published web chat, so the web channel must be live first.',
+    'Only autonomous agents can sit behind a channel; a workflow agent can be called from an autonomous agent (agentConfig.callableAgentIds).',
+    `Use the url field the channel tools return for a web chat; never build an address yourself. On this deployment web chats answer on https://<slug>.${chatDomain}.` +
+      (api ? ` This connection belongs to ${api}; do not call any other almyty host.` : ''),
+  ].join('\n');
 }
 import { LlmProvidersService } from '../llm-providers/llm-providers.service';
 import { CanonicalMemoryService } from '../memory/canonical/canonical-memory.service';
@@ -163,7 +219,7 @@ const TOOLS = [
   // "active" agent with a graph that cannot execute.
   {
     name: 'create_agent',
-    description: 'Create an agent. Created agents are DRAFT — call activate_agent before invoke_agent. workflow mode executes `pipeline`; autonomous mode runs a ReAct loop from `instructions` + `toolIds`.',
+    description: 'Create an agent. Created agents are DRAFT — call activate_agent before invoke_agent. workflow mode executes `pipeline`; autonomous mode runs a ReAct loop from `instructions` + `toolIds`. To put an agent in front of people (a web chat link, a website widget, messaging, or a Mac, Windows, Linux or terminal app), make it autonomous and add channels (add_channel, publish_channel, build_channel): only an autonomous agent can sit behind a channel. A workflow agent can still do the work behind it: list it in the autonomous agent\'s agentConfig.callableAgentIds.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -174,9 +230,9 @@ const TOOLS = [
         personality: { type: 'string' },
         pipeline: {
           type: 'object',
-          description: 'Workflow mode: the DAG that gets executed. Validated on activate_agent — a workflow agent needs at least one input and one output node. Node types: input, output, llm_call, tool_call, condition, transform, loop, parallel, merge, sub_agent.',
+          description: 'Workflow mode: the DAG that gets executed. Validated on activate_agent — a workflow agent needs at least one input and one output node. Node types: input, output, llm_call, tool_call, condition, transform, loop, parallel, merge, sub_agent, verify, extract_context, decision, code. A node\'s settings go in `config`; `position` ({x, y}) is optional, nodes without one are laid out for the canvas.',
           properties: {
-            nodes: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, type: { type: 'string', enum: ['input', 'output', 'llm_call', 'tool_call', 'condition', 'transform', 'loop', 'parallel', 'merge', 'sub_agent'] }, label: { type: 'string' }, config: { type: 'object', additionalProperties: true }, position: { type: 'object', additionalProperties: true } }, required: ['id', 'type', 'config'] } },
+            nodes: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, type: { type: 'string', enum: ['input', 'output', 'llm_call', 'tool_call', 'condition', 'transform', 'loop', 'parallel', 'merge', 'sub_agent', 'verify', 'extract_context', 'decision', 'code'] }, label: { type: 'string' }, config: { type: 'object', additionalProperties: true }, position: { type: 'object', additionalProperties: true } }, required: ['id', 'type', 'config'] } },
             edges: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, source: { type: 'string' }, target: { type: 'string' }, label: { type: 'string' }, condition: { type: 'string' } }, required: ['id', 'source', 'target'] } },
           },
           additionalProperties: true,
@@ -206,18 +262,18 @@ const TOOLS = [
   { name: 'list_providers', description: 'List providers', inputSchema: { type: 'object', properties: {} } },
   { name: 'add_provider', description: 'Add a model provider that needs no API key: Ollama, or a custom endpoint without a key (apiUrl). A provider with an API key is connected in the app, where the key goes straight into the credentials vault (Models, Connect provider); no MCP call carries a key.', inputSchema: { type: 'object', properties: { name: { type: 'string' }, type: { type: 'string' }, apiUrl: { type: 'string', description: 'Where the provider answers, e.g. http://localhost:11434 for Ollama.' } }, required: ['name', 'type'] } },
   // -- Channels on an agent: where people (or other agents) reach it --
-  { name: 'list_channels', description: "List an agent's channels: web chat, website widget, messaging platforms, A2A, desktop and terminal apps", inputSchema: { type: 'object', properties: { agentId: { type: 'string' } }, required: ['agentId'] } },
-  { name: 'add_channel', description: 'Add a channel to an agent. web = web chat on its own link, widget = chat bubble for a website, a2a = other agents, tui/desktop = downloadable apps, the rest are messaging platforms whose keys come from a credential on Credentials, picked with `credentialId`. Keys sent in `configuration` are refused.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, type: { type: 'string', enum: CHANNEL_TYPE_NAMES }, name: { type: 'string', description: 'What to call it, unique among the agent\'s channels. The type\'s label when left out.' }, slug: { type: 'string', description: 'Web chat address or download name. Made from the agent name when left out.' }, configuration: { type: 'object', description: 'Platform settings that are not keys, e.g. a desktop app {bundleId}.', additionalProperties: true }, credentialId: { type: 'string', description: 'The credential holding the platform keys.' } }, required: ['agentId', 'type'] } },
-  { name: 'get_channel', description: 'Get one channel of an agent, with what its branding and visitor rules resolve to', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
+  { name: 'list_channels', description: "List an agent's channels: web chat, website widget, messaging platforms, A2A, desktop apps (macOS, Windows, Linux) and terminal apps. Each comes with `url`, the address people open, for a web chat.", inputSchema: { type: 'object', properties: { agentId: { type: 'string' } }, required: ['agentId'] } },
+  { name: 'add_channel', description: 'Add a channel to an agent: how it reaches people. web = web chat on its own link, widget = chat bubble for a website, a2a = other agents, desktop = a Mac, Windows or Linux app, tui = a terminal app, the rest are messaging platforms whose keys come from a credential on Credentials, picked with `credentialId`. A desktop or terminal app is built with build_channel and opens the agent\'s web chat, so add and publish a web channel too. Only autonomous agents can have channels. Keys sent in `configuration` are refused.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, type: { type: 'string', enum: CHANNEL_TYPE_NAMES }, name: { type: 'string', description: 'What to call it, unique among the agent\'s channels. The type\'s label when left out.' }, slug: { type: 'string', description: 'Web chat address or download name. Made from the agent name when left out.' }, configuration: { type: 'object', description: 'Platform settings that are not keys, e.g. a desktop app {bundleId}.', additionalProperties: true }, credentialId: { type: 'string', description: 'The credential holding the platform keys.' } }, required: ['agentId', 'type'] } },
+  { name: 'get_channel', description: 'Get one channel of an agent, with `url` (the address people open, for a web chat) and what its branding and visitor rules resolve to', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
   { name: 'check_channel', description: 'What is stopping this channel from going live or being built (missing keys, cost cap, rate limits, sign-in). Read this before publishing.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
   { name: 'update_channel', description: "Change a channel: its name, a web chat's address (slug), its platform settings (configuration.aiDisclosure: false turns the AI disclosure off, white-label only), the credential holding its keys, and its own overrides of the agent's branding and visitor rules (null inherits).", inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' }, name: { type: 'string' }, slug: { type: 'string', description: 'Web chat only: its address, free across every organization' }, configuration: { type: 'object', additionalProperties: true }, credentialId: { type: ['string', 'null'] }, branding: { type: ['object', 'null'], additionalProperties: true }, visitorRules: { type: ['object', 'null'], additionalProperties: true } }, required: ['agentId', 'channelId'] } },
   { name: 'delete_channel', description: 'Delete a channel (and the gateway it answered on)', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
-  { name: 'publish_channel', description: 'Publish a channel so it answers. Stands up the matching gateway. Refuses when platform keys are missing, when an open channel has no cost cap or rate limits, or when the agent is a workflow.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
+  { name: 'publish_channel', description: 'Publish a channel so it answers. Stands up the matching gateway, and the result carries `url`, the address people open (for a web chat). Refuses when platform keys are missing, when an open channel has no cost cap or rate limits, or when the agent is a workflow. A desktop or terminal app is not published but built (build_channel).', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
   { name: 'unpublish_channel', description: 'Stop a channel answering, keeping its settings and keys (the gateway is deactivated, not deleted).', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
   { name: 'get_public_settings', description: "An agent's branding and visitor rules, which every channel inherits", inputSchema: { type: 'object', properties: { agentId: { type: 'string' } }, required: ['agentId'] } },
   { name: 'update_public_settings', description: "Change an agent's branding (appName, primaryColor, logoUrl, greeting, theme, suggestedPrompts, aiDisclosure, whiteLabel) and visitor rules ({authMode, limits: {costCapCents, perUserRateLimit, perIpRateLimit, dailySpendCapCents, monthlySpendCapCents}, privacy: {retentionDays, visitorCanDelete, visitorCanExport, visitorMemory}}). Cents, not currency.", inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, branding: { type: ['object', 'null'], additionalProperties: true }, visitorRules: { type: ['object', 'null'], additionalProperties: true } }, required: ['agentId'] } },
-  { name: 'build_channel', description: 'Queue a downloadable build of a desktop or terminal app channel for one platform. Poll list_builds for status.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' }, platform: { type: 'string', description: 'e.g. linux-x64, macos-arm64, windows-x64' }, version: { type: 'string' }, macPackaging: { type: 'string', description: 'macOS desktop only: zip or dmg' } }, required: ['agentId', 'channelId', 'platform'] } },
-  { name: 'list_builds', description: 'Build history of a desktop or terminal app channel', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
+  { name: 'build_channel', description: 'Build the downloadable app of a desktop or terminal app channel for one platform: this is how almyty makes a Mac, Windows or Linux app (or a terminal app) for an agent, no code of your own needed. The app opens the agent\'s published web chat. Poll list_builds for status; channels.get_build_download_link gives the file.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' }, platform: { type: 'string', enum: ['macos-arm64', 'macos-x64', 'windows-x64', 'linux-x64', 'linux-arm64'], description: 'macos-arm64 for Apple silicon Macs, macos-x64 for Intel Macs.' }, version: { type: 'string' }, macPackaging: { type: 'string', description: 'macOS desktop only: zip or dmg' } }, required: ['agentId', 'channelId', 'platform'] } },
+  { name: 'list_builds', description: 'Build history of a desktop or terminal app channel: status, platform, version and whether it is signed.', inputSchema: { type: 'object', properties: { agentId: { type: 'string' }, channelId: { type: 'string' } }, required: ['agentId', 'channelId'] } },
   // ── Memory (canonical schema v1) ──────────────────────────────
   { name: 'memory_put', description: 'Write a memory or document item. memory mode = agent-written facts/preferences; document mode = chunked imported text.', inputSchema: { type: 'object', properties: { mode: { type: 'string', enum: ['memory', 'document'] }, scope_type: { type: 'string', enum: ['user', 'workspace', 'project', 'collab'], description: 'Defaults to workspace if omitted.' }, content: { type: 'string' }, tier: { type: 'string', enum: ['short', 'project', 'long', 'shared'], description: 'Memory mode only. Defaults to short.' }, tags: { type: 'array', items: { type: 'string' } }, ttl_seconds: { type: 'number' }, source_uri: { type: 'string', description: 'Document mode: where the text came from.' }, source_version: { type: 'number' } }, required: ['mode', 'content'] } },
   { name: 'memory_search', description: 'Hybrid (vector + FTS) search across a scope.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope_type: { type: 'string', enum: ['user', 'workspace', 'project', 'collab'] }, mode: { type: 'string', enum: ['memory', 'document'] }, tier: { type: 'string', enum: ['short', 'project', 'long', 'shared'] }, top_k: { type: 'number' }, fts_only: { type: 'boolean' } }, required: ['query'] } },
@@ -438,8 +494,7 @@ export class AlmytyMcpService {
     return {
       serverInfo: () => ({ name: 'almyty', title: 'almyty platform', version: '1.0.0' }),
       capabilities: () => ({ tools: { listChanged: false } }),
-      instructions: () =>
-        'Manage this almyty organization: connect APIs, generate and activate tools, publish gateways, build and run agents.',
+      instructions: () => managementInstructions(),
       listTools: async () => ({ tools: MANAGEMENT_TOOLS }),
       callTool: (params, ctx) => this.callTool(params?.name, params?.arguments || {}, organizationId, userId, ctx, params, caller),
       // invoke_agent's autonomous runs, followed as tasks (Tasks extension).
@@ -905,6 +960,12 @@ export class AlmytyMcpService {
             agent.status === AgentStatus.ACTIVE
               ? undefined
               : 'Agent is not active yet. Call activate_agent before invoke_agent.',
+          // Where people reach it: said here so a request for a chat link or
+          // an app ends in a channel, not in code the client writes itself.
+          channels:
+            agent.mode === 'autonomous'
+              ? 'To give people a web chat link, a website widget, messaging, or a Mac, Windows, Linux or terminal app for this agent: add_channel (web, widget, desktop, tui, ...), publish_channel for a web chat, build_channel for an app.'
+              : 'A workflow agent cannot sit behind a channel. To give people a chat link or an app, create an autonomous agent with this one in agentConfig.callableAgentIds and add channels to that.',
         };
       }
       case 'update_agent': {

@@ -1,4 +1,7 @@
 import { Injectable, Logger, NotFoundException, BadRequestException, Inject, Optional, forwardRef, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { AgentExecutionEngine } from './agent-execution.engine';
+import { agentIsInvokable } from './agent-invocation';
 import { RunTracePrivacyService } from './run-trace-privacy.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -258,6 +261,11 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @InjectRepository(HostedModelCall)
     readonly hostedModelCalls?: Repository<HostedModelCall>,
+    // The workflow engine, looked up when an autonomous run calls a
+    // workflow agent (runWorkflowSubAgent). Looked up, not injected: the
+    // engine already depends on this module's services.
+    @Optional()
+    private readonly moduleRef?: ModuleRef,
   ) {}
 
   /**
@@ -936,6 +944,42 @@ export class AgentRuntimeService implements OnModuleInit, OnModuleDestroy {
 
   // ── Delegations to AgentRuntimeMiscHelper ──
   waitForRun(...args: Parameters<AgentRuntimeMiscHelper['waitForRun']>) { return this.misc.waitForRun(...args); }
+
+  /**
+   * An autonomous run calling a workflow agent it may call
+   * (agentConfig.callableAgentIds). A workflow has no ReAct loop, so it is
+   * not started as a child run: its pipeline runs once on the workflow
+   * engine, in the calling run's scope, with the call's text as
+   * `input.message`. The same access and active checks as any run start.
+   */
+  async runWorkflowSubAgent(
+    agentId: string,
+    organizationId: string,
+    userId: string | null,
+    input: string,
+    options: { principal: ExecutionPrincipal; parentRunId: string },
+  ): Promise<{ id?: string; status: string; output?: any; error?: string | null; totalCost?: number; costs?: Record<string, number> }> {
+    const agent = await this.agentRepository.findOne({ where: { id: agentId, organizationId } });
+    await this.executionAccess.assertCanExecute(options.principal, agent, 'Agent');
+    if (!agentIsInvokable(agent)) {
+      throw new BadRequestException(`"${agent!.name}" is ${agent!.status}; only an active agent can be called.`);
+    }
+    const engine = this.moduleRef?.get(AgentExecutionEngine, { strict: false });
+    if (!engine) throw new BadRequestException('Workflow agents cannot be called from this server.');
+    const execution: any = await engine.execute(
+      agent!,
+      organizationId,
+      userId as string,
+      {
+        input: { message: input },
+        metadata: { parentRunId: options.parentRunId, source: 'sub_agent' },
+        principal: options.principal,
+      },
+      undefined,
+      { nestingDepth: 1, workspaceRunId: options.parentRunId },
+    );
+    return execution;
+  }
 
 
   /**

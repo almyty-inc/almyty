@@ -29,6 +29,7 @@ import { captureEvent } from '@/lib/analytics'
 import { useOrganizationStore } from '@/store/organization'
 import { useNotifications } from '@/store/app'
 import type { Agent, AgentMemoryConfig, AgentModels, PipelineNode, PipelineEdge } from '@/types'
+import { canvasNodes as storedCanvasNodes, type StoredPipelineNode } from '@/lib/pipeline-canvas-nodes'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { inputSchemaOf } from '@/components/agents/step-values'
 import { cn } from '@/lib/utils'
@@ -204,12 +205,8 @@ export function AgentBuilderPage() {
           : loaded,
       )
       setAgentVisibility({ visibility: agent.visibility ?? 'org', teamId: agent.teamId ?? null })
-      const pipelineNodes = (agent.pipeline?.nodes || []).map((n: PipelineNode) => ({
-        id: n.id,
-        type: n.type,
-        position: n.position,
-        data: n.data,
-      }))
+      // A node written without a position or `data` (over the API or MCP) is laid out here.
+      const pipelineNodes = storedCanvasNodes(agent.pipeline?.nodes as StoredPipelineNode[] | undefined, agent.pipeline?.edges)
       const pipelineEdges = (agent.pipeline?.edges || []).map((e: PipelineEdge) => ({
         id: e.id,
         source: e.source,

@@ -57,6 +57,7 @@ import {
   GATEWAY_TYPE_FOR_CHANNEL,
   PUBLISH_REFUSALS,
   checkPublish,
+  channelAddresses,
   endpointFor,
   gatewayConfigurationFor,
   gatewayNameFor,
@@ -114,6 +115,10 @@ export interface WebhookRegistrationView {
 /** What the channel page shows: the row, where it answers, and what it resolves to. */
 export type ChannelView = AgentChannel & {
   endpoint: string;
+  /** The address people open: a web chat's https://<slug>.<hosted chat domain>. Null for other kinds. */
+  publicUrl: string | null;
+  /** The web chat's verified custom domain as a URL, when it has one. */
+  customDomainUrl: string | null;
   /** Whether this organization may turn the AI disclosure off (the white-label entitlement). */
   disclosureRemovable: boolean;
   /** For a channel whose webhook publishing registers: how that last went. Null otherwise. */
@@ -273,9 +278,11 @@ export class AgentChannelsService {
   private async views(agent: Agent, channels: AgentChannel[]): Promise<ChannelView[]> {
     const disclosureRemovable = channels.length ? (await this.entitlements(agent.organizationId)).hasWhiteLabel === true : false;
     const registrations = await this.webhookRegistrations(agent.organizationId, channels);
+    const domains = await this.activeCustomDomains(agent.organizationId, channels);
     return channels.map((channel) =>
       Object.assign(channel, {
         endpoint: endpointFor(channel),
+        ...channelAddresses(channel, (channel.gatewayId && domains.get(channel.gatewayId)) || null),
         disclosureRemovable,
         webhookRegistration: (channel.gatewayId && registrations.get(channel.gatewayId)) || null,
         effective: {
@@ -284,6 +291,30 @@ export class AgentChannelsService {
         },
       }),
     );
+  }
+
+  /**
+   * The verified custom domain each web chat answers on, read off its
+   * gateway. Only an active domain counts: one still being checked does
+   * not answer yet, and a client handed it would send people nowhere.
+   */
+  private async activeCustomDomains(organizationId: string, channels: AgentChannel[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const ids = channels.filter((c) => c.type === ChannelType.WEB && c.gatewayId).map((c) => c.gatewayId as string);
+    if (!ids.length) return out;
+    try {
+      const gateways = await this.gatewayRepository.find({
+        where: { id: In(ids), organizationId },
+        select: { id: true, customDomain: true },
+      });
+      for (const gateway of gateways ?? []) {
+        const block = gateway.customDomain;
+        if (block?.hostname && block.status === 'active') out.set(gateway.id, block.hostname);
+      }
+    } catch (err: any) {
+      this.logger.warn(`Could not read custom domains: ${err?.message ?? err}`);
+    }
+    return out;
   }
 
   /**

@@ -13,7 +13,7 @@ import { In, IsNull, LessThan, Not, Repository } from 'typeorm';
 import { createHash } from 'crypto';
 
 import { AppBuild, BuildStatus } from '../../entities/app-build.entity';
-import { AgentChannel, ChannelType } from '../../entities/agent-channel.entity';
+import { AgentChannel, ChannelStatus, ChannelType } from '../../entities/agent-channel.entity';
 import { StorageService } from '../files/storage.service';
 import {
   BUILD_PLATFORMS,
@@ -189,6 +189,7 @@ export class AppBuildsService {
       throw error;
     }
 
+    await this.markChannel(channel.id, ChannelStatus.BUILDING);
     return build;
   }
 
@@ -446,7 +447,9 @@ export class AppBuildsService {
     build.finishedAt = new Date();
     build.artifactExpiresAt = expires;
 
-    return this.buildRepository.save(build);
+    const saved = await this.buildRepository.save(build);
+    await this.markChannel(build.channelId, ChannelStatus.BUILT);
+    return saved;
   }
 
   async fail(build: AppBuild, error: string, log: string): Promise<AppBuild> {
@@ -454,7 +457,25 @@ export class AppBuildsService {
     build.error = error;
     build.log = log;
     build.finishedAt = new Date();
-    return this.buildRepository.save(build);
+    const saved = await this.buildRepository.save(build);
+    await this.markChannel(build.channelId, ChannelStatus.FAILED);
+    return saved;
+  }
+
+  /**
+   * What the channel says about its builds: building while one is queued
+   * or running, built once one succeeded, build failed when the latest
+   * failed. A desktop or terminal app is never published, so without this
+   * it read "Draft" whatever its builds did. Best effort: the build row is
+   * the record, the channel's status only reflects it.
+   */
+  private async markChannel(channelId: string | null | undefined, status: ChannelStatus): Promise<void> {
+    if (!channelId) return;
+    try {
+      await this.channelRepository.update({ id: channelId }, { status });
+    } catch (err: any) {
+      this.logger.warn(`Could not mark channel ${channelId} ${status}: ${err?.message ?? err}`);
+    }
   }
 
   /**
@@ -559,7 +580,10 @@ export class AppBuildsService {
           finishedAt: now,
         },
       );
-      if ((result.affected ?? 0) > 0) failed += 1;
+      if ((result.affected ?? 0) > 0) {
+        failed += 1;
+        await this.markChannel(build.channelId, ChannelStatus.FAILED);
+      }
     }
     if (failed > 0) {
       this.logger.warn(`Gave up on ${failed} build(s) that never reported an outcome`);

@@ -3,6 +3,7 @@ import { GatewayType } from '../../../entities/gateway.entity';
 import {
   GATEWAY_TYPE_FOR_CHANNEL,
   REQUIRED_CREDENTIALS,
+  channelAddresses,
   channelTypeForGatewayType,
   checkPublish,
   endpointFor,
@@ -188,5 +189,25 @@ describe('gatewayConfigurationFor', () => {
     const web = gatewayConfigurationFor(channel({ type: ChannelType.WEB, slug: 'acme-support', configuration: {} }), VisitorAuthMode.EMAIL_OTP);
     expect(web.hostedChat).toEqual({ slug: 'acme-support', authMode: 'email_otp' });
     expect(gatewayConfigurationFor(channel(), VisitorAuthMode.PUBLIC_LINK).hostedChat).toBeUndefined();
+  });
+});
+
+describe('channelAddresses', () => {
+  const staging = { HOSTED_CHAT_BASE_DOMAIN: 'staging.almyty.app' };
+
+  it("gives a web chat the address this deployment serves it on, as the channel page shows it", () => {
+    expect(channelAddresses({ type: ChannelType.WEB, slug: 'second-look-chat' }, null, staging)).toEqual({
+      publicUrl: 'https://second-look-chat.staging.almyty.app',
+      customDomainUrl: null,
+    });
+  });
+
+  it('adds its verified custom domain', () => {
+    expect(channelAddresses({ type: ChannelType.WEB, slug: 'acme' }, 'chat.acme.example', staging).customDomainUrl).toBe('https://chat.acme.example');
+  });
+
+  it('has no address for a channel without a page of its own', () => {
+    expect(channelAddresses({ type: ChannelType.DESKTOP, slug: 'second-look' }, null, staging)).toEqual({ publicUrl: null, customDomainUrl: null });
+    expect(channelAddresses({ type: ChannelType.WEB, slug: null }, null, staging).publicUrl).toBeNull();
   });
 });
