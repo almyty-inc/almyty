@@ -27,12 +27,20 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { cn } from '@/lib/utils'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { AttachButton, AttachmentChips, useChatAttachments } from '@/components/hosted-chat/chat-attachments'
+import {
+  AgentSetupPanel,
+  RecordedRunBefore,
+  RecordedRunCard,
+  TemplateStartLink,
+  VisitorSettingsPanel,
+} from '@/components/hosted-chat/web-chat-extras'
 import { STREAM_RECONNECT_DELAYS_MS } from '@/lib/reconnect'
 import {
   disclosureLine,
   downloadBlob,
   hostedChatApi,
   reloadAfterVisitorDeletion,
+  TEMPLATE_START_LABEL,
   type HostedChatBranding,
   type HostedChatMessage,
 } from '@/lib/hosted-chat'
@@ -327,6 +335,8 @@ export function HostedChatPage({ slug }: HostedChatPageProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<'conversation' | 'visitor' | null>(null)
   const [visitorAction, setVisitorAction] = useState<VisitorAction | null>(null)
+  // "How it is set up", shown inline above the conversation when the chat offers it.
+  const [setupOpen, setSetupOpen] = useState(false)
   const bottomRef = useRef<HTMLDivElement | null>(null)
   // The open reply stream, if any; closing it also stops it reconnecting.
   const streamRef = useRef<{ close: () => void } | null>(null)
@@ -646,14 +656,16 @@ export function HostedChatPage({ slug }: HostedChatPageProps) {
     [refetchConversations, slug],
   )
 
-  const send = useCallback(async () => {
-    const text = draft.trim()
+  // `override`: a message the page sends for the visitor ("Check this flight
+  // again with my rule"), instead of what is in the composer.
+  const send = useCallback(async (override?: string) => {
+    const text = (override ?? draft).trim()
     // A message can be files alone; it waits for an upload still running.
     const attachmentIds = attachments.readyIds
     if ((!text && !attachmentIds.length) || sending || attachments.uploading) return
 
     setError(null)
-    setDraft('')
+    if (override === undefined) setDraft('')
     setSending(true)
     setMessages((current) => [
       ...current,
@@ -857,20 +869,34 @@ export function HostedChatPage({ slug }: HostedChatPageProps) {
             )}
             <BrandMark branding={branding} />
           </div>
-          {(branding.visitorCanDelete || branding.visitorCanExport) && (
-            <VisitorMenu
-              canDelete={branding.visitorCanDelete}
-              canExport={branding.visitorCanExport}
-              hasConversation={conversationId !== null}
-              busy={visitorAction !== null}
-              onDeleteConversation={() => setConfirmDelete('conversation')}
-              onDownload={() => void downloadMyData()}
-              onDeleteVisitor={() => setConfirmDelete('visitor')}
-            />
-          )}
+          <div className="flex items-center gap-1">
+            {branding.showSetup && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={setupOpen}
+                onClick={() => setSetupOpen((v) => !v)}
+              >
+                How it is set up
+              </Button>
+            )}
+            {(branding.visitorCanDelete || branding.visitorCanExport) && (
+              <VisitorMenu
+                canDelete={branding.visitorCanDelete}
+                canExport={branding.visitorCanExport}
+                hasConversation={conversationId !== null}
+                busy={visitorAction !== null}
+                onDeleteConversation={() => setConfirmDelete('conversation')}
+                onDownload={() => void downloadMyData()}
+                onDeleteVisitor={() => setConfirmDelete('visitor')}
+              />
+            )}
+          </div>
         </header>
 
         <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4">
+          {setupOpen && <AgentSetupPanel slug={slug} onClose={() => setSetupOpen(false)} />}
           {loadingThread ? (
             /* Fetching a past thread used to render the greeting/empty state
                for the whole round trip, so clicking a conversation looked
@@ -884,16 +910,36 @@ export function HostedChatPage({ slug }: HostedChatPageProps) {
             </div>
           ) : showEmpty ? (
             <EmptyState
+              slug={slug}
               branding={branding}
               onPick={(prompt) => {
                 setDraft(prompt)
               }}
+              onSend={(text) => void send(text)}
             />
           ) : (
             <div className="flex-1 space-y-6 py-6">
+              {/* Before and after: the recorded answer above the same question asked again. */}
+              {branding.hasRecordedRun && (
+                <RecordedRunBefore slug={slug} firstMessage={messages.find((m) => m.role === 'user')?.content} />
+              )}
               {messages.map((message) => (
                 <MessageBubble key={message.id} message={message} />
               ))}
+              {/* Once the visitor has had an answer: their own copy, and the owner's next step. */}
+              {!sending && messages.some((m) => m.role === 'assistant' && m.content) && (
+                <div className="space-y-3">
+                  {branding.hasVisitorSettings && <TemplateStartLink slug={slug} label={TEMPLATE_START_LABEL} />}
+                  {branding.nextStep && (
+                    <a
+                      href={branding.nextStep.url}
+                      className="block rounded-xl border border-dashed px-4 py-3 text-sm font-medium hover:border-[var(--tenant)]"
+                    >
+                      {branding.nextStep.text} →
+                    </a>
+                  )}
+                </div>
+              )}
               <div ref={bottomRef} />
             </div>
           )}
@@ -905,6 +951,12 @@ export function HostedChatPage({ slug }: HostedChatPageProps) {
           )}
 
           <div className="sticky bottom-0 bg-background pb-4 pt-2">
+            {/* Under a conversation the visitor's settings stay one click away. */}
+            {branding.hasVisitorSettings && !showEmpty && (
+              <div className="mb-2">
+                <VisitorSettingsPanel slug={slug} compact />
+              </div>
+            )}
             <div className="rounded-2xl border bg-card p-2 shadow-sm focus-within:ring-2 focus-within:ring-[var(--tenant)]">
               <AttachmentChips items={attachments.items} onRemove={attachments.remove} />
               <div className="flex items-end gap-2">
@@ -1064,17 +1116,38 @@ function BrandMark({ branding }: { branding: HostedChatBranding }) {
 }
 
 function EmptyState({
+  slug,
   branding,
   onPick,
+  onSend,
 }: {
+  slug: string
   branding: HostedChatBranding
   onPick: (prompt: string) => void
+  /** Send a message for the visitor: the recorded question again, under their rule. */
+  onSend: (text: string) => void
 }) {
+  // The question first (the greeting is the hook), then the recorded answer,
+  // then the rule the visitor can change and send the same question again.
+  const extras = !!branding.hasRecordedRun || !!branding.hasVisitorSettings
+  const { data: recorded } = useQuery({
+    queryKey: ['hosted-chat-recorded-run', slug],
+    queryFn: () => hostedChatApi.recordedRun(slug),
+    enabled: !!branding.hasRecordedRun,
+    retry: false,
+  })
   return (
-    <div className="flex flex-1 flex-col items-center justify-end pb-8 text-center">
-      <h1 className="font-heading text-3xl font-semibold tracking-tight">
+    <div className={cn('flex flex-1 flex-col items-center pb-8 text-center', extras ? 'justify-start gap-4 pt-6' : 'justify-end')}>
+      <h1 className={cn('font-heading font-semibold tracking-tight', extras ? 'text-2xl sm:text-3xl' : 'text-3xl')}>
         {branding.greeting || `How can I help?`}
       </h1>
+      {branding.hasRecordedRun && <RecordedRunCard slug={slug} />}
+      {branding.hasVisitorSettings && (
+        <VisitorSettingsPanel
+          slug={slug}
+          onRetry={recorded?.input ? () => onSend(recorded.input) : undefined}
+        />
+      )}
       {branding.suggestedPrompts.length > 0 && (
         // auto-fit rather than a fixed column count: three prompts
         // centre as a row instead of wrapping to 2 + an orphan.

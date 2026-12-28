@@ -57,6 +57,75 @@ export interface HostedChatBranding {
   visitorCanExport: boolean
   /** For oauth surfaces: the provider named on the sign-in button (Google, GitHub, ...). */
   signInProvider?: string | null
+  /** The chat shows a recorded test run first. */
+  hasRecordedRun?: boolean
+  /** Visitors may read how the agent is set up. */
+  showSetup?: boolean
+  /** Visitors may set numbers of their own (a travel time, a buffer). */
+  hasVisitorSettings?: boolean
+  /** Where to go next once the visitor has had an answer. */
+  nextStep?: { text: string; url: string } | null
+}
+
+/** A number the chat lets each visitor set for themselves. */
+export interface VisitorSettingField {
+  key: string
+  label: string
+  unit: string | null
+  min: number
+  max: number
+  default: number
+}
+
+export interface VisitorSettings {
+  fields: VisitorSettingField[]
+  values: Record<string, number>
+}
+
+/** A finished run the chat shows first, labelled as a recorded test run. */
+/**
+ * The try page's sign-up button, shown once the visitor has had an answer.
+ * Its link carries the visitor's settings into their own draft (a sealed
+ * handoff token through sign-up and the confirmation email's new tab),
+ * checked end to end on staging, so it may say it keeps them.
+ */
+export const TEMPLATE_START_LABEL = 'Keep my changes'
+
+/** A sealed token of this visitor's settings and the sign-up link carrying it. */
+export interface TemplateHandoff {
+  templateId: string
+  token: string
+  expiresAt: string
+  /** Null when the server does not know its dashboard's address. */
+  signUpUrl: string | null
+}
+
+export interface RecordedRun {
+  status: 'completed' | 'failed'
+  input: string
+  answer: string | null
+  error: string | null
+  ranAt: string
+  finishedAt: string | null
+  toolCalls: Array<{ tool: string; arguments: unknown; result: unknown; error: string | null }>
+}
+
+/** How the agent behind the chat is set up, when its owner shows it. */
+export interface AgentSetup {
+  name: string
+  description: string | null
+  mode: 'workflow' | 'autonomous'
+  instructions: string | null
+  personality: string | null
+  model: { connection: string; model: string | null } | null
+  tools: Array<{ name: string; description: string | null; kind: string; parameters: unknown; code: string | null }>
+  memory: { enabled: boolean; whose: string; save: string }
+  limits: {
+    messagesPerHourPerVisitor: number | null
+    messagesPerHourPerAddress: number | null
+    costCapPerRunCents: number | null
+  }
+  visitorSettings: VisitorSettingField[]
 }
 
 export interface HostedChatConversation {
@@ -153,6 +222,11 @@ export function reloadAfterVisitorDeletion(): void {
   window.location.reload()
 }
 
+/** Kept as a seam so the sign-up hand-off can be tested without navigating jsdom. */
+export function openSignUpPage(url: string): void {
+  window.location.assign(url)
+}
+
 export const hostedChatApi = {
   branding: (slug: string) =>
     client()
@@ -163,6 +237,39 @@ export const hostedChatApi = {
     client()
       .get(`/public/chat/${slug}/conversations`)
       .then((r) => unwrap<HostedChatConversation[]>(r.data)),
+
+  /** The recorded test run the chat shows first, or null. */
+  recordedRun: (slug: string) =>
+    client()
+      .get(`/public/chat/${slug}/recorded-run`)
+      .then((r) => unwrap<RecordedRun | null>(r.data) ?? null),
+
+  /**
+   * The sign-up link that carries this visitor's settings into their own
+   * copy of the agent (a sealed token), or null when the chat has none.
+   */
+  handoff: (slug: string) =>
+    client()
+      .get(`/public/chat/${slug}/handoff`)
+      .then((r) => unwrap<TemplateHandoff | null>(r.data) ?? null),
+
+  /** How the agent is set up, when the chat shows it. */
+  setup: (slug: string) =>
+    client()
+      .get(`/public/chat/${slug}/setup`)
+      .then((r) => unwrap<AgentSetup>(r.data)),
+
+  /** The settings this visitor may change, with their values. */
+  settings: (slug: string) =>
+    client()
+      .get(`/public/chat/${slug}/settings`)
+      .then((r) => unwrap<VisitorSettings>(r.data)),
+
+  /** Save some of this visitor's settings; answers all of them as they now are. */
+  saveSettings: (slug: string, values: Record<string, number>) =>
+    client()
+      .put(`/public/chat/${slug}/settings`, { values })
+      .then((r) => unwrap<VisitorSettings>(r.data)),
 
   /**
    * A conversation's transcript. `openRunId` names a reply still being

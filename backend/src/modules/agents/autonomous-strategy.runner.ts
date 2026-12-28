@@ -12,7 +12,19 @@ import { checkRunLimits, costCapOf, type ResolvedRunLimits } from './run-limits'
 import { Costs, Spent, addCosts, addSpend, costsOf, normaliseCurrency, spentCosts, usdOf } from '../../common/money';
 import { remainingCap } from '../../common/cost-caps';
 import { EXTRACT_CONTEXT_INSTRUCTION, ExtractedContext, parseExtractedContext } from './strategies/extract-context';
-import { bestOfNJudgePrompt, consensusJudgePrompt, parseBestOfNPick, parseConsensus } from './strategies/judging';
+import {
+  applyRecall,
+  bestOfNJudgePrompt,
+  confirmFindings,
+  consensusJudgePrompt,
+  creditsToConfirm,
+  markExclusive,
+  parseBestOfNPick,
+  parseConsensus,
+  responseLabels,
+  type JudgedFinding,
+} from './strategies/judging';
+import { checkMemo, entailmentPrompt, parseEntailment, parseRecall, recallPrompt, type MemoNote } from './strategies/attribution';
 import { AgentRoleCall, ModelRoleCall, RoleStamp, TeamRole, stampOf } from './autonomous-team';
 import { EXPLORER_TOOL_CALLS_DEFAULT } from './autonomous-models';
 
@@ -269,6 +281,31 @@ export const ANSWER_CHECK_ROLE: RoleStamp = { key: 'answer_check', name: 'Answer
  */
 export const CONTEXT_SUMMARY_ROLE: RoleStamp = { key: 'context_summary', name: 'Context summaries', purpose: 'summariser', kind: 'model' };
 
+/**
+ * The recall pass of a panel's attribution (AutonomousStrategyRunner
+ * recallCredits): the cheapest model the organization can route to whose
+ * context holds the prompt (about three characters a token) and a reply,
+ * within the judge's privacy tier and regions when the judge has them.
+ * Its calls are a line of their own in "Cost by role".
+ */
+export function attributionCheckRole(judge: Pick<ModelRoleCall, 'routing'>, promptChars: number): ModelRoleCall {
+  const { privacyTier, regions } = judge.routing ?? {};
+  return {
+    key: 'attribution_check',
+    name: 'Attribution check',
+    purpose: 'checker',
+    kind: 'model',
+    temperature: 0,
+    maxTokens: 4096,
+    routing: {
+      objective: 'cheapest',
+      minContextLength: Math.max(16_000, Math.ceil(promptChars / 3) + 4096),
+      ...(privacyTier ? { privacyTier } : {}),
+      ...(regions?.length ? { regions } : {}),
+    },
+  };
+}
+
 /** The request a model role makes: the base request on the role's model and sampling. */
 export function requestFor(role: ModelRoleCall, base: ChatRequest): ChatRequest {
   const { routing: _routing, model: _model, temperature: _t, maxTokens: _m, ...rest } = base;
@@ -498,6 +535,12 @@ export class AutonomousStrategyRunner {
    * (keptText), the main role's on a step of its own: the main role's
    * call step ends up recording the judged answer. They were cut to 200
    * characters, so a panel's memos could not be read back from the run.
+   *
+   * The judge sees each answer under its role's name, so it can say who
+   * raised what. The main role's step names the model that wrote its
+   * answer (`firstModel`, the loop's call) and says where that call's cost
+   * is counted (`costCountedIn: 'answer'`, the main role's answer step),
+   * so it does not read as a free call.
    */
   async panel(opts: {
     run: AgentRun;
@@ -506,43 +549,79 @@ export class AutonomousStrategyRunner {
     judge: ModelRoleCall;
     loopRequest: ChatRequest;
     first: string;
+    /** The model the loop's call answered on, which wrote `first`. */
+    firstModel?: string;
     limits: ResolvedRunLimits;
   }): Promise<{ content: string; agreement?: number; consensusReached: boolean; answers: number }> {
-    const { run, main, panelists, judge, loopRequest, first, limits } = opts;
+    const { run, main, panelists, judge, loopRequest, first, firstModel, limits } = opts;
     const answers: string[] = [first];
+    const names: string[] = [main.name];
+    // Who answered, in the order the judge reads them: the run view's columns.
+    const who: Array<{ roleKey: string; model?: string }> = [{ roleKey: main.key, ...(firstModel ? { model: firstModel } : {}) }];
     const question = latestUserText(loopRequest.messages, run.input);
     const results = await Promise.all(
-      panelists.map(async (p) => {
+      panelists.map(async (p): Promise<{ text: string; model?: string }> => {
         if (p.kind === 'agent') {
           const child = await this.runChild(run, p, p.agentId, question, limits);
           this.record(run, p, 'llm_call', { status: 'panel_answer', childRunId: child.childRunId, content: keptText(child.output), ...(child.error ? { error: child.error } : {}) }, null, { cost: child.cost, costs: child.costs, duration: child.duration, tokens: child.tokens });
-          return child.status === 'completed' ? child.output : '';
+          return { text: child.status === 'completed' ? child.output : '' };
         }
         const answer = await this.answerOver(run, p, loopRequest);
         this.record(run, p, 'llm_call', { status: 'panel_answer', content: keptText(answer.content) }, answer);
-        return answer.content;
+        return { text: answer.content, model: answer.model };
       }),
     );
-    for (const r of results) if (r && r.trim()) answers.push(r);
-    // The main role's own answer: its call is charged on the loop's step,
-    // which records the judged answer, so this step costs nothing.
-    this.record(run, main, 'llm_call', { status: 'panel_answer', content: keptText(first) }, null);
+    results.forEach((r, i) => {
+      if (r.text && r.text.trim()) {
+        answers.push(r.text);
+        names.push(panelists[i].name);
+        who.push({ roleKey: panelists[i].key, ...(r.model ? { model: r.model } : {}) });
+      }
+    });
+    // The main role's own answer: its call is charged on the main role's
+    // answer step (the loop's call), so this step names the model and
+    // points there instead of showing a cost of nothing.
+    this.record(
+      run,
+      main,
+      'llm_call',
+      { status: 'panel_answer', content: keptText(first), ...(firstModel ? { model: firstModel } : {}), costCountedIn: 'answer' },
+      null,
+    );
 
     if (answers.length < 2) {
       this.record(run, judge, 'judge', { strategy: 'panel', candidates: answers.length, agreement: 1, consensusReached: true, skipped: 'one answer' }, null);
       return { content: answers[0], agreement: 1, consensusReached: true, answers: answers.length };
     }
+    const labels = responseLabels(answers.length, names);
     const verdict = await this.callModel(run, judge, {
       messages: [
         ...(judge.instructions ? [{ role: 'system' as any, content: judge.instructions }] : []),
-        { role: 'user' as any, content: consensusJudgePrompt(answers, question) },
+        { role: 'user' as any, content: consensusJudgePrompt(answers, question, names) },
       ],
     });
     const threshold = 0.5;
-    const read = parseConsensus(verdict.content, answers.length, threshold);
+    // Findings none of whose judge credits stood are kept: the recall pass may credit them.
+    const read = parseConsensus(verdict.content, answers.length, threshold, labels, answers, { keepUncredited: true });
     // A judge that failed outright leaves the main role's answer standing.
     const fellBack = !!verdict.error || !read.answer.trim();
-    const content = fellBack ? first : read.answer;
+    let content = fellBack ? first : read.answer;
+    let findings = read.findings;
+    let memoNotes: MemoNote[] = [];
+    if (!fellBack && findings?.length) {
+      // Who raised what, read from each answer whole, then confirmed.
+      findings = await this.recallCredits(run, judge, findings, labels, answers);
+      findings = markExclusive(await this.confirmCredits(run, judge, findings), labels);
+      // The memo must not claim more agreement than the quotes and answers back.
+      const checked = checkMemo(
+        content,
+        findings.map((f) => ({ source: f.source, raisedBy: [...f.raisedBy, ...(f.unconfirmed ?? [])] })),
+        labels,
+        answers,
+      );
+      content = checked.memo;
+      memoNotes = checked.notes;
+    }
     this.record(
       run,
       judge,
@@ -553,11 +632,88 @@ export class AutonomousStrategyRunner {
         agreement: read.agreement,
         consensusReached: read.consensusReached,
         threshold,
-        ...(fellBack ? { fallback: 'main answer' } : { answer: keptText(content) }),
+        // The columns of the run view's findings comparison, and its rows:
+        // which of them raised each finding, each credit with the
+        // reviewer's quote (judging.ts splitFindings, attribution.ts).
+        reviewers: labels.map((label, i) => ({ label, ...who[i] })),
+        ...(fellBack
+          ? { fallback: 'main answer' }
+          : { answer: keptText(content), ...(findings?.length ? { findings } : {}), ...(memoNotes.length ? { memoNotes } : {}) }),
       },
       verdict,
     );
     return { content, agreement: read.agreement, consensusReached: read.consensusReached, answers: answers.length };
+  }
+
+  /**
+   * The recall pass (attribution.ts recallPrompt): one call per reviewer
+   * over that reviewer's whole answer with the whole findings list, on the
+   * cheapest model the organization can route to that holds the answer
+   * (attributionCheckRole, routing objective "cheapest", the judge's
+   * privacy tier and regions kept). A call that fails or a reply that
+   * cannot be read is tried once more on the judge's model; a reviewer
+   * still without a reading keeps the judge's credits (applyRecall). Each
+   * call is a step of its own (`attribution_check`, `pass: 'recall'`) with
+   * its cost, charged to the "Attribution check" line.
+   */
+  private async recallCredits(run: AgentRun, judge: ModelRoleCall, findings: JudgedFinding[], labels: string[], answers: string[]): Promise<JudgedFinding[]> {
+    const recall = await Promise.all(
+      labels.map(async (name, j) => {
+        const answer = answers[j] ?? '';
+        const prompt = recallPrompt(
+          name,
+          answer,
+          findings.map((f) => ({ finding: f.finding, ...(f.source ? { source: f.source } : {}), ...(f.unconfirmed?.includes(name) && f.quotes?.[name] ? { hint: f.quotes[name] } : {}) })),
+        );
+        const request = { messages: [{ role: 'user' as any, content: prompt }] };
+        const cheap = attributionCheckRole(judge, prompt.length);
+        let check = await this.callModel(run, cheap, request);
+        let entries = check.error ? null : parseRecall(check.content, findings.length);
+        let by: ModelRoleCall = cheap;
+        if (!entries) {
+          this.record(run, cheap, 'llm_call', { status: 'attribution_check', pass: 'recall', reviewer: name, findings: findings.length, unread: true }, check);
+          check = await this.callModel(run, judge, request);
+          entries = check.error ? null : parseRecall(check.content, findings.length);
+          by = judge;
+        }
+        this.record(
+          run,
+          by,
+          'llm_call',
+          {
+            status: 'attribution_check',
+            pass: 'recall',
+            reviewer: name,
+            findings: findings.length,
+            ...(entries ? { quoted: entries.filter((e) => typeof e === 'object').length } : { unread: true }),
+          },
+          check,
+        );
+        return entries;
+      }),
+    );
+    return applyRecall(findings, labels, answers, recall);
+  }
+
+  /**
+   * The entailment check on a panel's credits (attribution.ts
+   * entailmentPrompt), on the judge's model, in one call recorded as a
+   * step of its own. Its verdicts confirm or drop each credit; a call that
+   * fails or a reply that cannot be read leaves every credit unconfirmed.
+   */
+  private async confirmCredits(run: AgentRun, judge: ModelRoleCall, findings: JudgedFinding[]): Promise<JudgedFinding[]> {
+    const items = creditsToConfirm(findings);
+    if (!items.length) return confirmFindings(findings, []);
+    const check = await this.callModel(run, judge, { messages: [{ role: 'user' as any, content: entailmentPrompt(items) }] });
+    const verdicts = check.error ? null : parseEntailment(check.content, items.length);
+    this.record(
+      run,
+      judge,
+      'llm_call',
+      { status: 'attribution_check', pass: 'entailment', credits: items.length, ...(verdicts ? { confirmed: verdicts.filter(Boolean).length } : { unread: true }) },
+      check,
+    );
+    return confirmFindings(findings, verdicts);
   }
 
   /**

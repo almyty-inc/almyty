@@ -929,8 +929,12 @@ export class AuthService implements OnModuleInit {
    * `users.verificationToken` column in plaintext. Nothing has written that
    * column for a long time, so it verified no one, but it was a lookup by a
    * bearer secret stored in the clear; it is gone.
+   *
+   * Answers with the example the sign-up link chose (`template`, a catalog
+   * id, from the stored attribution), so the confirmation page, often in a
+   * new tab, can send the person on to their draft of it after sign-in.
    */
-  async verifyEmail(token: string): Promise<void> {
+  async verifyEmail(token: string): Promise<{ template: string | null; settings: string | null }> {
     if (!token || typeof token !== 'string') {
       throw new BadRequestException('Invalid verification token');
     }
@@ -981,6 +985,9 @@ export class AuthService implements OnModuleInit {
         console.warn(`Failed to enqueue lifecycle welcome for ${user.id}: ${err?.message}`);
       }
     }
+
+    const attribution = sanitizeSignupAttribution(user.signupAttribution);
+    return { template: attribution?.template ?? null, settings: attribution?.template_settings ?? null };
   }
 
   /**

@@ -374,7 +374,8 @@ export function AgentDetailPage() {
       {/* Run panel: opened by the header's Run button, inline in the page. */}
       {runPanelOpen && <RunPanel agent={agent} onClose={() => setRunPanelOpen(false)} />}
 
-      <AgentStats agent={agent} />
+      {/* A link to one run leads with that run: the agent's totals would push its answer below the fold. */}
+      {!runId && <AgentStats agent={agent} />}
 
 
       {/* Pipeline Canvas (read-only) -- hidden for autonomous agents */}

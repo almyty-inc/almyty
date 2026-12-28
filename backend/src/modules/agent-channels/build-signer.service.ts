@@ -25,6 +25,18 @@ import {
 /** Where the certificate password is written, for the tool to read. */
 const PASSWORD_FILENAME = 'certificate-password';
 
+/** Whether a file starts with a zip local-file header ("PK\x03\x04"). */
+export async function isZip(path: string): Promise<boolean> {
+  const handle = await fs.open(path, 'r').catch(() => null);
+  if (!handle) return false;
+  try {
+    const head = Buffer.alloc(4);
+    const { bytesRead } = await handle.read(head, 0, 4, 0);
+    return bytesRead === 4 && head.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  } finally {
+    await handle.close();
+  }
+}
 /**
  * Signing a built artifact as the customer.
  *
@@ -59,6 +71,11 @@ export class BuildSignerService {
     artifactPath: string;
     workDir: string;
     runner: ToolchainRunner;
+    /**
+     * The identifier the artifact was packaged under, used when the
+     * channel has not set one of its own (the packager's default).
+     */
+    bundleId?: string;
   }): Promise<SigningOutcome> {
     const kind = this.kindFor(params.platform);
     if (kind === 'none') {
@@ -66,13 +83,33 @@ export class BuildSignerService {
     }
 
     const channel = await this.channelFor(params.channelId);
+
+    // A macOS desktop build is a zipped .app, and rcodesign refuses a
+    // zip ("specified path is not of a recognized type"). Signing has to
+    // happen to the bundle inside, which is then zipped again. Read off
+    // the file's first bytes, not its name: the name follows the
+    // packaging the build asked for, the bytes follow what was built.
+    if (kind === 'apple' && (await isZip(params.artifactPath))) {
+      return this.inMacBundle(params, (appPath) =>
+        this.signArtifact(kind, channel, { ...params, artifactPath: appPath }),
+      );
+    }
+    return this.signArtifact(kind, channel, params);
+  }
+
+  private async signArtifact(
+    kind: SigningKind,
+    channel: AgentChannel | null,
+    params: { artifactPath: string; workDir: string; runner: ToolchainRunner; bundleId?: string },
+  ): Promise<SigningOutcome> {
     const credential = await this.credentialFor(channel);
     if (!credential) {
       // Shipping unsigned is a legitimate choice, and often the only
       // one available while a Developer ID is somewhere in Apple's
-      // paperwork. Give the artifact the customer's own identifier
-      // anyway, so it is not one of the world's many applications
-      // called "Electron".
+      // paperwork. Ad-hoc sign it anyway: the whole bundle sealed under
+      // the customer's own identifier, which macOS treats as an app from
+      // an unidentified developer (Open Anyway), instead of the linker's
+      // partial signature that it calls damaged.
       const stamped = await this.stampIdentifier(kind, channel, params);
       return {
         signed: false,
@@ -106,7 +143,7 @@ export class BuildSignerService {
       await fs.writeFile(certificatePath, identity.certificate, { mode: 0o600 });
       await fs.writeFile(passwordPath, identity.certificatePassword, { mode: 0o600 });
 
-      const bundleId = channel?.configuration?.bundleId;
+      const bundleId = channel?.configuration?.bundleId || params.bundleId;
 
       return kind === 'apple'
         ? await this.signApple(identity, params, certificatePath, passwordPath, bundleId)
@@ -124,20 +161,72 @@ export class BuildSignerService {
   }
 
   /**
-   * Ad-hoc sign, so an unsigned artifact still identifies as the
-   * customer's product.
+   * Run `step` on the .app inside a zipped macOS build, then zip the
+   * bundle back over the original.
+   *
+   * `zip -y` keeps the symlinks an Electron framework is built from
+   * (Versions/Current); following them would double the size and break
+   * the signature. When the zip cannot be opened the artifact is left
+   * exactly as it was.
+   */
+  private async inMacBundle(
+    params: { artifactPath: string; workDir: string; runner: ToolchainRunner },
+    step: (appPath: string) => Promise<SigningOutcome>,
+  ): Promise<SigningOutcome> {
+    const extractDir = join(params.workDir, 'mac-bundle');
+    try {
+      await fs.mkdir(extractDir, { recursive: true });
+      const unzipped = await params.runner.run('unzip', ['-q', params.artifactPath, '-d', extractDir], {
+        cwd: params.workDir,
+      });
+      const entries = unzipped.ok
+        ? await fs.readdir(extractDir, { withFileTypes: true }).catch(() => [])
+        : [];
+      const app = entries.find((entry) => entry.isDirectory() && entry.name.endsWith('.app'));
+      if (!app) {
+        return {
+          signed: false,
+          notarised: false,
+          error: 'The macOS build could not be opened for signing, so it ships with only the linker signature.',
+          log: unzipped.output,
+        };
+      }
+
+      const outcome = await step(join(extractDir, app.name));
+
+      const rezipped = `${params.artifactPath}.signed.zip`;
+      const zipped = await params.runner.run('zip', ['-qry', rezipped, app.name], { cwd: extractDir });
+      if (!zipped.ok) {
+        await fs.rm(rezipped, { force: true }).catch(() => undefined);
+        return {
+          signed: false,
+          notarised: false,
+          error: 'The signed macOS app could not be zipped again, so the build ships as packaged.',
+          log: `${outcome.log}\n${zipped.output}`.trim(),
+        };
+      }
+      await fs.rename(rezipped, params.artifactPath);
+      return outcome;
+    } finally {
+      await fs.rm(extractDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Ad-hoc sign, so an unsigned artifact carries a complete signature
+   * under the customer's identifier.
    *
    * Best effort in every direction: only Apple platforms care, only
-   * when a bundle id was set, and only when the tool is present. A
+   * when a bundle id is known, and only when the tool is present. A
    * failure here changes nothing about the artifact that was already
    * going to ship.
    */
   private async stampIdentifier(
     kind: SigningKind,
     channel: AgentChannel | null,
-    params: { artifactPath: string; workDir: string; runner: ToolchainRunner },
+    params: { artifactPath: string; workDir: string; runner: ToolchainRunner; bundleId?: string },
   ): Promise<string> {
-    const bundleId = channel?.configuration?.bundleId;
+    const bundleId = channel?.configuration?.bundleId || params.bundleId;
     if (kind !== 'apple' || !bundleId) return '';
 
     const tool = SIGNING_TOOL.apple!;

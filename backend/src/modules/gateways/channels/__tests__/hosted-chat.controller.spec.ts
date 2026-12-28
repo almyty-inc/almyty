@@ -80,6 +80,12 @@ describe('HostedChatController', () => {
       // The reply stream only ever finds a visitor; it never makes one.
       findEndUser: jest.fn(async () => endUser),
       openRunOf: jest.fn(async () => null),
+      // What the chat shows besides the conversation (web-chat-extras.ts).
+      settingsForRun: jest.fn(async () => []),
+      visitorSettings: jest.fn(async () => ({ fields: [], values: {} })),
+      saveVisitorSettings: jest.fn(async () => ({ fields: [], values: {} })),
+      recordedRun: jest.fn(async () => null),
+      setupOf: jest.fn(async () => ({})),
     };
     gatewayRateLimit = {
       check: jest.fn(async () => ({ limited: false })),
@@ -826,6 +832,58 @@ describe('HostedChatController', () => {
         'at most 5 attachments per message',
       );
       await expect(controller.postMessage('acme', { message: 'hi', attachmentIds: [{ id: 'x' }] }, req(), res)).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('visitor settings, recorded run and setup', () => {
+    const saved = [{ key: 'travelMinutes', label: 'Travel time', unit: 'minutes', value: 60, source: 'saved' }];
+
+    it("hands the visitor's settings to the run, read when the message arrives", async () => {
+      hostedChat.settingsForRun.mockResolvedValue(saved);
+      await controller.postMessage('acme', { message: 'Landing 09:20, meeting 10:00' }, req(), res);
+      expect(hostedChat.settingsForRun).toHaveBeenCalledWith(expect.objectContaining({ id: 'gw-1' }), endUser);
+      const options = agentRuntimeService.startRun.mock.calls[0][4];
+      expect(options.metadata.visitorSettings).toEqual(saved);
+      // The visitor's words go to the run as they wrote them: the settings travel beside them.
+      expect(agentRuntimeService.startRun.mock.calls[0][3]).toBe('Landing 09:20, meeting 10:00');
+    });
+
+    it('puts no settings on a run when the chat offers none', async () => {
+      await controller.postMessage('acme', { message: 'hi' }, req(), res);
+      expect(agentRuntimeService.startRun.mock.calls[0][4].metadata).not.toHaveProperty('visitorSettings');
+    });
+
+    it('saves settings for the visitor behind the cookie, counted against their own limit', async () => {
+      hostedChat.saveVisitorSettings.mockResolvedValue({ fields: [], values: { travelMinutes: 60 } });
+      const out = await controller.saveSettings('acme', { values: { travelMinutes: 60 } }, req(), res);
+      expect(hostedChat.saveVisitorSettings).toHaveBeenCalledWith(expect.objectContaining({ id: 'gw-1' }), endUser, { travelMinutes: 60 });
+      expect(gatewayRateLimit.checkVisitor).toHaveBeenCalled();
+      expect(out.data.values).toEqual({ travelMinutes: 60 });
+    });
+
+    it('refuses a save over the visitor limit and saves nothing', async () => {
+      gatewayRateLimit.checkVisitor.mockResolvedValue({ limited: true, code: 'VISITOR_RATE_LIMITED', message: 'Too many', retryAfterSeconds: 9 });
+      const failure = await controller.saveSettings('acme', { values: { travelMinutes: 60 } }, req(), res).catch((e) => e);
+      expect(failure.getStatus()).toBe(429);
+      expect(hostedChat.saveVisitorSettings).not.toHaveBeenCalled();
+    });
+
+    it('a chat that requires sign-in shows its recorded run and setup to signed-in visitors only', async () => {
+      hostedChat.requiresAuth.mockReturnValue(true);
+      hostedChat.isAuthorized.mockReturnValue(false);
+      hostedChat.findEndUser.mockResolvedValue(null);
+      const failure = await controller.recordedRun('acme', req(), res).catch((e) => e);
+      expect(failure.getStatus()).toBe(401);
+      expect(hostedChat.recordedRun).not.toHaveBeenCalled();
+      const setupFailure = await controller.setup('acme', req(), res).catch((e) => e);
+      expect(setupFailure.getStatus()).toBe(401);
+    });
+
+    it('serves the recorded run of a public chat without making a visitor', async () => {
+      hostedChat.recordedRun.mockResolvedValue({ status: 'completed', input: 'x' });
+      const out = await controller.recordedRun('acme', req(), res);
+      expect(out.data).toEqual({ status: 'completed', input: 'x' });
+      expect(hostedChat.resolveEndUser).not.toHaveBeenCalled();
     });
   });
 });

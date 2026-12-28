@@ -8,7 +8,7 @@ import {
   recoverFromStaleOrganizationContext,
 } from '@/store/organization-selection'
 import type { ApiKeyView, ConnectApiInput, ConnectApiResult, SetApiKeyInput, SharedSignIn } from '@/types/api-connect'
-import type { AgentExecution, AgentRun, OperationOutline } from '@/types'
+import type { Agent, AgentExecution, AgentModels, AgentRun, OperationOutline } from '@/types'
 import type { DeliveryOptions, SchedulePreview, ScheduleRequest, ScheduleView } from '@/lib/schedule'
 import type { AgentWakeRow, AlwaysOnInput, AlwaysOnView } from '@/lib/always-on'
 import type { SignupAttribution } from '@/lib/signup-attribution'
@@ -389,7 +389,9 @@ export const authApi = {
   // always returns 200, so the UI shows a neutral confirmation.
   resendVerificationByEmail: (email: string) =>
     apiPost('/auth/resend-verification-email', { email }),
-  verifyEmail: (token: string) => apiPost('/auth/verify-email', { token }),
+  /** `template`: the example the sign-up link chose, if any (a catalog id). */
+  verifyEmail: (token: string) =>
+    apiPost<{ template?: string | null; settings?: string | null } | null>('/auth/verify-email', { token }),
 
   // Enumeration-safe: the backend always returns 200 regardless of whether
   // the email maps to an account, so the UI must not reveal the outcome.
@@ -1041,6 +1043,14 @@ export const agentsApi = {
   getExecutions: (id: string, params?: any) => apiGet(`/agents/${id}/executions`, { params }),
   // Templates
   getTemplates: () => apiGet('/agents/templates'),
+  /** Your own draft from a catalog template (a "Build this" link); `models` among your own connections. */
+  createFromTemplate: (templateId: string, models?: AgentModels, settings?: Record<string, number>, handoff?: string | null) =>
+    apiPost<Agent>('/agents/from-template', {
+      templateId,
+      ...(models ? { models } : {}),
+      ...(settings && Object.keys(settings).length ? { settings } : {}),
+      ...(handoff ? { handoff } : {}),
+    }),
   // Versioning
   getVersions: (id: string) => apiGet(`/agents/${id}/versions`),
   rollback: (id: string, versionIndex: number) => apiPost(`/agents/${id}/versions/${versionIndex}/rollback`),

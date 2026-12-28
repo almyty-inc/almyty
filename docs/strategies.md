@@ -127,6 +127,48 @@ model the way it reads an `llm_call`'s, so a judge role removed later
 shows up there as `Judge on "consensus" needs a provider or routing
 policy`.
 
+### Who caught what: credits backed by quotes
+
+An autonomous panel's judge also lists each finding of its answer and the
+reviewers that made it. The judge's credits are only a starting point: a
+judge writing a long memo misses reviewers who did make a point. So once
+the list is in, one cheap call per reviewer (the cheapest model your
+organization can route to that holds the answer, a step of its own named
+"Attribution check" with its cost) reads that reviewer's whole answer
+against the whole list and returns, for each finding, a short quote copied
+from the answer, "not raised", or "unsure". Every quote, the judge's and
+these, is checked before the run view shows a mark
+(`strategies/attribution.ts`):
+
+- the quote is in that reviewer's full answer (case, quote marks, markdown
+  and spacing set aside; a quote of six or more words may differ by one
+  word in ten);
+- every figure and abbreviation the finding names (EUR 17,100, 12 months,
+  DPA) is in the quote, so a figure one reviewer worked out is not
+  credited to the others;
+- a finding that something is missing has a quote that says so, in words
+  or by asking to add it ("Add a DPA as a schedule" does; "they will
+  likely accept a standard DPA" and "every sub-processor is bound by a
+  data processing agreement" do not);
+- when the finding names a clause, the reviewer's answer mentions it.
+
+The credits that pass go to the judge's model in one more call, which
+answers yes or no for each: does the quote state the finding, or only
+touch the same subject? A no drops the credit. A check that fails leaves
+the credit unconfirmed: shown as "?". A finding with no credit left is
+dropped. "Only X caught this" shows only when every other reviewer was
+checked and did not make the point (its reader said "not raised", its
+quote failed the checks, or the yes/no call said no); an "unsure" or a
+failed reader means no "only". Where the answer claims "all three
+reviewers" for a clause fewer answers mention, the phrase is replaced by
+the names of those that do, never by "only"; a claim of agreement on
+everything ("agreed on every major risk") is taken out; other claims that
+go further than the answers are listed under the comparison (`memoNotes`).
+
+The run view shows at most eight findings, the ones a single reviewer
+caught first, then the must-change ones (`priority: "high"`), with "Show
+all" for the rest. Opening a finding shows the quotes.
+
 ### What a compiled strategy answers with
 
 An output node with no mapping answers with every node's output keyed by

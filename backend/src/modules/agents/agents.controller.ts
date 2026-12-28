@@ -25,6 +25,7 @@ import { AgentsService, AgentSearchFilters } from './agents.service';
 import { AgentRuntimeService } from './agent-runtime.service';
 import { CreateAgentDto } from './dto/create-agent.dto';
 import { UpdateAgentDto } from './dto/update-agent.dto';
+import { CreateFromTemplateDto } from './dto/create-from-template.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { PrivateAgentGuard } from '../../common/authorization/private-resource.guard';
@@ -124,6 +125,49 @@ export class AgentsController {
           success: false,
           message: error.message,
           error: 'AGENT_CREATION_FAILED',
+        },
+        error.status || HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
+  /**
+   * The caller's own draft from a catalog template: where a "Build this"
+   * link lands after sign-up or sign-in. An unknown id is a 404 the page
+   * ignores; only the template's words, steps and the tools it ships are copied.
+   */
+  @Post('from-template')
+  @Roles('member', 'admin', 'owner')
+  @RbacAction(RBAC_PERMISSIONS.AGENTS_CREATE)
+  @ApiOperation({ summary: 'Create your own draft agent from a template' })
+  @ApiResponse({ status: 201, description: 'Draft created, or the one made from this template in the last day returned' })
+  @ApiResponse({ status: 404, description: 'No template with that id' })
+  async createFromTemplate(
+    @Body(ValidationPipe) body: CreateFromTemplateDto,
+    @Request() req: any,
+  ) {
+    const organizationId = req.user.currentOrganizationId;
+    if (!organizationId) {
+      throw new HttpException(
+        { success: false, message: 'No organization found', error: 'NO_ORGANIZATION' },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const userId = req.user.sub || req.user.id;
+    try {
+      const { agent, created } = await this.agentsService.createFromTemplate(body.templateId, organizationId, userId, {
+        models: body.models,
+        settings: body.settings,
+        // A try page's sealed token of what the visitor set (template-handoff.ts).
+        handoff: body.handoff,
+      });
+      return { success: true, data: agent, created };
+    } catch (error) {
+      throw new HttpException(
+        {
+          success: false,
+          message: error.message,
+          error: error.status === HttpStatus.NOT_FOUND ? 'TEMPLATE_NOT_FOUND' : 'AGENT_CREATION_FAILED',
         },
         error.status || HttpStatus.BAD_REQUEST,
       );

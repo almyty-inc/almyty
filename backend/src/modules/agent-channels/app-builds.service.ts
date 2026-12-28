@@ -372,7 +372,14 @@ export class AppBuildsService {
     // the file itself rather than returning a URL that resolves to
     // nothing, which is what this used to do.
     if (this.storage.canPresign) {
-      return this.storage.getSignedUrl(build.artifactKey!, DOWNLOAD_URL_TTL_SECONDS);
+      // Named like the artifact route names it (<product>-<version>-
+      // <platform>.zip), through the link's Content-Disposition. Without
+      // it the file landed as "<build id>.zip" (Second Look 2).
+      const channel = build.channelId
+        ? await this.channelRepository.findOne({ where: { id: build.channelId, organizationId } })
+        : null;
+      const name = downloadedFilename(channel?.slug ?? 'app', build.version, build.platform, build.artifactKey);
+      return this.storage.getSignedUrl(build.artifactKey!, DOWNLOAD_URL_TTL_SECONDS, name);
     }
 
     if (!build.channelId || !build.agentId) throw new NotFoundException('That channel no longer exists.');

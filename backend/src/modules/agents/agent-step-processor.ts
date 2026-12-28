@@ -1144,11 +1144,15 @@ export class AgentStepProcessor {
           // Memory tools go through the agent's memory settings (whose
           // memory, which account, the never-save rules); offered, and so
           // answered, only when its memory is on.
-          const memoryTool = !!agent.memoryConfig?.enabled && (toolCall.name === 'store_memory' || toolCall.name === 'recall_memory');
+          const memoryTool =
+            !!agent.memoryConfig?.enabled &&
+            (toolCall.name === 'store_memory' || toolCall.name === 'recall_memory' || toolCall.name === 'forget_memory');
           const builtInResult: { result?: any; error?: string; status?: 'sleeping' | 'waiting_input' } | null = memoryTool
             ? toolCall.name === 'store_memory'
               ? await memory.store(agent, run, team, toolCall.parameters || {})
-              : await memory.recall(agent, run, toolCall.parameters || {})
+              : toolCall.name === 'forget_memory'
+                ? await memory.forget(agent, run, toolCall.parameters || {})
+                : await memory.recall(agent, run, toolCall.parameters || {})
             : await this.s.builtInTools.executeBuiltInTool(
                 toolCall.name,
                 // request_approval records its call id on the approval, so the
@@ -1947,6 +1951,7 @@ export class AgentStepProcessor {
             judge: team.judge ?? team.main,
             loopRequest: chatRequest,
             first: finalContent,
+            firstModel: llmResponse.model,
             limits: resolvedLimits,
           });
           finalContent = agreed.content;
@@ -2219,7 +2224,9 @@ export class AgentStepProcessor {
           // false for exactly the case people look at most.
           output: {
             status: 'completed',
-            content: finalContent.substring(0, 200),
+            // Whole (keptText), as the run's Output shows it: a 200-character
+            // preview here read as a different answer from the Output's.
+            content: keptText(finalContent),
             ...answeredBy({ model: finalCall.model, routing: finalCall.routing }, acting),
             ...(finalCall.fallback ? { answerFallback: finalCall.fallback } : {}),
           },

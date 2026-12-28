@@ -44,6 +44,8 @@ import { DeleteRunButton } from './delete-run-button'
 import { useCanManageAgent } from '@/hooks/use-organization-role'
 import { RouteTraceTimeline } from './route-trace-timeline'
 import { RoleCostTable, SpecialistLine, StepRoleLine, hasStepSummary, stepSummary, teammateToolLabels } from './run-roles'
+import { STRATEGY_LABELS } from '@/components/agents/builder/agent-models'
+import type { AutonomousStrategyKey } from '@/types/agent-models'
 import { DeliveryNote } from './schedule-card'
 import { executionModels } from './routing-attribution'
 import { STEP_NAMES, stepNameOf } from '../step-values'
@@ -52,6 +54,7 @@ import type { MachineProblemInfo } from '@/components/runners/hosted-shared'
 import { useLiveRun, type LiveRunConnection } from '@/hooks/use-live-run'
 import { AssistantMarkdown } from '@/components/hosted-chat/assistant-markdown'
 import { JudgedAnswer, RawStepData, StepBody, StepOutputValue, TeammateExchange } from './step-body'
+import { PanelFindings } from './panel-findings'
 
 interface RunsTabProps {
   /** Autonomous runs. */
@@ -78,16 +81,35 @@ interface RunsTabProps {
   loading?: boolean
 }
 
+/** How long an answer may be before the run view folds it to its first part. */
+const LONG_OUTPUT_CHARS = 1200
+const LONG_OUTPUT_LINES = 16
+
 /**
  * A run's output. Text is the agent's answer, rendered from its markdown
  * the way Try it and the web chat render it (an agent's tables showed as
- * pipes here); anything else is shown as JSON.
+ * pipes here); anything else is shown as JSON. A long answer shows its
+ * first part until "Show all", then grows with the page like the steps:
+ * a long memo boxed at 400px scrolled inside itself and could not be read
+ * top to bottom.
  */
 export function RunOutput({ output }: { output: unknown }) {
+  const [expanded, setExpanded] = useState(false)
   if (typeof output === 'string') {
+    const long = output.length > LONG_OUTPUT_CHARS || output.split('\n').length > LONG_OUTPUT_LINES
     return (
-      <div data-testid="run-output" className="rounded-lg border bg-surround p-3 text-sm break-words max-h-[400px] overflow-auto">
-        <AssistantMarkdown>{output}</AssistantMarkdown>
+      <div>
+        <div
+          data-testid="run-output"
+          className={cn('rounded-lg border bg-surround p-3 text-sm break-words [overflow-wrap:anywhere]', long && !expanded && 'max-h-[24rem] overflow-hidden')}
+        >
+          <AssistantMarkdown>{output}</AssistantMarkdown>
+        </div>
+        {long && (
+          <Button variant="link" size="sm" className="h-auto px-0 pt-1 text-xs" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? 'Show less' : 'Show all'}
+          </Button>
+        )}
       </div>
     )
   }
@@ -100,6 +122,40 @@ export function RunOutput({ output }: { output: unknown }) {
 /** Whether any of the run's calls went through routing, so there is a route to show. */
 export function runRouted(run: Pick<AgentRun, 'steps'>): boolean {
   return (run.steps ?? []).some((s) => !!(s.output as any)?.routing)
+}
+
+/**
+ * The work mode the run ran in (`run.metadata.strategy`), as a fact in the
+ * opened run's header. It was shown only beside "Cost by role", which now
+ * sits closed under the steps; the mode belongs with the run's other facts.
+ * Nothing for a run that does not record one.
+ */
+export function workModeFact(run: Pick<AgentRun, 'metadata'>): Array<[label: string, value: string]> {
+  const strategy = run.metadata?.strategy as AutonomousStrategyKey | undefined
+  if (!strategy || typeof strategy !== 'string') return []
+  return [['Work mode', STRATEGY_LABELS[strategy] ?? strategy]]
+}
+/** The statuses of the step that carries the main role's answer call, and its cost. */
+const ANSWER_STEP_STATUSES = new Set(['drafted', 'completed'])
+
+/**
+ * Where a step's call is charged, when it is charged on another step: a
+ * panel's main-role answer is the loop's own call, whose cost is on the
+ * main role's answer step (`costCountedIn: 'answer'`). "Cost in step 5"
+ * rather than $0, which read as a free call. Null for every other step.
+ */
+export function costElsewhereNote(steps: AgentRun['steps'] | undefined, index: number): string | null {
+  const list = steps ?? []
+  const out = (list[index]?.output ?? null) as any
+  if (!out || out.costCountedIn !== 'answer') return null
+  const key = (list[index] as any)?.role?.key
+  for (let j = index + 1; j < list.length; j++) {
+    const s = list[j] as any
+    if (s?.type === 'llm_call' && ANSWER_STEP_STATUSES.has(s?.output?.status) && (!key || s?.role?.key === key)) {
+      return `Cost in step ${j + 1}`
+    }
+  }
+  return 'Cost counted on the answer step'
 }
 
 /** A tool step whose hosted machine could not start: the backend's sentence and the masked raw error. */
@@ -542,6 +598,7 @@ function OpenedRun({
           </>
         }
         facts={[
+          ...workModeFact(run),
           ['Steps', String(runStepCount(run)), runTurnsTitle(run)],
           ['Cost', formatCosts(run.costs, run.totalCost), costsTitle(run.costs, run.totalCost)],
           ['Tokens', run.totalTokens > 0 ? run.totalTokens.toLocaleString() : '--'],
@@ -549,6 +606,26 @@ function OpenedRun({
         ]}
       />
       <CardContent className="flow-root space-y-4">
+        {/* The outcome first: how it ended, who caught what, and the answer.
+            The input, the steps and the cost come after, for whoever wants
+            to know how it got there. */}
+        {/* Error: a run that stopped on a limit says which, and what it had done (lib/run-stopped.ts). */}
+        {stopped ? (
+          <RunStoppedNote stopped={stopped} />
+        ) : run.error && (
+          <div className="rounded-lg border border-danger-border bg-danger-subtle p-3 text-sm text-danger">
+            {run.error}
+          </div>
+        )}
+        {/* A panel: one row per finding, one column per reviewer (panel-findings.tsx). */}
+        <PanelFindings run={run} />
+        {/* Output */}
+        {run.output && (
+          <div>
+            <h4 className="text-sm font-semibold mb-1.5">Output</h4>
+            <RunOutput output={run.output} />
+          </div>
+        )}
         {/* What the run was asked. */}
         <RunInput input={run.input} wokenBy={runWokenBy(run)} />
         {/* A run held for a person: the request beside its steps
@@ -569,8 +646,6 @@ function OpenedRun({
             <RouteTraceTimeline agentId={agentId} executionId={run.id} />
           </div>
         )}
-        {/* Which role spent what, for runs of an agent with several models */}
-        <RoleCostTable run={run} />
         {/* Steps: the model and tool history, in order. */}
         {run.steps && run.steps.length > 0 && (
           <div>
@@ -606,7 +681,9 @@ function OpenedRun({
                   </div>
                   <div className="ml-auto text-xs tabular-nums text-muted-foreground shrink-0 text-right sm:ml-0">
                     {step.duration ? formatDuration(step.duration) : ''}
-                    {Object.keys(costsOf(step)).length ? <span title={costsTitle(step.costs, step.cost)}>{` / ${formatCosts(step.costs, step.cost)}`}</span> : ''}
+                    {costElsewhereNote(run.steps, idx) ? (
+                      <span data-testid={`run-step-${idx}-cost-elsewhere`}>{`${step.duration ? ' / ' : ''}${costElsewhereNote(run.steps, idx)}`}</span>
+                    ) : Object.keys(costsOf(step)).length ? <span title={costsTitle(step.costs, step.cost)}>{` / ${formatCosts(step.costs, step.cost)}`}</span> : ''}
                   </div>
                 </div>
                 )
@@ -629,21 +706,8 @@ function OpenedRun({
             </div>
           </Disclosure>
         )}
-        {/* Error: a run that stopped on a limit says which, and what it had done (lib/run-stopped.ts). */}
-        {stopped ? (
-          <RunStoppedNote stopped={stopped} />
-        ) : run.error && (
-          <div className="rounded-lg border border-danger-border bg-danger-subtle p-3 text-sm text-danger">
-            {run.error}
-          </div>
-        )}
-        {/* Output */}
-        {run.output && (
-          <div>
-            <h4 className="text-sm font-semibold mb-1.5">Output</h4>
-            <RunOutput output={run.output} />
-          </div>
-        )}
+        {/* Which role spent what, for runs of an agent with several models: closed, the total beside it. */}
+        <RoleCostTable run={run} collapsed />
         {/* Promote a completed run to a reusable skill, in place */}
         {run.status === 'completed' && <PromoteRunSection runId={run.id} />}
       </CardContent>

@@ -18,6 +18,7 @@ import { windowNote } from './date-arithmetic';
 import { editorContextNote } from './client-tools';
 import { UNFINISHED_RUN_STATUSES, actionsOf, leaveOutRuns, unfinishedWakesNote } from './always-on/unfinished-wakes';
 import { toolIdsOf } from './run-actions';
+import { visitorSettingsNote } from './visitor-settings-note';
 
 /**
  * How a save is written: a plain statement that is true now, dates resolved.
@@ -151,6 +152,11 @@ export class AgentRuntimeBuilders {
     // [INSTRUCTIONS] — what to do
     parts.push(`[INSTRUCTIONS]\n${agent.instructions || 'You are a helpful autonomous agent.'}`);
 
+    // [VISITOR SETTINGS] — what the web chat visitor set for themselves
+    // (a travel time, a buffer), kept per visitor and given to every run.
+    const visitorSettings = visitorSettingsNote(run);
+    if (visitorSettings) parts.push(visitorSettings);
+
     // [ALREADY REPORTED — DO NOT LIST AGAIN] — right beside the task, for an
     // agent told not to repeat earlier reports: what its earlier answers
     // listed, the list its answer is checked against (alreadyReportedFor).
@@ -226,6 +232,7 @@ export class AgentRuntimeBuilders {
     if (agent.memoryConfig?.enabled) {
       toolLines.push(`- store_memory: ${storeMemoryDescription(agent)}`);
       toolLines.push('- recall_memory: Search your memory');
+      toolLines.push('- forget_memory: Delete something from your memory when asked to forget it');
     }
     parts.push(`[AVAILABLE TOOLS]\nYou have access to these tools:\n${toolLines.join('\n')}`);
     const askFirst = askFirstNote(agent, run, tools as any);
@@ -361,6 +368,7 @@ export class AgentRuntimeBuilders {
     if (agent.memoryConfig?.enabled) {
       defs.push({ ...BUILT_IN_TOOLS.store_memory, description: storeMemoryDescription(agent) });
       defs.push(BUILT_IN_TOOLS.recall_memory);
+      defs.push(BUILT_IN_TOOLS.forget_memory);
     }
 
     // Agent creation and invocation tools (only when canCreateAgents is enabled)

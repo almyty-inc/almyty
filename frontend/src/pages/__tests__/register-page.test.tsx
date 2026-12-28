@@ -227,4 +227,57 @@ describe('RegisterPage', () => {
     await waitFor(() => expect(ctl.register).toHaveBeenCalled())
     expect(ctl.register.mock.calls[0][6]).toBeUndefined()
   })
+
+  // A "Build this" link: the chosen example and the visitor's change go
+  // with the form (attribution, kept on the user) and in the sign-in
+  // link, so either tab signs in to /start/<id> and the draft.
+  it('carries ?template=&settings= into the sign-up and back to /start/<id> after sign-in', async () => {
+    ctl.search = 'template=ask-me-first&settings=travelMinutes:60&utm_source=almyty.com'
+    const start = '/start/ask-me-first?settings=travelMinutes%3A60'
+    const signIn = `/auth/login?returnTo=${encodeURIComponent(start)}`
+    const user = userEvent.setup()
+    render(<RegisterPage />)
+    expect(screen.getByText(/your own copy of the example/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', signIn)
+    await fillValidForm(user)
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+    await waitFor(() => expect(ctl.register).toHaveBeenCalled())
+    expect(ctl.register.mock.calls[0][6]).toEqual({
+      utm_source: 'almyty.com',
+      template: 'ask-me-first',
+      template_settings: 'travelMinutes:60',
+    })
+    expect(await screen.findByText(/here or in the tab the email opens/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', signIn)
+  })
+
+  // The try page's "Keep my changes": a sealed token of the
+  // visitor's settings goes to the server with the form (which keeps only
+  // the settings) and in the same-tab sign-in link.
+  it('carries a try page ?handoff= token into the sign-up and back to /start/<id> after sign-in', async () => {
+    const token = `sealed-handoff_${'a'.repeat(40)}`
+    ctl.search = `template=ask-me-first&handoff=${token}`
+    const start = `/start/ask-me-first?handoff=${token}`
+    const signIn = `/auth/login?returnTo=${encodeURIComponent(start)}`
+    const user = userEvent.setup()
+    render(<RegisterPage />)
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', signIn)
+    await fillValidForm(user)
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+    await waitFor(() => expect(ctl.register).toHaveBeenCalled())
+    expect(ctl.register.mock.calls[0][6]).toEqual({ template: 'ask-me-first', template_handoff: token })
+  })
+
+  it('a malformed template id is ignored: an ordinary sign-up', async () => {
+    ctl.search = 'template=' + encodeURIComponent('../agents/1')
+    render(<RegisterPage />)
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/auth/login')
+  })
+
+  it('keeps nothing about the example in the browser\'s storage', async () => {
+    ctl.search = 'template=ask-me-first'
+    render(<RegisterPage />)
+    expect(localStorage.length).toBe(0)
+    expect(sessionStorage.length).toBe(0)
+  })
 })

@@ -13,6 +13,7 @@ import { NextStepsBar } from '@/components/agents/builder/next-steps-bar'
 import { TestPanel } from '@/components/agents/builder/test-panel'
 import { CanvasArea } from '@/components/agents/builder/canvas-area'
 import { AutonomousConfig, type AutonomousConfigProps } from '@/components/agents/builder/autonomous-config'
+import { TemplateDraftNotice } from '@/components/agents/builder/template-draft-notice'
 import { RunLimitsSection, useOrgRunLimits } from '@/components/agents/builder/run-limits-section'
 import { modelsFromAgent, modelsPayload, modelsProblems, newAgentModels, splitAgentTeammates } from '@/components/agents/builder/agent-models'
 import { memoryProblems } from '@/components/agents/builder/memory-section'
@@ -25,6 +26,7 @@ import { asProviderList, useModelCards, useProviderList } from '@/components/mod
 import { starterDefault } from '@/lib/starter-model'
 
 import { agentsApi, toolsApi } from '@/lib/api'
+import { agentTemplatesQuery } from '@/lib/list-queries'
 import { captureEvent } from '@/lib/analytics'
 import { useOrganizationStore } from '@/store/organization'
 import { useNotifications } from '@/store/app'
@@ -172,11 +174,7 @@ export function AgentBuilderPage() {
 
   // Fetch templates for template-based creation
   const { data: templatesData } = useQuery({
-    queryKey: ['agent-templates'],
-    queryFn: async () => {
-      const d = await agentsApi.getTemplates()
-      return d || []
-    },
+    ...agentTemplatesQuery,
     enabled: !!templateId && !isEditing,
   })
 
@@ -221,7 +219,8 @@ export function AgentBuilderPage() {
     } else if (!isEditing && templateId && Array.isArray(templatesData)) {
       // Initialize from template
       const template = templatesData.find((t: any) => t.id === templateId)
-      if (template) {
+      // A template that brings its own tools goes to its start page (below).
+      if (template && !template.tools?.length) {
         setAgentName(template.name)
         setAgentDescription(template.description || '')
         // A template is the steps it lays out: a workflow, unless it says otherwise.
@@ -259,6 +258,15 @@ export function AgentBuilderPage() {
       pipeline.setInitialized(true)
     }
   }, [isEditing, agentData, pipeline.initialized, pipeline.setNodes, pipeline.setEdges, pipeline.setInitialized, templateId, templatesData])
+
+  // A template that brings its own tools (ask-me-first brings its time
+  // check) cannot be laid out here: the tools have to exist first. The
+  // example's start page makes the draft, tools and all, and opens it.
+  useEffect(() => {
+    if (isEditing || !templateId || !Array.isArray(templatesData)) return
+    const template = templatesData.find((t: any) => t.id === templateId)
+    if (template?.tools?.length) navigate(`/start/${encodeURIComponent(template.id)}`, { replace: true })
+  }, [isEditing, templateId, templatesData, navigate])
 
   // ── Validation ──────────────────────────────────────────────────────────
   // The graph rules live in validateWorkflowGraph, which mirrors the server's
@@ -670,6 +678,14 @@ export function AgentBuilderPage() {
             />
           </div>
         </div>
+      )}
+      {/* A draft made from a website example: what it needs, and what a run costs. */}
+      {isEditing && typeof (agentData as Agent | undefined)?.metadata?.templateId === 'string' && (
+        <TemplateDraftNotice
+          templateId={(agentData as Agent).metadata!.templateId}
+          models={agentModels}
+          toolIds={agentToolIds}
+        />
       )}
       {/* Main content: Workflow pipeline or Autonomous config */}
       {agentMode === 'autonomous' ? (

@@ -6,15 +6,17 @@ import { cn } from '@/lib/utils'
 /**
  * A bordered section that opens on a click: "Advanced" on a provider's
  * page, "More ways" under an agent's strategies. Closed unless
- * `defaultOpen`; what is inside is not rendered while closed. `summary`
- * is one line of what the defaults are, shown while it is closed, so
- * nobody has to open it to know what they would find.
+ * `defaultOpen`; what is inside is not rendered while closed, unless
+ * `keepMounted` (then it is in the page, hidden, so what it reads stays
+ * read once). `summary` is one line of what the defaults are, shown while
+ * it is closed, so nobody has to open it to know what they would find.
  */
 export function Disclosure({
   title,
   summary,
   children,
   defaultOpen = false,
+  keepMounted = false,
   className,
   bodyClassName,
   testId,
@@ -23,6 +25,7 @@ export function Disclosure({
   summary?: ReactNode
   children: ReactNode
   defaultOpen?: boolean
+  keepMounted?: boolean
   className?: string
   bodyClassName?: string
   testId?: string
@@ -35,7 +38,11 @@ export function Disclosure({
         {title}
         {summary && !open && <span className="ml-2 min-w-0 truncate text-sm font-normal text-muted-foreground">{summary}</span>}
       </button>
-      {open && <div className={cn('space-y-6 border-t px-4 py-4', bodyClassName)}>{children}</div>}
+      {(open || keepMounted) && (
+        <div className={cn('space-y-6 border-t px-4 py-4', bodyClassName)} hidden={!open}>
+          {children}
+        </div>
+      )}
     </section>
   )
 }

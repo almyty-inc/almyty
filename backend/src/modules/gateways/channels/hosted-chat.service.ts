@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { createHash, randomBytes } from 'crypto';
@@ -9,6 +9,8 @@ import { Conversation, ConversationStatus } from '../../../entities/conversation
 import { conversationTitle } from '../../agents/conversation-title';
 import { Message } from '../../../entities/message.entity';
 import { AgentRun, AgentRunStatus } from '../../../entities/agent-run.entity';
+import { Tool } from '../../../entities/tool.entity';
+import { LlmProvider } from '../../../entities/llm-provider.entity';
 import {
   HostedChatConfig,
   hostedChatConfigFrom,
@@ -20,11 +22,25 @@ import { EE_ENTITLEMENTS } from '../../licensing/license.constants';
 import { isPrivateGateway } from '../private-gateway';
 import { secureCookies } from '../../../common/security/insecure-http';
 import { providerLabel, visitorOAuthConfigured } from './visitor-oauth';
-import { ChannelLinkService } from '../channel-link.service';
+import { ChannelLinkService, type LinkedChannel } from '../channel-link.service';
 import { FilesService } from '../../files/files.service';
 import { VisitorDataService } from '../visitor-data.service';
 import { visitorDataAudit } from '../visitor-data-audit';
 import { TranscriptTurn, groupTranscripts, isPublicTurn, toTranscript } from '../visitor-transcript';
+import { effectiveVisitorRules } from '../../agent-channels/channel-rules';
+import {
+  type RunVisitorSetting,
+  type VisitorSettingField,
+  type WebChatExtras,
+  checkVisitorSettingValues,
+  visitorSettingValues,
+  visitorSettingsForRun,
+  webChatExtrasFrom,
+} from './web-chat-extras';
+import { type RecordedRunView, recordedRunView } from './recorded-run';
+import { type WebChatSetupView, webChatSetupView } from './web-chat-setup';
+import { HANDOFF_TTL_MS, handoffSignUpUrl, sealHandoff } from './template-handoff';
+import { AGENT_TEMPLATE_METADATA_KEY, isKnownAgentTemplateId } from '../../agents/agent-templates';
 
 /** What a public chat address whose agent was deleted answers. */
 export const CHAT_GONE = 'This chat no longer exists';
@@ -181,6 +197,7 @@ export class HostedChatService {
           .catch(() => false)
       : false;
 
+    const extras = await this.extrasOf(gateway);
     return {
       appName: config.appName,
       primaryColor: config.primaryColor,
@@ -198,7 +215,131 @@ export class HostedChatService {
       // Null means "use the default line". An empty string is a
       // deliberate removal, which only an entitled org may have.
       aiDisclosure: entitled ? config.aiDisclosure : config.aiDisclosure || null,
+
+      // What else the page shows (web-chat-extras.ts), so it knows what to ask for.
+      hasRecordedRun: !!extras.recordedRunId,
+      showSetup: extras.showSetup,
+      hasVisitorSettings: extras.visitorSettings.length > 0,
+      // Where to go next after the first answer: the owner's own line and https link.
+      nextStep: extras.nextStep,
     };
+  }
+
+  /** The channel this surface is, with its agent; null for a surface no channel owns. */
+  private async channelOf(gateway: Gateway): Promise<LinkedChannel | null> {
+    return this.channelLink ? this.channelLink.channelFor(gateway.organizationId, gateway.id) : null;
+  }
+
+  /** What the surface shows besides the conversation: a recorded run, its setup, visitor settings. */
+  async extrasOf(gateway: Gateway): Promise<WebChatExtras> {
+    return webChatExtrasFrom((await this.channelOf(gateway))?.configuration);
+  }
+
+  /** The settings this surface offers and this visitor's values (defaults for what they have not saved). */
+  async visitorSettings(gateway: Gateway, endUser: EndUser): Promise<{ fields: VisitorSettingField[]; values: Record<string, number> }> {
+    const { visitorSettings: fields } = await this.extrasOf(gateway);
+    return { fields, values: visitorSettingValues(fields, endUser.settings) };
+  }
+
+  /**
+   * Save some of this visitor's settings. Only settings the surface offers,
+   * within their min and max; the rest of what the visitor saved stays.
+   * Kept on the visitor's own row, so it holds after the page is closed and
+   * for every later message and conversation.
+   */
+  async saveVisitorSettings(
+    gateway: Gateway,
+    endUser: EndUser,
+    input: unknown,
+  ): Promise<{ fields: VisitorSettingField[]; values: Record<string, number> }> {
+    const { visitorSettings: fields } = await this.extrasOf(gateway);
+    if (!fields.length) throw new NotFoundException('This chat has no settings to change');
+    let changed: Record<string, number>;
+    try {
+      changed = checkVisitorSettingValues(fields, input);
+    } catch (err: any) {
+      throw new BadRequestException(err?.message ?? 'Those settings cannot be saved');
+    }
+    const next: Record<string, number> = {};
+    for (const f of fields) {
+      const value = f.key in changed ? changed[f.key] : endUser.settings?.[f.key];
+      if (typeof value === 'number') next[f.key] = value;
+    }
+    await this.endUserRepository.update({ id: endUser.id }, { settings: next });
+    endUser.settings = next;
+    return { fields, values: visitorSettingValues(fields, next) };
+  }
+
+  /** What a run this visitor starts is told about their settings (run.metadata.visitorSettings); [] when none are offered. */
+  async settingsForRun(gateway: Gateway, endUser: EndUser): Promise<RunVisitorSetting[]> {
+    const { visitorSettings: fields } = await this.extrasOf(gateway);
+    return visitorSettingsForRun(fields, endUser.settings);
+  }
+
+  /**
+   * The run the surface shows first, labelled as a recorded test run, or
+   * null. Only a run of this surface's own agent in its own organization:
+   * an id pointing anywhere else shows nothing.
+   */
+  async recordedRun(gateway: Gateway): Promise<RecordedRunView | null> {
+    const { recordedRunId } = await this.extrasOf(gateway);
+    if (!recordedRunId) return null;
+    const run = await this.runRepository.findOne({
+      where: { id: recordedRunId, agentId: gateway.agentId, organizationId: gateway.organizationId },
+    });
+    return recordedRunView(run);
+  }
+
+  /**
+   * A short-lived opaque token that carries this visitor's settings into the
+   * agent they get when they sign up (template-handoff.ts), with the
+   * template the agent behind this chat was made from, and the sign-up link
+   * that carries both. Null when the agent was not made from a template or
+   * the chat offers no settings. `signUpUrl` is null when the server does
+   * not know where its dashboard is (FRONTEND_URL unset).
+   */
+  async handoffFor(
+    gateway: Gateway,
+    endUser: EndUser,
+  ): Promise<{ templateId: string; token: string; expiresAt: string; signUpUrl: string | null } | null> {
+    const channel = await this.channelOf(gateway);
+    const templateId = channel?.agent?.metadata?.[AGENT_TEMPLATE_METADATA_KEY];
+    if (!isKnownAgentTemplateId(templateId)) return null;
+    const { visitorSettings: fields } = webChatExtrasFrom(channel!.configuration);
+    if (!fields.length) return null;
+    const now = Date.now();
+    const token = sealHandoff({ templateId, settings: visitorSettingValues(fields, endUser.settings) }, now);
+    return {
+      templateId,
+      token,
+      expiresAt: new Date(now + HANDOFF_TTL_MS).toISOString(),
+      signUpUrl: handoffSignUpUrl(process.env.FRONTEND_URL, templateId, token),
+    };
+  }
+
+  /** How the agent is set up, when the surface shows it (web-chat-setup.ts); 404 otherwise. */
+  async setupOf(gateway: Gateway): Promise<WebChatSetupView> {
+    const channel = await this.channelOf(gateway);
+    const extras = webChatExtrasFrom(channel?.configuration);
+    if (!channel || !extras.showSetup) throw new NotFoundException('This chat does not show how it is set up');
+    const agent = channel.agent;
+    const manager = this.runRepository.manager;
+    const ids = Array.isArray(agent.toolIds) ? agent.toolIds : [];
+    const found = ids.length
+      ? await manager.getRepository(Tool).find({ where: { id: In(ids), organizationId: gateway.organizationId } })
+      : [];
+    const tools = ids.map((id) => found.find((t) => t.id === id)).filter((t): t is Tool => !!t);
+    const providerId = agent.modelConfig?.providerId;
+    const provider = providerId
+      ? await manager.getRepository(LlmProvider).findOne({ where: { id: providerId, organizationId: gateway.organizationId } })
+      : null;
+    return webChatSetupView({
+      agent,
+      tools,
+      provider,
+      limits: effectiveVisitorRules(agent, channel).limits,
+      visitorSettings: extras.visitorSettings,
+    });
   }
 
   /** A fresh, unguessable session key for a new visitor. */
@@ -441,6 +582,8 @@ export class HostedChatService {
         signedInWith: endUser.authProvider ?? null,
         firstSeen: endUser.createdAt,
         lastSeen: endUser.lastSeenAt,
+        // What they set for themselves on this chat (web-chat-extras.ts).
+        settings: endUser.settings ?? null,
       },
       conversations: threads,
       ...(held ?? {}),

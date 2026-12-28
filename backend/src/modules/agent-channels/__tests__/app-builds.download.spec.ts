@@ -69,7 +69,22 @@ describe('AppBuildsService download', () => {
     expect(storage.getSignedUrl).toHaveBeenCalledWith(
       `app-builds/${ORG}/channel-1/build-1.AppImage`,
       DOWNLOAD_URL_TTL_SECONDS,
+      'acme-support-1.2.0-linux-x64.AppImage',
     );
+  });
+
+  it('names the storage link after the product, version and platform, not the build id (SL2-3)', async () => {
+    // The link's Content-Disposition decides the name in Downloads; a
+    // macOS zip landed as "<build uuid>.zip".
+    const { service, storage } = makeService({
+      build: makeBuild({ target: 'desktop', platform: 'macos-arm64', version: '1.0.2', artifactKey: `app-builds/${ORG}/channel-1/02e43326.zip` }),
+      channel: { id: 'channel-1', slug: 'second-look-2' },
+      canPresign: true,
+    });
+
+    await service.downloadUrl(ORG, 'build-1');
+
+    expect(storage.getSignedUrl.mock.calls[0][2]).toBe('second-look-2-1.0.2-macos-arm64.zip');
   });
 
   it('points at the API when storage cannot mint one', async () => {

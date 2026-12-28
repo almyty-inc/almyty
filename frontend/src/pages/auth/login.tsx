@@ -12,6 +12,7 @@ import { useAuthStore } from '@/store/auth'
 import { useNotifications } from '@/store/app'
 import { authApi } from '@/lib/api'
 import { loginReturnTo } from '@/lib/return-to'
+import { readTemplateId, templateFromStartPath, templateStartPath } from '@/lib/template-start'
 import { CheckEmail } from '@/components/auth/check-email'
 import { AuthAlert, AuthField, AuthHeading, PasswordInput } from '@/components/auth/auth-form'
 
@@ -81,10 +82,14 @@ export function LoginPage() {
   // the user through /auth/login?returnTo=/cli-login?…) and the MCP OAuth
   // authorize endpoint come back to where they started. Only those, so the
   // parameter is never an open redirect (see loginReturnTo).
-  const returnTo = loginReturnTo(
-    new URLSearchParams(location.search).get('returnTo'),
-    import.meta.env.ALMYTY_API_BASE_URL || '',
-  )
+  //
+  // ?template=<id> (a "Build this" link for someone who already has an
+  // account) comes back to /start/<id>, which makes their draft of it.
+  const query = new URLSearchParams(location.search)
+  const linkTemplate = readTemplateId(query.get('template'))
+  const returnTo =
+    loginReturnTo(query.get('returnTo'), import.meta.env.ALMYTY_API_BASE_URL || '') ??
+    (linkTemplate ? templateStartPath(linkTemplate, query.get('settings'), query.get('handoff')) : null)
 
   const onSubmit = async (data: LoginFormData) => {
     setLoginError(null)
@@ -130,7 +135,14 @@ export function LoginPage() {
 
   return (
     <div>
-      <AuthHeading title="Sign in" lead="Welcome back. Sign in to your organization." />
+      <AuthHeading
+        title="Sign in"
+        lead={
+          templateFromStartPath(returnTo)
+            ? 'Sign in to get your own copy of the example to change and run.'
+            : 'Welcome back. Sign in to your organization.'
+        }
+      />
       <Form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
         <div>
           <AuthField id="email" label="Email address" error={errors.email?.message}>

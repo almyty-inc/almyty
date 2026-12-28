@@ -91,9 +91,10 @@ describe('the run view says what each step did, in words', () => {
     expect(step).toHaveTextContent('1,352 in / 317 out')
     // No tools of its own: the count is left out, not "0 tools" or the built-ins' "5 tools".
     expect(screen.getByTestId('run-step-1-context')).toHaveTextContent(/^2 messages$/)
-    expect(screen.getByTestId('run-step-1-reply')).toHaveTextContent(/^I'll create a vegetarian dinner plan/)
-    // The recorded reply is cut at 200 characters: it says so.
-    expect(screen.getByTestId('run-step-1-reply')).toHaveTextContent(/th…$/)
+    // The run's final answer, whole and folded like any other answer kept on a
+    // step (a step recorded with 200 characters says so: panel-answers-and-attachments).
+    expect(screen.getByTestId('run-step-1-answer')).toHaveTextContent(/^I'll create a vegetarian dinner plan/)
+    expect(screen.getByTestId('run-step-1-answer')).toHaveTextContent(/protein-rich meals th$/)
     for (const internal of ['messageCount', 'toolCount', '{"status"']) expect(step).not.toHaveTextContent(internal)
   })
 

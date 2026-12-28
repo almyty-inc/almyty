@@ -1,6 +1,8 @@
+import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { promisify } from 'util';
 
 import { CredentialType } from '../../../entities/credential.entity';
 import { BuildSignerService } from '../build-signer.service';
@@ -404,6 +406,109 @@ describe('BuildSignerService', () => {
 
     expect(outcome.log).toContain('unable to parse certificate');
     expect(outcome.error).not.toContain('unable to parse certificate');
+  });
+
+  describe('a zipped macOS app (SL2-1)', () => {
+    // rcodesign refuses a .zip outright, so before this the zipped .app
+    // shipped with only the linker's signature on its main binary, which
+    // macOS calls damaged. These use the real zip and unzip and stand in
+    // only for rcodesign, which leaves a mark inside the bundle it signed.
+    const exec = promisify(execFile);
+    let zipPath: string;
+    // Real processes: on a busy machine a zip round trip outlasts 5 s.
+    jest.setTimeout(60_000);
+
+    beforeEach(async () => {
+      const staging = join(workDir, 'staging');
+      await fs.mkdir(join(staging, 'Probe.app', 'Contents', 'Frameworks', 'X.framework', 'Versions', 'A'), {
+        recursive: true,
+      });
+      await fs.writeFile(join(staging, 'Probe.app', 'Contents', 'Info.plist'), '<plist/>');
+      await fs.symlink('A', join(staging, 'Probe.app', 'Contents', 'Frameworks', 'X.framework', 'Versions', 'Current'));
+      zipPath = join(workDir, 'app.zip');
+      await exec('zip', ['-qry', zipPath, 'Probe.app'], { cwd: staging });
+      await fs.rm(staging, { recursive: true, force: true });
+    });
+
+    function realRunner(signOk = true) {
+      const signed: string[][] = [];
+      const runner = {
+        available: jest.fn().mockResolvedValue(true),
+        run: jest.fn(async (tool: string, args: string[], opts: { cwd?: string } = {}) => {
+          if (tool === 'rcodesign') {
+            signed.push(args);
+            const target = args[args.length - 1];
+            if (args[0] === 'sign' && signOk) {
+              await fs.writeFile(join(target, 'Contents', '_CodeSignature'), 'sealed');
+            }
+            return { ok: signOk, output: 'rcodesign ran', error: signOk ? null : 'exit 1' };
+          }
+          try {
+            const { stdout, stderr } = await exec(tool, args, { cwd: opts.cwd });
+            return { ok: true, output: `${stdout}${stderr}`, error: null };
+          } catch (err: any) {
+            return { ok: false, output: String(err.stderr ?? ''), error: 'exit 1' };
+          }
+        }),
+      };
+      return { runner, signed };
+    }
+
+    async function listZip(path: string): Promise<string> {
+      return (await exec('unzip', ['-Z1', path])).stdout;
+    }
+
+    it('ad-hoc signs the whole .app under the packaged identifier when no certificate is chosen', async () => {
+      // The channel set no bundle id; the build passes the one
+      // electron-builder wrote into Info.plist.
+      const { service } = makeService({
+        channel: { id: CHANNEL, organizationId: ORG, configuration: {} },
+      });
+      const { runner, signed } = realRunner();
+
+      const outcome = await service.sign({
+        ...params(runner),
+        artifactPath: zipPath,
+        bundleId: 'app.almyty.probe',
+      });
+
+      expect(outcome.signed).toBe(false);
+      expect(signed).toHaveLength(1);
+      expect(signed[0]).toEqual(['sign', '--binary-identifier', 'app.almyty.probe', expect.stringMatching(/Probe\.app$/)]);
+      const entries = await listZip(zipPath);
+      expect(entries).toContain('Probe.app/Contents/_CodeSignature');
+      // The framework symlink survives the round trip as a link.
+      const info = (await exec('unzip', ['-Zl', zipPath])).stdout;
+      expect(info).toMatch(/^l.*Versions\/Current/m);
+      // Scratch space is cleaned up.
+      await expect(fs.stat(join(workDir, 'mac-bundle'))).rejects.toThrow();
+    });
+
+    it('signs and notarises the .app, not the zip, with a Developer ID', async () => {
+      const { service } = makeService({ credential: makeCredential(APPLE_CONFIG) });
+      const { runner, signed } = realRunner();
+
+      const outcome = await service.sign({ ...params(runner), artifactPath: zipPath, bundleId: 'app.almyty.probe' });
+
+      expect(outcome.signed).toBe(true);
+      expect(outcome.notarised).toBe(true);
+      expect(signed.map((a) => a[0])).toEqual(['sign', 'notary-submit']);
+      for (const args of signed) expect(args[args.length - 1]).toMatch(/Probe\.app$/);
+      expect(await listZip(zipPath)).toContain('Probe.app/Contents/_CodeSignature');
+    });
+
+    it('leaves the artifact alone when it is not a zip it can open', async () => {
+      await fs.writeFile(zipPath, 'PK\u0003\u0004 not really a zip');
+      const { service } = makeService({ channel: { id: CHANNEL, organizationId: ORG, configuration: {} } });
+      const { runner, signed } = realRunner();
+
+      const outcome = await service.sign({ ...params(runner), artifactPath: zipPath, bundleId: 'app.almyty.probe' });
+
+      expect(outcome.signed).toBe(false);
+      expect(outcome.error).toMatch(/could not be opened/);
+      expect(signed).toHaveLength(0);
+      expect(await fs.readFile(zipPath, 'utf8')).toContain('not really a zip');
+    });
   });
 
   describe('kindFor', () => {

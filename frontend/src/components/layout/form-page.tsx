@@ -145,8 +145,12 @@ export function FormPage({
       {onSubmit ? (
         <Form ref={formRef} noValidate onSubmit={handleSubmit}>
           {body}
+          {/* Opaque, not see-through: a translucent footer showed the
+              buttons scrolled under it (a channel's Download) and then
+              took their clicks (Second Look 2). What it covers is hidden,
+              so whatever is visible on the page can be clicked. */}
           <div
-            className="sticky bottom-0 z-10 -mx-4 mt-8 flex flex-wrap items-center gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6"
+            className="sticky bottom-0 z-10 -mx-4 mt-8 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3 shadow-[0_-1px_3px_rgba(0,0,0,0.04)] sm:-mx-6 sm:px-6"
             data-testid="form-page-footer"
           >
             {footerStart}

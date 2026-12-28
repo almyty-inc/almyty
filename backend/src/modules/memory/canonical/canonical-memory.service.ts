@@ -282,6 +282,27 @@ export class CanonicalMemoryService {
       where: { id, scopeId: In(visibleScopeIds(organizationId, actor.user_id, agentScopeIds)) },
     });
     if (!row) return false;
+    await this.removeRow(row, mode, actor);
+    return true;
+  }
+
+  /**
+   * Soft-delete one memory inside a scope the caller has already resolved:
+   * an agent forgetting something in the memory its run reads and writes
+   * (AgentMemoryKeeper.forget). The row must be in exactly that scope, so
+   * an id from anywhere else answers false.
+   */
+  async deleteInScope(id: string, scope: ScopeRef, actor: { user_id?: string } = {}): Promise<boolean> {
+    const row = await this.repo.findOne({
+      where: { id, scopeType: scope.scope_type, scopeId: scope.scope_id, deletedAt: IsNull() },
+    });
+    if (!row) return false;
+    await this.removeRow(row, 'soft', actor);
+    return true;
+  }
+
+  private async removeRow(row: CanonicalMemory, mode: 'soft' | 'hard', actor: { user_id?: string }): Promise<void> {
+    const id = row.id;
     if (mode === 'hard') {
       await this.repo.delete({ id });
     } else {
@@ -302,7 +323,6 @@ export class CanonicalMemoryService {
       resourceId: id,
       details: { mode, scope_type: row.scopeType, scope_id: row.scopeId },
     });
-    return true;
   }
 
   // ────────────────────────────────────────────────────────────────────

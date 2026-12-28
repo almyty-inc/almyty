@@ -562,14 +562,20 @@ describe('AuthController', () => {
   });
 
   describe('verifyEmail', () => {
-    it('should verify email successfully', async () => {
-      authService.verifyEmail.mockResolvedValue();
+    it('should verify email successfully, passing on the example the sign-up link chose', async () => {
+      authService.verifyEmail.mockResolvedValue({ template: 'ask-me-first', settings: 'travelMinutes:60' });
 
       const result = await controller.verifyEmail('verify-token');
 
       expect(result.success).toBe(true);
-      expect(result.data).toBeNull();
+      expect(result.data).toEqual({ template: 'ask-me-first', settings: 'travelMinutes:60' });
       expect(result.message).toBe('Email verified successfully');
+    });
+
+    it('the link variant answers the same way', async () => {
+      authService.verifyEmail.mockResolvedValue({ template: null, settings: null });
+      const result = await controller.verifyEmailLink('verify-token');
+      expect(result.data).toEqual({ template: null, settings: null });
     });
 
     it('should throw error when token is missing', async () => {
