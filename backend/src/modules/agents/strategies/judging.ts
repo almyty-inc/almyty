@@ -40,11 +40,20 @@ export function parseBestOfNPick(answer: string, count: number): { index: number
  * never squeezed into an escaped JSON string. `question` is what was asked,
  * when the caller has it (the autonomous panel does; a workflow merge node
  * sees only its branches).
+ *
+ * `names` labels each response with who wrote it (a panel's role names, in
+ * the order of `responses`). A judged memo said "one reviewer" for every
+ * finding, and "all three flagged clause 6.1" when one of the three never
+ * mentioned it. The judge is told to say who raised a point, above all a
+ * point only one of them raised, and never to claim an agreement the
+ * responses do not show. Without names the responses are "Response 1"...,
+ * and the judge refers to them by those labels.
  */
-export function consensusJudgePrompt(responses: unknown[], question?: string): string {
+export function consensusJudgePrompt(responses: unknown[], question?: string, names?: string[]): string {
   const asked = typeof question === 'string' ? question.trim() : '';
+  const labels = responseLabels(responses.length, names);
   return [
-    'Several responses to the same question follow. Do two things.',
+    'Several responses to the same question follow, each under the name of who wrote it. Do two things.',
     '',
     '1. Count how many of them agree on the substance of the answer — the',
     '   size of the largest group that says the same thing. Disagreement on',
@@ -57,13 +66,105 @@ export function consensusJudgePrompt(responses: unknown[], question?: string): s
     '   If you were given instructions of your own, they say how to combine',
     '   the responses: follow them.',
     '',
+    'Say who raised what, by the names given below:',
+    '- A point only one response makes: name that one ("Only <name> raised',
+    '  this"). Never write "one reviewer" or "another response" instead of the name.',
+    '- Where responses disagree, name who holds each position.',
+    '- Claim agreement ("all", "both", "every reviewer", "they agreed") only for',
+    '  a point each of those responses actually makes. A response that does not',
+    '  mention a point did not agree with it: name the ones that made it, and',
+    '  say which did not mention it when that matters.',
+    '',
     'Reply in exactly this form, with nothing before the first line:',
     'AGREEING: <integer>',
     '<the answer>',
+    'FINDINGS:',
+    '<a JSON array>',
+    '',
+    'The FINDINGS line and its JSON array come last, after the whole answer.',
+    'The array has one entry for each distinct finding, issue or',
+    'recommendation in your answer, in the order the answer gives them:',
+    '{"finding": "<a few words>", "source": "<where it is, e.g. a clause number; empty if none>", "raisedBy": ["<name>", ...]}',
+    'raisedBy holds the names, exactly as given below, of the responses that',
+    'raise that point, and only those. A point no response raises is not listed.',
     '',
     ...(asked ? ['The question:', asked, ''] : []),
-    ...responses.map((o, i) => `Response ${i + 1}: ${asText(o)}`),
+    ...responses.map((o, i) => `Response from ${labels[i]}:\n${asText(o)}`),
   ].join('\n');
+}
+
+/**
+ * The label each response goes under: its name when one is given, else
+ * "Response <n>". Two responses with the same name are told apart by number.
+ */
+export function responseLabels(count: number, names?: string[]): string[] {
+  const raw = Array.from({ length: count }, (_, i) => {
+    const n = names?.[i];
+    return typeof n === 'string' && n.trim() ? n.trim() : `Response ${i + 1}`;
+  });
+  return raw.map((label, i) =>
+    raw.filter((l) => l === label).length > 1 ? `${label} (${raw.slice(0, i + 1).filter((l) => l === label).length})` : label,
+  );
+}
+
+/** One finding of a judged answer and the responses that raised it, by label. */
+export interface JudgedFinding {
+  finding: string;
+  source?: string;
+  raisedBy: string[];
+}
+
+/** A `FINDINGS:` line on its own (bold marks allowed), upper case as the prompt asks. */
+const FINDINGS_LINE = /^[ \t]*\**FINDINGS:\**[ \t]*$/gm;
+
+/**
+ * Split a judge's reply into the answer and its findings list. Only the
+ * last `FINDINGS:` line followed by a JSON array (fenced or not) counts,
+ * so a memo with a "FINDINGS:" heading of its own is left whole. The list
+ * is kept only when it is an array whose entries name responses that were
+ * given (`labels`, matched without regard to case); an entry naming none
+ * of them is dropped, and a list that cannot be read is no list
+ * (undefined), so the run view hides the comparison rather than guess.
+ * The block is taken off the answer either way.
+ */
+export function splitFindings(text: string, labels?: string[]): { answer: string; findings?: JudgedFinding[] } {
+  let at = -1;
+  let len = 0;
+  for (const m of text.matchAll(FINDINGS_LINE)) {
+    at = m.index ?? -1;
+    len = m[0].length;
+  }
+  if (at === -1) return { answer: text };
+  let block = text
+    .slice(at + len)
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '');
+  if (block.endsWith('```')) block = block.slice(0, -3).trimEnd();
+  if (!block.startsWith('[')) return { answer: text };
+  const answer = text.slice(0, at).trimEnd();
+  if (!labels?.length) return { answer };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(block);
+  } catch {
+    return { answer };
+  }
+  if (!Array.isArray(parsed)) return { answer };
+  const byKey = new Map(labels.map((l) => [l.trim().toLowerCase(), l]));
+  const findings: JudgedFinding[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue;
+    const finding = typeof (item as any).finding === 'string' ? (item as any).finding.trim() : '';
+    if (!finding) continue;
+    const names: unknown[] = Array.isArray((item as any).raisedBy) ? (item as any).raisedBy : [];
+    const raisedBy = Array.from(
+      new Set(names.map((n) => (typeof n === 'string' ? byKey.get(n.trim().toLowerCase()) : undefined)).filter((n): n is string => !!n)),
+    );
+    if (!raisedBy.length) continue;
+    const source = typeof (item as any).source === 'string' && (item as any).source.trim() ? (item as any).source.trim() : undefined;
+    findings.push({ finding: finding.slice(0, 200), ...(source ? { source: source.slice(0, 80) } : {}), raisedBy });
+  }
+  return findings.length ? { answer, findings } : { answer };
 }
 
 /**
@@ -80,19 +181,23 @@ function agreeingLine(raw: string): { agreeing: number; rest: string } | null {
 }
 
 /**
- * Read a consensus judge's reply: the `AGREEING: <n>` line and the answer
- * under it, or the older `{"agreeing": n, "answer": "..."}` JSON. A reply in
- * neither shape keeps its text as the answer and leaves `agreement`
- * undefined, because "we could not tell" must not read as "they agreed".
+ * Read a consensus judge's reply: the `AGREEING: <n>` line, the answer
+ * under it and the `FINDINGS:` list after it (splitFindings, read against
+ * `labels`, the names the responses were given under), or the older
+ * `{"agreeing": n, "answer": "..."}` JSON. A reply in neither shape keeps
+ * its text as the answer and leaves `agreement` undefined, because "we
+ * could not tell" must not read as "they agreed".
  */
 export function parseConsensus(
   raw: string,
   responses: number,
   threshold: number,
-): { answer: string; agreement: number | undefined; consensusReached: boolean } {
+  labels?: string[],
+): { answer: string; agreement: number | undefined; consensusReached: boolean; findings?: JudgedFinding[] } {
   let agreeing: number | undefined;
-  let answer: string = raw;
-  const line = agreeingLine(raw);
+  const split = splitFindings(raw, labels);
+  let answer: string = split.answer;
+  const line = agreeingLine(split.answer);
   if (line) {
     agreeing = line.agreeing;
     answer = line.rest.trim();
@@ -111,5 +216,10 @@ export function parseConsensus(
   }
   const agreement =
     agreeing === undefined ? undefined : Math.max(0, Math.min(agreeing, responses)) / responses;
-  return { answer, agreement, consensusReached: agreement !== undefined && agreement >= threshold };
+  return {
+    answer,
+    agreement,
+    consensusReached: agreement !== undefined && agreement >= threshold,
+    ...(split.findings ? { findings: split.findings } : {}),
+  };
 }

@@ -79,6 +79,9 @@ const CHECKED = run({
 function openRun(r: AgentRun) {
   renderWithProviders(<RunsTab runs={[r]} />)
   fireEvent.click(screen.getByRole('button', { expanded: false }))
+  // Cost by role sits closed under the steps: open it to read its table.
+  const cost = screen.queryByTestId('role-costs-section')
+  if (cost) fireEvent.click(within(cost).getByRole('button', { name: /Cost by role/ }))
 }
 
 describe('the answer check, a line per checker', () => {

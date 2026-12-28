@@ -95,13 +95,20 @@ a model panelist over the same conversation with no tools, an agent
 panelist as its own run of that agent on the user's latest message. The
 judge, or the main role when there is none, then writes the answer
 (the consensus prompt in `strategies/judging.ts`): it gets the question,
-every answer whole and its own instructions, and writes one complete
-reply from what they agree on and what any of them raises that the others
-do not contradict, at the length and in the form the question asks for,
-never cut down to a verdict. That reply is the run's answer. The judge
+every answer whole under its role's name, and its own instructions, and
+writes one complete reply from what they agree on and what any of them
+raises that the others do not contradict, at the length and in the form
+the question asks for, never cut down to a verdict. It says which role
+raised a point, above all a point only one of them raised, and claims
+agreement only for a point every role it names actually made. That reply
+is the run's answer. The judge
 step records `agreement` and `consensusReached` (threshold 0.5), which
 model judged and the answer it wrote (`answer`). A judge that fails or
 writes nothing leaves the main role's answer (`fallback: 'main answer'`).
+The main role's own panel answer is the loop's call: its step names that
+call's model and carries `costCountedIn: 'answer'`, and the run view shows
+"Cost in step N" (the main role's answer step, where the call is charged)
+in place of a cost.
 The judge is a model, never another agent; the page shows it as an
 optional Judge slot under Panel, added with **Add a judge**, and it needs
 a name before the agent saves.

@@ -1951,6 +1951,7 @@ export class AgentStepProcessor {
             judge: team.judge ?? team.main,
             loopRequest: chatRequest,
             first: finalContent,
+            firstModel: llmResponse.model,
             limits: resolvedLimits,
           });
           finalContent = agreed.content;
@@ -2223,7 +2224,9 @@ export class AgentStepProcessor {
           // false for exactly the case people look at most.
           output: {
             status: 'completed',
-            content: finalContent.substring(0, 200),
+            // Whole (keptText), as the run's Output shows it: a 200-character
+            // preview here read as a different answer from the Output's.
+            content: keptText(finalContent),
             ...answeredBy({ model: finalCall.model, routing: finalCall.routing }, acting),
             ...(finalCall.fallback ? { answerFallback: finalCall.fallback } : {}),
           },

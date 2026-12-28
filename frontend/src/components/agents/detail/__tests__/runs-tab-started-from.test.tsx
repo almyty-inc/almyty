@@ -71,6 +71,8 @@ describe('where a run came from', () => {
     expect(screen.getByTestId('opened-run-facts')).toHaveTextContent('Cost$0.016')
     expect(screen.getByTestId('run-step-0')).toHaveTextContent('$0.004')
     expect(screen.getByTestId('run-step-1')).toHaveTextContent('$0.012')
+    // Cost by role sits closed under the steps; opened, its total reads the same.
+    fireEvent.click(within(screen.getByTestId('role-costs-section')).getByRole('button', { name: /Cost by role/ }))
     expect(within(screen.getByTestId('role-cost-main')).getAllByRole('cell').pop()).toHaveTextContent('$0.016')
   })
 

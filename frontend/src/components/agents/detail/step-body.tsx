@@ -350,8 +350,13 @@ export function TeammateExchange({ step, index }: { step: Step; index: number })
   )
 }
 
-/** Model answers a strategy collects (a panel's, a best-of-N candidate, a cascade draft): kept whole on the step. */
-const STRATEGY_ANSWER_STATUSES = new Set(['panel_answer', 'candidate', 'drafted'])
+/**
+ * Model answers kept whole on the step: the ones a strategy collects (a
+ * panel's, a best-of-N candidate, a cascade draft) and the run's final
+ * answer (`completed`). The final step showed a 200-character preview while
+ * the Output under it had the whole memo; it now folds the same text.
+ */
+const STRATEGY_ANSWER_STATUSES = new Set(['panel_answer', 'candidate', 'drafted', 'completed'])
 
 /**
  * A strategy answer on an llm_call step, whole, as the model wrote it, or

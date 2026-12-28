@@ -9,13 +9,14 @@
  * paperclip for autonomous agents.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { renderWithProviders } from '@/test/setup'
 import { agentsApi, filesApi } from '@/lib/api'
 import { JudgedAnswer, StepBody, strategyAnswerText } from '../step-body'
 import { OverviewTab } from '../overview-tab'
 import { RunPanel } from '../run-panel'
-import type { Agent } from '@/types'
+import { RunsTab, costElsewhereNote } from '../runs-tab'
+import type { Agent, AgentRun } from '@/types'
 
 vi.mock('@/store/app', () => ({ useNotifications: () => ({ success: vi.fn(), error: vi.fn() }) }))
 vi.mock('@/lib/api', () => ({
@@ -24,6 +25,8 @@ vi.mock('@/lib/api', () => ({
 }))
 vi.mock('../integration-snippets', () => ({ IntegrationSnippets: () => null }))
 vi.mock('../agent-config-panel', () => ({ AgentConfigPanel: () => null }))
+vi.mock('../route-trace-timeline', () => ({ RouteTraceTimeline: () => null }))
+vi.mock('@/hooks/use-live-run', () => ({ useLiveRun: (_a: string, run: AgentRun) => ({ run, connection: 'idle' }) }))
 
 const memo = ['# Risk memo', '', '## Must change before signing', '- Clause 4.1: lien without a cap.', ...Array.from({ length: 12 }, (_, i) => `- Point ${i + 1}.`), '- Clause 6.1: no data processing agreement.'].join('\n')
 
@@ -41,7 +44,54 @@ describe('a panel answer on its step', () => {
     expect(strategyAnswerText({ type: 'llm_call', output: { status: 'panel_answer', content: cut } })).toBe(`${cut}…`)
     expect(strategyAnswerText({ type: 'llm_call', output: { status: 'panel_answer', content: memo } })).toBe(memo)
     expect(strategyAnswerText({ type: 'llm_call', output: { status: 'candidate', content: 'c' } })).toBe('c')
-    expect(strategyAnswerText({ type: 'llm_call', output: { status: 'completed', content: 'c' } })).toBeNull()
+    expect(strategyAnswerText({ type: 'llm_call', output: { status: 'completed', content: memo } })).toBe(memo)
+    expect(strategyAnswerText({ type: 'llm_call', output: { status: 'escalated', content: 'c' } })).toBeNull()
+  })
+})
+
+/**
+ * The same run: the final Main step showed "*This memo consolidate…" (200
+ * characters) above an Output holding the whole memo, the Output box
+ * scrolled inside itself, and Main's own panel answer showed $0 with no
+ * model although its call was charged on the final step.
+ */
+describe('the run view of a judged panel', () => {
+  const MAIN = { key: 'main', name: 'Main', purpose: 'main', kind: 'model' }
+  const steps: any[] = [
+    { type: 'llm_call', role: { key: 'p1', name: 'Dutch and EU law', purpose: 'panelist', kind: 'model' }, cost: 0.012, costs: { USD: 0.012 }, output: { status: 'panel_answer', content: memo, model: 'gpt-4.1' } },
+    { type: 'llm_call', role: MAIN, cost: 0, output: { status: 'panel_answer', content: memo, model: 'gpt-4o-2024-08-06', costCountedIn: 'answer' } },
+    { type: 'judge', role: { key: 'judge', name: 'Judge', purpose: 'judge', kind: 'model' }, cost: 0.08, output: { strategy: 'panel', answer: memo } },
+    { type: 'llm_call', role: MAIN, cost: 0.01, costs: { USD: 0.01 }, output: { status: 'completed', content: memo, model: 'gpt-4o-2024-08-06' } },
+  ]
+
+  it('says where the main role\'s answer was charged, not $0', () => {
+    expect(costElsewhereNote(steps, 1)).toBe('Cost in step 4')
+    expect(costElsewhereNote(steps, 0)).toBeNull()
+    expect(costElsewhereNote(steps, 3)).toBeNull()
+    // Still running: the answer step is not there yet.
+    expect(costElsewhereNote(steps.slice(0, 3), 1)).toBe('Cost counted on the answer step')
+  })
+
+  it('shows the note and the model on the step in the opened run', () => {
+    const run = {
+      id: 'r-panel', agentId: 'a-1', status: 'completed', input: 'Review it', output: memo, steps,
+      totalCost: 0.1, totalTokens: 10, executionTime: 1000, currentStep: 1, maxSteps: 10, toolCallCount: 0,
+      createdAt: '2026-12-28T16:00:00Z', updatedAt: '2026-12-28T16:00:01Z',
+    } as unknown as AgentRun
+    renderWithProviders(<RunsTab agentId="a-1" runs={[run]} openRunId={run.id} />)
+    expect(screen.getByTestId('run-step-1-cost-elsewhere')).toHaveTextContent('Cost in step 4')
+    expect(screen.getByTestId('run-step-1')).toHaveTextContent('gpt-4o-2024-08-06')
+    expect(screen.getByTestId('run-step-1')).not.toHaveTextContent('$0')
+    // The final step holds the whole memo, folded, as the Output does.
+    expect(screen.getByTestId('run-step-3-answer')).toHaveTextContent('Clause 6.1: no data processing agreement.')
+    // The Output never scrolls inside itself: a long one shows its first part,
+    // and "Show all" lets it grow with the page.
+    const output = screen.getByTestId('run-output')
+    expect(output.className).not.toMatch(/overflow-(auto|y-auto|scroll)/)
+    expect(output.className).toMatch(/max-h-\[24rem\] overflow-hidden/)
+    fireEvent.click(within(output.parentElement!).getByRole('button', { name: 'Show all' }))
+    expect(output.className).not.toMatch(/max-h-/)
+    expect(output.className).not.toMatch(/overflow-(hidden|auto|y-auto|scroll)/)
   })
 })
 
