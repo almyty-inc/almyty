@@ -23,7 +23,7 @@ const reviewers = [
   { label: 'Dutch and EU law', roleKey: 'panelist_2', model: 'gpt-4.1-2025-04-14' },
 ]
 const findings = [
-  { finding: 'No data processing agreement', source: 'Clause 6.1', raisedBy: ['Dutch and EU law'] },
+  { finding: 'No data processing agreement', source: 'Clause 6.1', raisedBy: ['Dutch and EU law'], exclusive: true as const },
   { finding: 'No control over sub-processors', source: 'Clause 6.1', raisedBy: ['Northgate side', 'Dutch and EU law'] },
   { finding: 'Lien over stored stock', source: 'Clause 5.3', raisedBy: ['Main', 'Northgate side', 'Dutch and EU law'] },
 ]
@@ -47,9 +47,21 @@ describe('reading who caught what', () => {
     expect(read?.findings).toEqual([{ finding: 'A', raisedBy: ['Main'] }])
   })
 
-  it('calls out a finding only one reviewer raised', () => {
+  it('calls out a finding only one reviewer raised, when every other answer was checked for it', () => {
     expect(onlyOneCaught(findings[0], 3)).toBe('Only Dutch and EU law caught this')
     expect(onlyOneCaught(findings[1], 3)).toBeNull()
+  })
+
+  it('run 8399e189: one mark without that check is no "only"', () => {
+    // The DPA row said "Only Dutch and EU law caught this" while Northgate side had asked to add a DPA.
+    const unchecked = { finding: 'No GDPR data processing agreement', source: '6.1', raisedBy: ['Dutch and EU law'] }
+    expect(onlyOneCaught(unchecked, 3)).toBeNull()
+    // A stray flag on a finding more than one raised is not read.
+    const read = panelFindingsOf({ steps: [judge({ reviewers, findings: [{ ...findings[1], exclusive: true }] })] as any })
+    expect(read?.findings[0]).not.toHaveProperty('exclusive')
+    render(<PanelFindings run={{ steps: [judge({ reviewers, findings: [unchecked] })] as any }} />)
+    expect(screen.queryByTestId('panel-finding-0-only')).toBeNull()
+    expect(within(screen.getByTestId('panel-findings-list')).getAllByRole('listitem')[0]).toHaveTextContent('Raised by Dutch and EU law')
   })
 })
 
@@ -85,7 +97,7 @@ describe('checked credits, from run e7ef9c4f', () => {
   const dpaQuote = 'This clause gives no data processing agreement (DPA), no limits on sub-processors'
   const checked = [
     { finding: 'Sub-processors at Northgate\'s discretion', source: '6.1', priority: 'high', raisedBy: ['Main', 'Northgate side', 'Dutch and EU law'], quotes: { Main: 'Provider can use data processors at its discretion', 'Northgate side': 'may pass buyer names to any carrier partner it chooses', 'Dutch and EU law': 'Northgate can use sub-processors as it likes' } },
-    { finding: 'No data processing agreement (DPA)', source: '6.1', priority: 'high', raisedBy: ['Dutch and EU law'], quotes: { 'Dutch and EU law': dpaQuote } },
+    { finding: 'No data processing agreement (DPA)', source: '6.1', priority: 'high', raisedBy: ['Dutch and EU law'], quotes: { 'Dutch and EU law': dpaQuote }, exclusive: true },
     { finding: 'Liability cap of roughly EUR 17,100', source: '5.1', raisedBy: ['Northgate side'], quotes: { 'Northgate side': 'that cap is roughly EUR 17,100' } },
     { finding: 'Lien over all stock', source: '4.1', raisedBy: ['Main'], unconfirmed: ['Dutch and EU law'], quotes: { Main: 'Provider has a lien over our stock', 'Dutch and EU law': 'Northgate gets a lien over all our stock' } },
   ]

@@ -9,7 +9,8 @@
  * strategies/attribution.ts, kept on the judge step as `findings` and
  * `reviewers`). This draws that as a comparison: one row per finding, one
  * column per reviewer, a mark where that reviewer raised it, and a finding
- * only one of them raised called out ("Only Dutch and EU law caught this").
+ * only one of them raised, with every other answer checked and not making
+ * it (`exclusive`), called out ("Only Dutch and EU law caught this").
  * Opening a finding shows the quotes behind its marks.
  *
  * The most telling findings come first (one reviewer alone, then the
@@ -38,6 +39,8 @@ export interface PanelFinding {
   raisedBy: string[]
   unconfirmed?: string[]
   quotes?: Record<string, string>
+  /** Every other reviewer's answer was checked and does not make this point. */
+  exclusive?: true
 }
 
 export interface PanelMemoNote {
@@ -84,6 +87,7 @@ export function panelFindingsOf(
         raisedBy,
         ...(unconfirmed.length ? { unconfirmed } : {}),
         ...(Object.keys(quotes).length ? { quotes } : {}),
+        ...(f.exclusive === true && raisedBy.length === 1 ? { exclusive: true as const } : {}),
       }
     })
     .filter((f: PanelFinding) => f.raisedBy.length > 0 || (f.unconfirmed?.length ?? 0) > 0)
@@ -95,15 +99,22 @@ export function panelFindingsOf(
 
 /**
  * "Only Dutch and EU law caught this", for a finding one reviewer of several
- * raised, with no unconfirmed credit beside it; null otherwise.
+ * raised and the backend checked every other reviewer's whole answer for
+ * (`exclusive`), with no unconfirmed credit beside it; null otherwise. One
+ * mark alone is not enough: run 8399e189 showed "Only Dutch and EU law" on
+ * a point Northgate side had also made.
  */
 export function onlyOneCaught(finding: PanelFinding, reviewers: number): string | null {
-  return reviewers > 1 && finding.raisedBy.length === 1 && !finding.unconfirmed?.length ? `Only ${finding.raisedBy[0]} caught this` : null
+  return reviewers > 1 && finding.exclusive === true && finding.raisedBy.length === 1 && !finding.unconfirmed?.length
+    ? `Only ${finding.raisedBy[0]} caught this`
+    : null
 }
 
 /** The findings in the order they show: one reviewer alone first, then the must-change ones, then the rest, each group in the judge's order. */
 export function orderFindings(findings: PanelFinding[], reviewers: number): PanelFinding[] {
-  const rank = (f: PanelFinding) => (onlyOneCaught(f, reviewers) ? 0 : f.priority === 'high' ? 1 : 2)
+  // One mark alone ranks first whether or not "only" could be checked.
+  const alone = (f: PanelFinding) => reviewers > 1 && f.raisedBy.length === 1 && !f.unconfirmed?.length
+  const rank = (f: PanelFinding) => (alone(f) ? 0 : f.priority === 'high' ? 1 : 2)
   return findings
     .map((f, i) => ({ f, i }))
     .sort((a, b) => rank(a.f) - rank(b.f) || a.i - b.i)

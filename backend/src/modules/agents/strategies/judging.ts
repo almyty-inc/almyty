@@ -7,7 +7,7 @@
  * and a fix to the parse lands in both.
  */
 
-import { creditProblem } from './attribution';
+import { anchorsMissing, creditProblem, type RecallEntry } from './attribution';
 const asText = (o: unknown): string => (typeof o === 'string' ? o : JSON.stringify(o));
 
 /** The default best-of-N ask: the candidates, numbered from 1, and "answer with the number". */
@@ -122,8 +122,14 @@ export function responseLabels(count: number, names?: string[]): string[] {
  * label. Read against the answers (splitFindings with `answers`), every
  * credit carries the reviewer's own words in `quotes`; a credit whose quote
  * passed the word checks but has not been confirmed by the entailment check
- * (confirmFindings) is in `unconfirmed`, not `raisedBy`, so it never makes
- * a finding read as "only X caught this".
+ * (confirmFindings) is in `unconfirmed`, not `raisedBy`.
+ *
+ * `exclusive` is set (markExclusive) only when one reviewer raised it and
+ * every other one was checked and did not: the recall pass said "not
+ * raised", its quote failed the word checks, or the entailment check said
+ * no. Only then does the run view say "Only X caught this". `notRaised`
+ * carries those checked negatives between the steps and is taken off by
+ * markExclusive.
  */
 export interface JudgedFinding {
   finding: string;
@@ -132,6 +138,8 @@ export interface JudgedFinding {
   raisedBy: string[];
   unconfirmed?: string[];
   quotes?: Record<string, string>;
+  exclusive?: true;
+  notRaised?: string[];
 }
 
 /** A `FINDINGS:` line on its own (bold marks allowed), upper case as the prompt asks. */
@@ -151,9 +159,15 @@ const FINDINGS_LINE = /^[ \t]*\**FINDINGS:\**[ \t]*$/gm;
  * stands only with a quote that passes creditProblem (attribution.ts)
  * against that response; it goes into `unconfirmed` until confirmFindings
  * has had the entailment check's verdict. A name without a quote is no
- * credit.
+ * credit. With `keepUncredited` a finding none of whose credits stood is
+ * kept with no credit, for the recall pass (applyRecall) to fill.
  */
-export function splitFindings(text: string, labels?: string[], answers?: string[]): { answer: string; findings?: JudgedFinding[] } {
+export function splitFindings(
+  text: string,
+  labels?: string[],
+  answers?: string[],
+  opts: { keepUncredited?: boolean } = {},
+): { answer: string; findings?: JudgedFinding[] } {
   let at = -1;
   let len = 0;
   for (const m of text.matchAll(FINDINGS_LINE)) {
@@ -200,7 +214,7 @@ export function splitFindings(text: string, labels?: string[], answers?: string[
       }
       credited.push(name);
     }
-    if (!credited.length) continue;
+    if (!credited.length && !(checking && opts.keepUncredited)) continue;
     findings.push({
       finding,
       ...(source ? { source } : {}),
@@ -218,24 +232,131 @@ export function creditsToConfirm(findings: JudgedFinding[]): Array<{ finding: st
 
 /**
  * Apply the entailment check's verdicts, in creditsToConfirm order: a yes
- * moves the credit into `raisedBy`, a no drops it and its quote. Without
+ * moves the credit into `raisedBy`, a no drops it and its quote and counts
+ * that reviewer as checked and not raising it (`notRaised`). Without
  * verdicts (the check failed or could not be read) every credit stays
  * unconfirmed. A finding left with no credit at all is dropped.
  */
 export function confirmFindings(findings: JudgedFinding[], verdicts: boolean[] | null): JudgedFinding[] {
-  if (!verdicts) return findings;
+  if (!verdicts) return findings.filter((f) => f.raisedBy.length || f.unconfirmed?.length);
   let k = 0;
   const out: JudgedFinding[] = [];
   for (const f of findings) {
     const raisedBy = [...f.raisedBy];
     const quotes = { ...(f.quotes ?? {}) };
+    const notRaised = [...(f.notRaised ?? [])];
     for (const name of f.unconfirmed ?? []) {
       if (verdicts[k++]) raisedBy.push(name);
-      else delete quotes[name];
+      else {
+        delete quotes[name];
+        notRaised.push(name);
+      }
     }
     if (!raisedBy.length) continue;
-    const { unconfirmed: _unconfirmed, ...rest } = f;
-    out.push({ ...rest, raisedBy, quotes });
+    const { unconfirmed: _unconfirmed, notRaised: _notRaised, ...rest } = f;
+    out.push({ ...rest, raisedBy, quotes, ...(notRaised.length ? { notRaised } : {}) });
+  }
+  return out;
+}
+
+/**
+ * Whether a recall quote's failure shows the reviewer did not make the
+ * point: its quote says something else (no "missing"), its answer never
+ * mentions the clause, or the figure or abbreviation the finding names is
+ * nowhere in its answer. A quote that is not in the answer, or that left
+ * out a figure the answer does write elsewhere, shows nothing either way.
+ */
+function refutes(problem: string, f: Pick<JudgedFinding, 'finding' | 'source'>, answer: string): boolean {
+  if (problem === 'quote not in the answer' || problem === 'no quote') return false;
+  if (problem.startsWith('quote does not say ') && problem !== 'quote does not say it is missing') {
+    return anchorsMissing(f.finding, f.source, answer).length > 0;
+  }
+  return true;
+}
+
+/**
+ * Fold the recall pass (attribution.ts recallPrompt) into the judge's
+ * findings. `recall` holds, per label in order, that reviewer's entries,
+ * one per finding, or null when its check failed. For each finding and
+ * reviewer:
+ *
+ * - a recall quote that passes creditProblem is the credit (unconfirmed,
+ *   for the entailment check);
+ * - else the judge's own credit, when it passed the checks, stays as one
+ *   (the judge's credits are hints the recall pass can add to, never take
+ *   away without the entailment check having a say);
+ * - else a "not raised", or a quote that failed for what it says (no
+ *   "missing", clause never mentioned, a figure the whole answer never
+ *   writes), counts the reviewer as
+ *   checked and not raising it (`notRaised`); "unsure", and a quote that is
+ *   not in the answer at all, count as nothing, so no "only" can rest on
+ *   them.
+ *
+ * A reviewer whose check failed keeps the judge's credits and is never
+ * counted as not raising anything.
+ */
+export function applyRecall(findings: JudgedFinding[], labels: string[], answers: string[], recall: Array<RecallEntry[] | null>): JudgedFinding[] {
+  return findings.map((f, i) => {
+    const unconfirmed: string[] = [];
+    const quotes: Record<string, string> = {};
+    const notRaised = new Set(f.notRaised ?? []);
+    labels.forEach((name, j) => {
+      if (f.raisedBy.includes(name)) return;
+      const judged = f.unconfirmed?.includes(name) ? f.quotes?.[name] : undefined;
+      const keepJudged = (): boolean => {
+        if (judged === undefined) return false;
+        unconfirmed.push(name);
+        quotes[name] = judged;
+        return true;
+      };
+      const entry = recall[j]?.[i];
+      if (entry === undefined) {
+        keepJudged();
+        return;
+      }
+      if (typeof entry === 'object') {
+        const problem = creditProblem(f.finding, f.source, entry.quote, answers[j] ?? '');
+        if (!problem) {
+          unconfirmed.push(name);
+          quotes[name] = entry.quote.slice(0, 400);
+          return;
+        }
+        if (keepJudged()) return;
+        if (refutes(problem, f, answers[j] ?? '')) notRaised.add(name);
+        return;
+      }
+      if (keepJudged()) return;
+      if (entry === 'not_raised') notRaised.add(name);
+    });
+    const kept: Record<string, string> = {};
+    for (const name of f.raisedBy) if (f.quotes?.[name]) kept[name] = f.quotes[name];
+    const { unconfirmed: _u, quotes: _q, notRaised: _n, ...rest } = f;
+    return {
+      ...rest,
+      unconfirmed,
+      quotes: { ...kept, ...quotes },
+      ...(notRaised.size ? { notRaised: labels.filter((l) => notRaised.has(l)) } : {}),
+    };
+  });
+}
+
+/**
+ * The last step: `exclusive` on a finding one reviewer raised when every
+ * other reviewer was checked and did not (`notRaised`), with no
+ * unconfirmed credit beside it; `notRaised` taken off; a finding with no
+ * credit at all dropped.
+ */
+export function markExclusive(findings: JudgedFinding[], labels: string[]): JudgedFinding[] {
+  const out: JudgedFinding[] = [];
+  for (const f of findings) {
+    if (!f.raisedBy.length && !f.unconfirmed?.length) continue;
+    const { notRaised, exclusive: _e, ...rest } = f;
+    const only =
+      labels.length > 1 &&
+      f.raisedBy.length === 1 &&
+      !f.unconfirmed?.length &&
+      labels.every((l) => l === f.raisedBy[0] || (notRaised ?? []).includes(l));
+    out.push({ ...rest, ...(only ? { exclusive: true as const } : {}) });
   }
   return out;
 }
@@ -268,9 +389,10 @@ export function parseConsensus(
   threshold: number,
   labels?: string[],
   answers?: string[],
+  opts: { keepUncredited?: boolean } = {},
 ): { answer: string; agreement: number | undefined; consensusReached: boolean; findings?: JudgedFinding[] } {
   let agreeing: number | undefined;
-  const split = splitFindings(raw, labels, answers);
+  const split = splitFindings(raw, labels, answers, opts);
   let answer: string = split.answer;
   const line = agreeingLine(split.answer);
   if (line) {

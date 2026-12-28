@@ -322,7 +322,7 @@ describe('an autonomous panel with a judge', () => {
     const asked = checkCall.messages.at(-1).content as string;
     expect(asked).toContain(`Quote from Dutch and EU law: "${dpaQuote}"`);
     expect(asked).not.toContain('capped at one month');
-    expect(run.steps.find((s: any) => s.output?.status === 'attribution_check').output).toMatchObject({ credits: 3, confirmed: 2 });
+    expect(run.steps.find((s: any) => s.output?.pass === 'entailment').output).toMatchObject({ status: 'attribution_check', credits: 3, confirmed: 2 });
     expect(judged.output.reviewers).toEqual([
       { label: 'Main', roleKey: 'main' },
       { label: 'Northgate side', roleKey: 'panelist_1', model: 'm-panelist_1' },
@@ -337,7 +337,7 @@ describe('an autonomous panel with a judge', () => {
     expect(judged.output.findings).toEqual([
       { finding: 'Lien over stored goods has no cap', source: 'Clause 4.1', raisedBy: [], unconfirmed: ['Main'], quotes: { Main: 'the lien over stored goods has no cap' } },
     ]);
-    expect(run.steps.find((s: any) => s.output?.status === 'attribution_check').output).toMatchObject({ credits: 1, unread: true });
+    expect(run.steps.find((s: any) => s.output?.pass === 'entailment').output).toMatchObject({ status: 'attribution_check', credits: 1, unread: true });
   });
 
   it('a judge with no answer leaves the main role\'s answer, and says so', async () => {
