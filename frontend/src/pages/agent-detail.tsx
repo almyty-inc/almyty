@@ -14,14 +14,13 @@ import { useOrganizationStore } from '@/store/organization'
 import type {
   Agent,
   AgentExecution,
-  PipelineNode,
   PipelineEdge,
   AgentVersionSnapshot,
   AgentAuditEntry,
   AgentRun,
   AgentFile,
 } from '@/types'
-
+import { canvasNodes, type StoredPipelineNode } from '@/lib/pipeline-canvas-nodes'
 import { AgentHeader } from '@/components/agents/detail/agent-header'
 import { AgentStats } from '@/components/agents/detail/agent-stats'
 import { ModelIssueBanner } from '@/components/agents/detail/model-issue-banner'
@@ -211,14 +210,12 @@ export function AgentDetailPage() {
     if (agent) setWebhookUrl(agent.webhookUrl || '')
   }, [agent])
 
-  // Build React Flow nodes/edges from pipeline (read-only)
+  // Build React Flow nodes/edges from pipeline (read-only). A node written
+  // without a position or `data` (over the API or MCP) is laid out here.
   const flowNodes: Node[] = useMemo(() => {
     if (!agent?.pipeline?.nodes) return []
-    return agent.pipeline.nodes.map((n: PipelineNode) => ({
-      id: n.id,
-      type: n.type,
-      position: n.position,
-      data: n.data,
+    return canvasNodes(agent.pipeline.nodes as StoredPipelineNode[], agent.pipeline.edges).map((n) => ({
+      ...n,
       selectable: false,
       draggable: false,
     }))
