@@ -140,8 +140,9 @@ describe('HostedChatService: web chat extras', () => {
   });
 
   it("hands out a sealed token of the visitor's settings for an agent made from a template, and nothing otherwise", async () => {
-    const restore = snapshotEnv('JWT_SECRET');
+    const restore = snapshotEnv('JWT_SECRET', 'FRONTEND_URL');
     process.env.JWT_SECRET = 'extras-test-secret';
+    process.env.FRONTEND_URL = 'https://app.example/';
     try {
       const visitor = endUsers.get('eu-1') as EndUser;
       expect(await service.handoffFor(surface(), visitor)).toBeNull();
@@ -151,6 +152,13 @@ describe('HostedChatService: web chat extras', () => {
       const handoff = await service.handoffFor(surface(), visitor);
       expect(handoff).toMatchObject({ templateId: 'ask-me-first' });
       expect(openHandoff(handoff!.token)).toEqual({ templateId: 'ask-me-first', settings: { travelMinutes: 60 } });
+      // The sign-up link on the dashboard carries the template and the token.
+      expect(handoff!.signUpUrl).toBe(
+        `https://app.example/auth/register?template=ask-me-first&handoff=${encodeURIComponent(handoff!.token)}`,
+      );
+
+      delete process.env.FRONTEND_URL;
+      expect((await service.handoffFor(surface(), visitor))!.signUpUrl).toBeNull();
 
       channel.agent.metadata = { templateId: 'not-a-template' };
       expect(await service.handoffFor(surface(), visitor)).toBeNull();

@@ -16,7 +16,9 @@
 export const SIGNUP_ATTRIBUTION_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'cta', 'template', 'template_settings'] as const
 
 export type SignupAttributionKey = (typeof SIGNUP_ATTRIBUTION_KEYS)[number]
-export type SignupAttribution = Partial<Record<SignupAttributionKey, string>>
+// `template_handoff` is a try page's sealed token, sent with the form only:
+// the backend opens it into `template_settings` and never stores it.
+export type SignupAttribution = Partial<Record<SignupAttributionKey, string>> & { template_handoff?: string }
 
 export const SIGNUP_ATTRIBUTION_MAX_LENGTH = 100
 

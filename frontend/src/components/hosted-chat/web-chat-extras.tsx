@@ -12,6 +12,7 @@ import { getApiErrorMessage } from '@/lib/api-error'
 import { pluralized } from '@/lib/utils'
 import {
   hostedChatApi,
+  openSignUpPage,
   type AgentSetup,
   type RecordedRun,
   type VisitorSettingField,
@@ -104,6 +105,105 @@ export function RecordedRunView({ run }: { run: RecordedRun }) {
         </div>
       </dl>
     </section>
+  )
+}
+
+/** The first sentence of an answer: its verdict ("You make it, with 10 minutes to spare."). */
+export function firstSentence(text: string | null | undefined): string {
+  const line = (text ?? '').replace(/[*_`#>]/g, '').trim().split('\n')[0] ?? ''
+  const match = /^.*?[.!?](?=\s|$)/.exec(line)
+  return (match ? match[0] : line).trim()
+}
+
+/**
+ * The visitor's settings as the recorded run used them: the numbers its
+ * tool calls were given under the keys the visitor may set
+ * ("Your travel time from the airport: 30 minutes").
+ */
+export function recordedSettingsText(run: RecordedRun, fields: VisitorSettingField[]): string {
+  const used: string[] = []
+  for (const field of fields) {
+    for (const call of run.toolCalls) {
+      const value = (call.arguments as Record<string, unknown> | null)?.[field.key]
+      if (typeof value === 'number') {
+        used.push(fieldText(field, value))
+        break
+      }
+    }
+  }
+  return used.join(' · ')
+}
+
+/**
+ * Above a conversation that asks the recorded question again (what "Save and
+ * check again" sends): the recorded answer in one line, with the settings it
+ * ran under, so the visitor sees before and after one above the other.
+ * Nothing for any other conversation.
+ */
+export function RecordedRunBefore({ slug, firstMessage }: { slug: string; firstMessage: string | undefined }) {
+  const { data: run } = useQuery({
+    queryKey: ['hosted-chat-recorded-run', slug],
+    queryFn: () => hostedChatApi.recordedRun(slug),
+    retry: false,
+  })
+  const { data: settings } = useQuery({
+    queryKey: ['hosted-chat-settings', slug],
+    queryFn: () => hostedChatApi.settings(slug),
+    retry: false,
+  })
+  if (!run || run.status !== 'completed' || !firstMessage || firstMessage.trim() !== run.input.trim()) return null
+  const used = recordedSettingsText(run, settings?.fields ?? [])
+  return (
+    <section aria-label="Before: recorded test run" className="rounded-xl border border-dashed bg-muted/40 px-4 py-3 text-left text-sm">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span className="rounded-sm bg-secondary px-2 py-0.5 font-semibold text-secondary-foreground">Before</span>
+        <span>Recorded test run, {recordedAt(run.ranAt)}</span>
+        {used && <span>· {used}</span>}
+      </div>
+      <p className="mt-1.5 font-medium">{firstSentence(run.answer)}</p>
+    </section>
+  )
+}
+
+/**
+ * Sign up and get your own copy of the agent behind this chat. The link
+ * carries a sealed token of this visitor's settings (template-handoff.ts on
+ * the backend), fetched fresh on click so a change made just before counts.
+ * Nothing when the chat's agent was not made from a template.
+ */
+export function TemplateStartLink({ slug, label }: { slug: string; label: string }) {
+  const { data, refetch } = useQuery({
+    queryKey: ['hosted-chat-handoff', slug],
+    queryFn: () => hostedChatApi.handoff(slug),
+    retry: false,
+    staleTime: Infinity,
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!data?.signUpUrl) return null
+  const go = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const fresh = (await refetch()).data
+      if (!fresh?.signUpUrl) throw new Error('no sign-up link')
+      openSignUpPage(fresh.signUpUrl)
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Sign-up could not be opened. Please try again.'))
+      setBusy(false)
+    }
+  }
+  return (
+    <div>
+      <Button type="button" disabled={busy} onClick={() => void go()} style={{ background: 'var(--tenant)', color: 'var(--on-tenant)' }}>
+        {busy ? <LoadingSpinner className="h-4 w-4" /> : `${label} →`}
+      </Button>
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }
 

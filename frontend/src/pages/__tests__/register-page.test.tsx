@@ -251,6 +251,23 @@ describe('RegisterPage', () => {
     expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', signIn)
   })
 
+  // The try page's "Start from this template": a sealed token of the
+  // visitor's settings goes to the server with the form (which keeps only
+  // the settings) and in the same-tab sign-in link.
+  it('carries a try page ?handoff= token into the sign-up and back to /start/<id> after sign-in', async () => {
+    const token = `sealed-handoff_${'a'.repeat(40)}`
+    ctl.search = `template=ask-me-first&handoff=${token}`
+    const start = `/start/ask-me-first?handoff=${token}`
+    const signIn = `/auth/login?returnTo=${encodeURIComponent(start)}`
+    const user = userEvent.setup()
+    render(<RegisterPage />)
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', signIn)
+    await fillValidForm(user)
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+    await waitFor(() => expect(ctl.register).toHaveBeenCalled())
+    expect(ctl.register.mock.calls[0][6]).toEqual({ template: 'ask-me-first', template_handoff: token })
+  })
+
   it('a malformed template id is ignored: an ordinary sign-up', async () => {
     ctl.search = 'template=' + encodeURIComponent('../agents/1')
     render(<RegisterPage />)

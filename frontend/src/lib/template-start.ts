@@ -41,10 +41,28 @@ export function parseTemplateSettings(encoded: string | null | undefined): Recor
   return out
 }
 
+/**
+ * `handoff=<token>`: a try page's sealed token of what the visitor changed
+ * there (backend gateways/channels/template-handoff.ts). Opaque here: only
+ * its base64url shape is checked; the backend opens it, and a foreign,
+ * changed or expired token carries nothing.
+ */
+const HANDOFF = /^[A-Za-z0-9_-]{40,2048}$/
+
+export function readHandoff(raw: string | null | undefined): string | null {
+  const value = raw?.trim()
+  return value && HANDOFF.test(value) ? value : null
+}
+
 /** Where a signed-in person goes to get their draft of this template. */
-export function templateStartPath(templateId: string, settings?: string | null): string {
+export function templateStartPath(templateId: string, settings?: string | null, handoff?: string | null): string {
+  const params = new URLSearchParams()
   const s = readTemplateSettings(settings)
-  return `${START_PATH_PREFIX}${encodeURIComponent(templateId)}${s ? `?settings=${encodeURIComponent(s)}` : ''}`
+  if (s) params.set('settings', s)
+  const h = readHandoff(handoff)
+  if (h) params.set('handoff', h)
+  const query = params.toString()
+  return `${START_PATH_PREFIX}${encodeURIComponent(templateId)}${query ? `?${query}` : ''}`
 }
 
 /** The template id in a `/start/<id>` path (a returnTo), or null. */
@@ -58,14 +76,23 @@ export function templateFromStartPath(path: string | null | undefined): string |
   }
 }
 
-/** The settings in a `/start/<id>?settings=…` path, or null. */
-export function settingsFromStartPath(path: string | null | undefined): string | null {
+function startPathQuery(path: string | null | undefined): URLSearchParams | null {
   if (!templateFromStartPath(path)) return null
   const query = path!.split('?')[1]?.split('#')[0]
-  return query ? readTemplateSettings(new URLSearchParams(query).get('settings')) : null
+  return query ? new URLSearchParams(query) : null
+}
+
+/** The settings in a `/start/<id>?settings=…` path, or null. */
+export function settingsFromStartPath(path: string | null | undefined): string | null {
+  return readTemplateSettings(startPathQuery(path)?.get('settings'))
+}
+
+/** The handoff token in a `/start/<id>?handoff=…` path, or null. */
+export function handoffFromStartPath(path: string | null | undefined): string | null {
+  return readHandoff(startPathQuery(path)?.get('handoff'))
 }
 
 /** The sign-in page that comes back to `/start/<id>` afterwards. */
-export function signInForTemplate(templateId: string, settings?: string | null): string {
-  return `/auth/login?returnTo=${encodeURIComponent(templateStartPath(templateId, settings))}`
+export function signInForTemplate(templateId: string, settings?: string | null, handoff?: string | null): string {
+  return `/auth/login?returnTo=${encodeURIComponent(templateStartPath(templateId, settings, handoff))}`
 }

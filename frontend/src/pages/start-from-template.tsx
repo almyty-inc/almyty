@@ -10,7 +10,7 @@ import { agentsApi } from '@/lib/api'
 import { agentTemplatesQuery } from '@/lib/list-queries'
 import { captureEvent } from '@/lib/analytics'
 import { getApiErrorMessage } from '@/lib/api-error'
-import { parseTemplateSettings, readTemplateId, readTemplateSettings } from '@/lib/template-start'
+import { parseTemplateSettings, readHandoff, readTemplateId, readTemplateSettings } from '@/lib/template-start'
 import { templateDraftModels, type TemplateSummary } from '@/lib/template-draft'
 
 /** Where an unknown or malformed example id leads: an empty new agent, no error. */
@@ -27,9 +27,11 @@ export const UNKNOWN_TEMPLATE_PATH = '/agents/new'
 export function StartFromTemplatePage() {
   const { templateId: raw } = useParams<{ templateId: string }>()
   const templateId = readTemplateId(raw)
-  // What the visitor changed on the try page before signing up (travel time).
+  // What the visitor changed on the try page before signing up (travel
+  // time): as plain settings, or as the try page's sealed handoff token.
   const [searchParams] = useSearchParams()
   const settingsParam = readTemplateSettings(searchParams.get('settings'))
+  const handoffParam = readHandoff(searchParams.get('handoff'))
   const navigate = useNavigate()
   const providersQuery = useProviderList()
   const cardsQuery = useModelCards()
@@ -57,15 +59,15 @@ export function StartFromTemplatePage() {
       ? templateDraftModels(template, asProviderList(providersQuery.data), cardsQuery.data ?? [])
       : undefined
     const open = (agent: { id: string }) => {
-      captureEvent('template_draft_opened', { template: templateId, changed_before_signup: !!settingsParam })
+      captureEvent('template_draft_opened', { template: templateId, changed_before_signup: !!(settingsParam || handoffParam) })
       navigate(`/agents/${agent.id}/edit`, { replace: true })
     }
     const settings = parseTemplateSettings(settingsParam)
     agentsApi
-      .createFromTemplate(templateId, models, settings)
+      .createFromTemplate(templateId, models, settings, handoffParam)
       // A model the server refuses for this person (a connection they may
       // not use) must not cost them the draft: make it without one.
-      .catch((err) => (models && err?.response?.status === 400 ? agentsApi.createFromTemplate(templateId, undefined, settings) : Promise.reject(err)))
+      .catch((err) => (models && err?.response?.status === 400 ? agentsApi.createFromTemplate(templateId, undefined, settings, handoffParam) : Promise.reject(err)))
       .then(open)
       .catch((err) => {
         if (err?.response?.status === 404) {
@@ -74,7 +76,7 @@ export function StartFromTemplatePage() {
         }
         setError(getApiErrorMessage(err, 'Your copy of the example could not be made.'))
       })
-  }, [attempt, templateId, settingsParam, navigate, templatesQuery.isLoading, templatesQuery.isError, templatesQuery.data, providersQuery.isLoading, providersQuery.data, cardsQuery.isLoading, cardsQuery.data])
+  }, [attempt, templateId, settingsParam, handoffParam, navigate, templatesQuery.isLoading, templatesQuery.isError, templatesQuery.data, providersQuery.isLoading, providersQuery.data, cardsQuery.isLoading, cardsQuery.data])
 
   if (error) {
     return (
