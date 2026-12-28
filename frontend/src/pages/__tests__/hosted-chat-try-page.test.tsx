@@ -127,7 +127,9 @@ describe('Hosted chat: try page extras', () => {
     expect(within(card).getByText(/saved earlier, not an answer to you/)).toBeInTheDocument()
     expect(within(card).getByText(QUESTION)).toBeInTheDocument()
     expect(within(card).getByText(/check_arrival_time/)).toBeInTheDocument()
-    expect(await within(card).findByText(/10 minutes to spare/)).toBeInTheDocument()
+    // The answer renders through the lazily loaded markdown renderer: its
+    // plain fallback is swapped out once it loads, so read the card's text.
+    await waitFor(() => expect(card).toHaveTextContent(/10 minutes to spare/), { timeout: 15_000 })
     // Not a message in a conversation: nothing was sent.
     expect(hostedChatApi.send).not.toHaveBeenCalled()
   })
