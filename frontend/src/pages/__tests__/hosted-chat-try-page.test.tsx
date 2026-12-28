@@ -3,12 +3,13 @@ import { configure, fireEvent, screen, waitFor, within } from '@testing-library/
 
 import { render } from '../../test/setup'
 import { HostedChatPage } from '../hosted-chat'
-import { hostedChatApi, type HostedChatBranding, type RecordedRun } from '@/lib/hosted-chat'
+import { hostedChatApi, openSignUpPage, TEMPLATE_START_LABEL, type HostedChatBranding, type RecordedRun } from '@/lib/hosted-chat'
 
 vi.mock('@/lib/hosted-chat', async () => {
   const actual = await vi.importActual<typeof import('@/lib/hosted-chat')>('@/lib/hosted-chat')
   return {
     ...actual,
+    openSignUpPage: vi.fn(),
     hostedChatApi: {
       branding: vi.fn(),
       conversations: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock('@/lib/hosted-chat', async () => {
       setup: vi.fn(),
       settings: vi.fn(),
       saveSettings: vi.fn(),
+      handoff: vi.fn(),
     },
   }
 })
@@ -184,5 +186,73 @@ describe('Hosted chat: try page extras', () => {
     expect(screen.queryByRole('button', { name: 'How it is set up' })).not.toBeInTheDocument()
     expect(hostedChatApi.recordedRun).not.toHaveBeenCalled()
     expect(hostedChatApi.settings).not.toHaveBeenCalled()
+  })
+
+  describe('after the visitor asked the recorded question again', () => {
+    const handoff = (signUpUrl: string | null, token = 'tok-1') => ({
+      templateId: 'ask-me-first',
+      token,
+      expiresAt: '2026-12-29T13:00:00.000Z',
+      signUpUrl,
+    })
+
+    beforeEach(() => {
+      vi.mocked(hostedChatApi.conversations).mockResolvedValue([{ id: 'c1', title: QUESTION, updatedAt: new Date().toISOString() } as any])
+      vi.mocked(hostedChatApi.messages).mockResolvedValue({
+        conversationId: 'c1',
+        title: QUESTION,
+        messages: [
+          { id: 'm1', role: 'user', content: QUESTION, createdAt: new Date().toISOString() },
+          { id: 'm2', role: 'assistant', content: 'You will be 20 minutes late. Shall I propose 10:30 instead?', createdAt: new Date().toISOString() },
+        ],
+      } as any)
+      vi.mocked(hostedChatApi.handoff).mockResolvedValue(handoff('https://app.example/auth/register?template=ask-me-first&handoff=tok-1'))
+      vi.mocked(openSignUpPage).mockReset()
+    })
+
+    async function openIt() {
+      render(<HostedChatPage slug="ask-me-first" />)
+      // The first render in a loaded run pays for the lazy imports: a wider budget.
+      fireEvent.click(await screen.findByRole('button', { name: QUESTION }, { timeout: 15_000 }))
+      await screen.findByText(/You will be 20 minutes late/, undefined, { timeout: 15_000 })
+    }
+
+    it('shows the recorded answer and the settings it ran under above the new one: before and after', async () => {
+      await openIt()
+      const before = await screen.findByRole('region', { name: 'Before: recorded test run' })
+      expect(before).toHaveTextContent('You make it, with 10 minutes to spare.')
+      expect(before).toHaveTextContent('Your travel time from the airport: 30 minutes')
+      const answer = screen.getByText(/You will be 20 minutes late/)
+      expect(before.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('a conversation about something else shows no before', async () => {
+      vi.mocked(hostedChatApi.messages).mockResolvedValue({
+        conversationId: 'c1',
+        title: QUESTION,
+        messages: [
+          { id: 'm1', role: 'user', content: 'Landing 14:05, meeting at 15:00.', createdAt: new Date().toISOString() },
+          { id: 'm2', role: 'assistant', content: 'You will be 20 minutes late.', createdAt: new Date().toISOString() },
+        ],
+      } as any)
+      await openIt()
+      expect(screen.queryByRole('region', { name: 'Before: recorded test run' })).not.toBeInTheDocument()
+    })
+
+    it('"Start from this template" fetches a fresh token of the visitor\'s settings and opens sign-up with it', async () => {
+      await openIt()
+      const button = await screen.findByRole('button', { name: `${TEMPLATE_START_LABEL} →` })
+      vi.mocked(hostedChatApi.handoff).mockResolvedValue(handoff('https://app.example/auth/register?template=ask-me-first&handoff=tok-2', 'tok-2'))
+      fireEvent.click(button)
+      await waitFor(() => expect(openSignUpPage).toHaveBeenCalledWith('https://app.example/auth/register?template=ask-me-first&handoff=tok-2'))
+      expect(hostedChatApi.handoff).toHaveBeenCalledTimes(2)
+    })
+
+    it('no sign-up link (agent not from a template) shows no button', async () => {
+      vi.mocked(hostedChatApi.handoff).mockResolvedValue(null)
+      await openIt()
+      await waitFor(() => expect(hostedChatApi.handoff).toHaveBeenCalled())
+      expect(screen.queryByRole('button', { name: `${TEMPLATE_START_LABEL} →` })).not.toBeInTheDocument()
+    })
   })
 })

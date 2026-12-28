@@ -39,7 +39,7 @@ import {
 } from './web-chat-extras';
 import { type RecordedRunView, recordedRunView } from './recorded-run';
 import { type WebChatSetupView, webChatSetupView } from './web-chat-setup';
-import { HANDOFF_TTL_MS, sealHandoff } from './template-handoff';
+import { HANDOFF_TTL_MS, handoffSignUpUrl, sealHandoff } from './template-handoff';
 import { AGENT_TEMPLATE_METADATA_KEY, isKnownAgentTemplateId } from '../../agents/agent-templates';
 
 /** What a public chat address whose agent was deleted answers. */
@@ -293,20 +293,27 @@ export class HostedChatService {
   /**
    * A short-lived opaque token that carries this visitor's settings into the
    * agent they get when they sign up (template-handoff.ts), with the
-   * template the agent behind this chat was made from. Null when the agent
-   * was not made from a template or the chat offers no settings.
+   * template the agent behind this chat was made from, and the sign-up link
+   * that carries both. Null when the agent was not made from a template or
+   * the chat offers no settings. `signUpUrl` is null when the server does
+   * not know where its dashboard is (FRONTEND_URL unset).
    */
-  async handoffFor(gateway: Gateway, endUser: EndUser): Promise<{ templateId: string; token: string; expiresAt: string } | null> {
+  async handoffFor(
+    gateway: Gateway,
+    endUser: EndUser,
+  ): Promise<{ templateId: string; token: string; expiresAt: string; signUpUrl: string | null } | null> {
     const channel = await this.channelOf(gateway);
     const templateId = channel?.agent?.metadata?.[AGENT_TEMPLATE_METADATA_KEY];
     if (!isKnownAgentTemplateId(templateId)) return null;
     const { visitorSettings: fields } = webChatExtrasFrom(channel!.configuration);
     if (!fields.length) return null;
     const now = Date.now();
+    const token = sealHandoff({ templateId, settings: visitorSettingValues(fields, endUser.settings) }, now);
     return {
       templateId,
-      token: sealHandoff({ templateId, settings: visitorSettingValues(fields, endUser.settings) }, now),
+      token,
       expiresAt: new Date(now + HANDOFF_TTL_MS).toISOString(),
+      signUpUrl: handoffSignUpUrl(process.env.FRONTEND_URL, templateId, token),
     };
   }
 

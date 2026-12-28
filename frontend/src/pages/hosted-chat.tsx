@@ -27,13 +27,20 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { cn } from '@/lib/utils'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { AttachButton, AttachmentChips, useChatAttachments } from '@/components/hosted-chat/chat-attachments'
-import { AgentSetupPanel, RecordedRunCard, VisitorSettingsPanel } from '@/components/hosted-chat/web-chat-extras'
+import {
+  AgentSetupPanel,
+  RecordedRunBefore,
+  RecordedRunCard,
+  TemplateStartLink,
+  VisitorSettingsPanel,
+} from '@/components/hosted-chat/web-chat-extras'
 import { STREAM_RECONNECT_DELAYS_MS } from '@/lib/reconnect'
 import {
   disclosureLine,
   downloadBlob,
   hostedChatApi,
   reloadAfterVisitorDeletion,
+  TEMPLATE_START_LABEL,
   type HostedChatBranding,
   type HostedChatMessage,
 } from '@/lib/hosted-chat'
@@ -912,17 +919,26 @@ export function HostedChatPage({ slug }: HostedChatPageProps) {
             />
           ) : (
             <div className="flex-1 space-y-6 py-6">
+              {/* Before and after: the recorded answer above the same question asked again. */}
+              {branding.hasRecordedRun && (
+                <RecordedRunBefore slug={slug} firstMessage={messages.find((m) => m.role === 'user')?.content} />
+              )}
               {messages.map((message) => (
                 <MessageBubble key={message.id} message={message} />
               ))}
-              {/* The owner's next step, once the visitor has had an answer. */}
-              {branding.nextStep && !sending && messages.some((m) => m.role === 'assistant' && m.content) && (
-                <a
-                  href={branding.nextStep.url}
-                  className="block rounded-xl border border-dashed px-4 py-3 text-sm font-medium hover:border-[var(--tenant)]"
-                >
-                  {branding.nextStep.text} →
-                </a>
+              {/* Once the visitor has had an answer: their own copy, and the owner's next step. */}
+              {!sending && messages.some((m) => m.role === 'assistant' && m.content) && (
+                <div className="space-y-3">
+                  {branding.hasVisitorSettings && <TemplateStartLink slug={slug} label={TEMPLATE_START_LABEL} />}
+                  {branding.nextStep && (
+                    <a
+                      href={branding.nextStep.url}
+                      className="block rounded-xl border border-dashed px-4 py-3 text-sm font-medium hover:border-[var(--tenant)]"
+                    >
+                      {branding.nextStep.text} →
+                    </a>
+                  )}
+                </div>
               )}
               <div ref={bottomRef} />
             </div>
