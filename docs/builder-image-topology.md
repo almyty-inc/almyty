@@ -102,5 +102,5 @@ What builds from Linux (verified on the arm64 image, 2026-12-28; production node
 |---|---|
 | macOS, Apple silicon and Intel | zipped `.app` (about 115 MB), electron-builder skips signing off a Mac and the build then ad-hoc signs or signs with the customer's identity through rcodesign |
 | Linux x64 and arm64 | `.AppImage` (about 125 MB) |
-| Windows x64 | NSIS installer `.exe`. `makensis` is an x86-64 Linux binary, so this needs an amd64 worker; it fails on an arm64 one |
+| Windows x64 | portable `.exe` (verified on the amd64 image). Not the NSIS installer: on Linux electron-builder runs its uninstaller under Wine, which the image does not carry |
 | macOS `.dmg` | not built: needs Apple's tools |

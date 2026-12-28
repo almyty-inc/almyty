@@ -18,7 +18,7 @@ Anything that can be checked before building (an unknown platform, a missing bui
 | Channel | Produces | Linux | Windows | macOS |
 |---|---|---|---|---|
 | **Terminal app** | a command-line app | a program file | `.exe` | a program file |
-| **Desktop app** | an installable app | `.AppImage` | installer `.exe` | `.app` in a `.zip` |
+| **Desktop app** | an installable app | `.AppImage` | `.exe` that runs without installing | `.app` in a `.zip` |
 
 Every platform can be built from any build machine. The one exception is a macOS `.dmg` disk image, which needs Apple's own tools, so the desktop app ships as a zipped `.app` instead, which any Mac opens.
 
@@ -67,4 +67,4 @@ A self-hosted deployment that builds apps needs these tools on the build host:
 | `rcodesign` | signing and notarising macOS apps |
 | `osslsigncode` | signing Windows executables |
 
-The `almyty/app-builder` image carries all of these. Run it as its own deployment with `APP_BUILD_MODE=worker` and the same database, Redis and storage settings as the API, give it a writable `/tmp`, and set `APP_BUILD_MODE=off` on the API. The API's own image is Alpine and cannot package desktop apps, so without a worker the desktop channel says desktop apps can't be built on this deployment. Desktop builds download a pinned framework release, so the worker needs outbound network access at build time. The Windows installer needs an amd64 worker.
+The `almyty/app-builder` image carries all of these. Run it as its own deployment with `APP_BUILD_MODE=worker` and the same database, Redis and storage settings as the API, give it a writable `/tmp`, and set `APP_BUILD_MODE=off` on the API. The API's own image is Alpine and cannot package desktop apps, so without a worker the desktop channel says desktop apps can't be built on this deployment. Desktop builds download a pinned framework release, so the worker needs outbound network access at build time. The Windows app needs an amd64 worker.
