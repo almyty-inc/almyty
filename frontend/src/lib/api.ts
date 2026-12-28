@@ -1035,8 +1035,9 @@ export const agentsApi = {
   deactivate: (id: string) => apiPost(`/agents/${id}/deactivate`),
   duplicate: (id: string) => apiPost(`/agents/${id}/duplicate`),
   // `metadata.source` says where the run was started from (`try_it` for the agent page's Try it), for the run page's "Started from".
-  invoke: (id: string, input: any, options?: any, metadata?: { source?: string }) =>
-    apiPost(`/agents/${id}/invoke`, { input, options, ...(metadata ? { metadata } : {}) }),
+  /** `attachments`: ids from filesApi.upload, sent with the input (Try it's paperclip). */
+  invoke: (id: string, input: any, options?: any, metadata?: { source?: string }, attachments?: string[]) =>
+    apiPost(`/agents/${id}/invoke`, { input, options, ...(metadata ? { metadata } : {}), ...(attachments?.length ? { attachments } : {}) }),
   getExecutions: (id: string, params?: any) => apiGet(`/agents/${id}/executions`, { params }),
   // Templates
   getTemplates: () => apiGet('/agents/templates'),

@@ -44,7 +44,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 
-import { agentsApi } from '@/lib/api'
+import { agentsApi, filesApi } from '@/lib/api'
+import { AttachButton, AttachmentChips, useChatAttachments } from '@/components/hosted-chat/chat-attachments'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Disclosure } from '@/components/ui/disclosure'
 import { QueryError } from '@/components/ui/query-error'
@@ -207,6 +208,13 @@ export function OverviewTab({
   // The Recent Runs empty state sends the user to Try It rather than telling
   // them to go find it; the input is the only way to start a run from here.
   const testInputRef = React.useRef<HTMLTextAreaElement>(null)
+  // Files for an autonomous run (a contract to review), as a chat channel
+  // takes them: each is uploaded when picked and the message names them by
+  // id. An answer to a question the run asked carries none.
+  const uploadFile = React.useCallback((file: File) => filesApi.upload(file, agent.id), [agent.id])
+  const attachments = useChatAttachments(uploadFile)
+  const canAttach = agent.mode === 'autonomous' && !testWaiting
+  const canSend = !!testInput.trim() && !testLoading && !(canAttach && attachments.uploading)
 
   // Rollback mutation (inline, matching original)
   const handleRollback = async (versionIndex: number) => {
@@ -257,7 +265,9 @@ export function OverviewTab({
       setTestWaiting(null)
       settled = answerAndSettle(agent.id, runId, message)
     } else {
-      setTestQuestion(message)
+      const files = canAttach ? attachments.readyIds : []
+      const names = canAttach ? attachments.readyNames : []
+      setTestQuestion([message, ...names.map((name) => `[Attachment: ${name}]`)].join('\n\n'))
       setTestThread([])
       // The message goes in the field the agent's input step declares (an
       // agent that starts with "invoices" is given {invoices}, not {message}).
@@ -270,7 +280,10 @@ export function OverviewTab({
         onStarted: () => {
           queryClient.invalidateQueries({ queryKey: ['agent-runs', agent.id] })
           queryClient.invalidateQueries({ queryKey: ['agent', agent.id] })
+          // Sent: the files go with this run, not the next message.
+          if (files.length) attachments.clear()
         },
+        ...(files.length ? { attachments: files } : {}),
       })
     }
     settled
@@ -305,14 +318,17 @@ export function OverviewTab({
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
+              {/* Files for the next message (autonomous agents): uploaded as picked, sent by id. */}
+              {canAttach && <AttachmentChips items={attachments.items} onRemove={attachments.remove} />}
               {/* The chat composer's keys: Enter sends, Shift+Enter is a new line. */}
               <Form
                 className="flex gap-2"
                 onSubmit={(e) => {
                   e.preventDefault()
-                  if (testInput.trim() && !testLoading) handleTest()
+                  if (canSend) handleTest()
                 }}
               >
+                {canAttach && <AttachButton onFiles={attachments.add} disabled={testLoading || attachments.full} />}
                 <Textarea
                   ref={testInputRef}
                   aria-label="Message"
@@ -322,7 +338,7 @@ export function OverviewTab({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault()
-                      if (testInput.trim() && !testLoading) handleTest()
+                      if (canSend) handleTest()
                     }
                   }}
                   disabled={testLoading}
@@ -332,7 +348,7 @@ export function OverviewTab({
                 <Button
                   type="submit"
                   className="self-end"
-                  disabled={!testInput.trim() || testLoading}
+                  disabled={!canSend}
                   aria-label="Run test"
                 >
                   {testLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}

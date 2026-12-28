@@ -34,7 +34,7 @@ import { emitStreamChunk } from './llm-stream-events';
 import { answerCallMessages, composesFinalAnswer } from './final-answer';
 import { markUnverifiedAnswer, topFailureKind, unverifiedLine, unverifiedReason } from './unverified-answer';
 import { AgentRoleCall, ModelRoleCall, Team, TeamRole, stampOf, teamOf, teammateToolName } from './autonomous-team';
-import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, CONTEXT_SUMMARY_ROLE, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget, teammateLabel } from './autonomous-strategy.runner';
+import { ANSWER_CHECK_ROLE, AutonomousStrategyRunner, CONTEXT_SUMMARY_ROLE, answeredBy, chargeRole, checkTokens, checkedBy, checkerOf, childBudget, keptText, teammateLabel } from './autonomous-strategy.runner';
 import type { ResolvedRunLimits } from './run-limits';
 import { hitDetail, type ApprovalGateHit } from '../tools/tool-approval-gate.service';
 import { NamedTool, readableToolName } from '../tools/tool-readable-name';
@@ -2597,7 +2597,8 @@ export class AgentStepProcessor {
       input: { messageCount: draftCall.messageCount, toolCount: draftCall.toolCount },
       output: {
         status: 'drafted',
-        content: draft.substring(0, 200),
+        // Whole (keptText): a draft that fails the check is redone, and this is the only place it stays.
+        content: keptText(draft),
         ...answeredBy({ model: draftCall.model, routing: draftCall.routing }, acting),
       },
       cost: draftCall.cost,
