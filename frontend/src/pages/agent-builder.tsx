@@ -219,7 +219,8 @@ export function AgentBuilderPage() {
     } else if (!isEditing && templateId && Array.isArray(templatesData)) {
       // Initialize from template
       const template = templatesData.find((t: any) => t.id === templateId)
-      if (template) {
+      // A template that brings its own tools goes to its start page (below).
+      if (template && !template.tools?.length) {
         setAgentName(template.name)
         setAgentDescription(template.description || '')
         // A template is the steps it lays out: a workflow, unless it says otherwise.
@@ -257,6 +258,15 @@ export function AgentBuilderPage() {
       pipeline.setInitialized(true)
     }
   }, [isEditing, agentData, pipeline.initialized, pipeline.setNodes, pipeline.setEdges, pipeline.setInitialized, templateId, templatesData])
+
+  // A template that brings its own tools (ask-me-first brings its time
+  // check) cannot be laid out here: the tools have to exist first. The
+  // example's start page makes the draft, tools and all, and opens it.
+  useEffect(() => {
+    if (isEditing || !templateId || !Array.isArray(templatesData)) return
+    const template = templatesData.find((t: any) => t.id === templateId)
+    if (template?.tools?.length) navigate(`/start/${encodeURIComponent(template.id)}`, { replace: true })
+  }, [isEditing, templateId, templatesData, navigate])
 
   // ── Validation ──────────────────────────────────────────────────────────
   // The graph rules live in validateWorkflowGraph, which mirrors the server's

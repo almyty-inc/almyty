@@ -134,7 +134,7 @@ export class AgentsController {
   /**
    * The caller's own draft from a catalog template: where a "Build this"
    * link lands after sign-up or sign-in. An unknown id is a 404 the page
-   * ignores; nothing but the template's words and steps is copied.
+   * ignores; only the template's words, steps and the tools it ships are copied.
    */
   @Post('from-template')
   @Roles('member', 'admin', 'owner')
@@ -158,6 +158,8 @@ export class AgentsController {
       const { agent, created } = await this.agentsService.createFromTemplate(body.templateId, organizationId, userId, {
         models: body.models,
         settings: body.settings,
+        // A try page's sealed token of what the visitor set (template-handoff.ts).
+        handoff: body.handoff,
       });
       return { success: true, data: agent, created };
     } catch (error) {

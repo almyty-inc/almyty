@@ -9,6 +9,7 @@ import {
   NotFoundException,
   Param,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -293,6 +294,84 @@ export class HostedChatController {
   }
 
   /**
+   * The run this chat shows first, if its owner picked one: what it was
+   * asked, when, and what it answered or the error it stopped on. The page
+   * labels it a recorded test run (web-chat-extras.ts). Read by anyone who
+   * may open the chat; it makes no visitor.
+   */
+  @Get(':slug/recorded-run')
+  @ApiOperation({ summary: 'The recorded test run this chat shows first' })
+  async recordedRun(@Param('slug') slug: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const gateway = await this.hostedChat.findBySlug(slug);
+    if (this.hostedChat.requiresAuth(gateway)) {
+      const endUser = await this.hostedChat.findEndUser(gateway, this.sessionFrom(req));
+      await this.requireVisitor(gateway, endUser ?? ({ authProvider: null } as EndUser));
+    }
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    return { success: true, data: await this.hostedChat.recordedRun(gateway) };
+  }
+
+  /** How the agent is set up, when this chat shows it (web-chat-setup.ts); 404 otherwise. */
+  @Get(':slug/setup')
+  @ApiOperation({ summary: 'How the agent behind this chat is set up, when its owner shows it' })
+  async setup(@Param('slug') slug: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const gateway = await this.hostedChat.findBySlug(slug);
+    if (this.hostedChat.requiresAuth(gateway)) {
+      const endUser = await this.hostedChat.findEndUser(gateway, this.sessionFrom(req));
+      await this.requireVisitor(gateway, endUser ?? ({ authProvider: null } as EndUser));
+    }
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    return { success: true, data: await this.hostedChat.setupOf(gateway) };
+  }
+
+  /**
+   * A short-lived opaque token carrying this visitor's settings into the
+   * agent they get when they sign up: the page puts it in the sign-up link
+   * (`?template=<id>&handoff=<token>`). Null when the chat has nothing to
+   * carry. See template-handoff.ts.
+   */
+  @Get(':slug/handoff')
+  @ApiOperation({ summary: "A token that carries this visitor's settings into sign-up" })
+  async handoff(@Param('slug') slug: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const { gateway, endUser } = await this.admitted(slug, req, res);
+    res.setHeader('Cache-Control', 'no-store');
+    return { success: true, data: await this.hostedChat.handoffFor(gateway, endUser) };
+  }
+
+  /** The settings this chat lets a visitor change, and this visitor's values. */
+  @Get(':slug/settings')
+  @ApiOperation({ summary: 'The settings this visitor may change, with their values' })
+  async settings(@Param('slug') slug: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const { gateway, endUser } = await this.admitted(slug, req, res);
+    return { success: true, data: await this.hostedChat.visitorSettings(gateway, endUser) };
+  }
+
+  /**
+   * Save some of this visitor's settings. They hold for every later
+   * message and conversation, and after the page is closed and reopened.
+   * Counted against the visitor's own limit, like a message.
+   */
+  @Put(':slug/settings')
+  @ApiOperation({ summary: 'Save this visitor settings' })
+  async saveSettings(
+    @Param('slug') slug: string,
+    @Body() body: { values?: unknown },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { gateway, endUser } = await this.admitted(slug, req, res);
+    const own = await this.gatewayRateLimit.checkVisitor(gateway, {
+      endUserId: endUser.id,
+      clientHash: HostedChatService.hashClient(this.clientIp(req)),
+    });
+    if (own.limited) {
+      if (own.retryAfterSeconds) res.setHeader('Retry-After', String(own.retryAfterSeconds));
+      throw new HttpException({ code: own.code ?? 'VISITOR_RATE_LIMITED', message: own.message }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    return { success: true, data: await this.hostedChat.saveVisitorSettings(gateway, endUser, body?.values) };
+  }
+
+  /**
    * Upload a file to send with the next message: an image, a PDF or a text
    * file, up to ChannelAttachmentReader.MAX_BYTES. The same surface and
    * visitor limits as a message apply, so uploads cannot be used to get
@@ -421,7 +500,9 @@ export class HostedChatController {
     // id costs nothing.
     const sent = await this.uploadedFiles(gateway, endUser, attachmentIds);
     const input = ChannelAttachmentReader.textWith(message, sent.lines);
-
+    // The visitor's own settings, read now so a value saved a moment ago
+    // holds for this message.
+    const visitorSettings = await this.hostedChat.settingsForRun(gateway, endUser);
     const conversation = body?.conversationId
       ? await this.hostedChat.findConversation(endUser, body.conversationId)
       : await this.hostedChat.startConversation(gateway, endUser, message || sent.parts[0]?.name || 'Attachment');
@@ -449,6 +530,9 @@ export class HostedChatController {
           // Whether this product lets visitor conversations feed shared
           // memory; the runtime's auto-save policy reads it off the run.
           visitorMemory: hostedChatConfigFrom(gateway.configuration).visitorMemory,
+          // What this visitor set for themselves (a travel time, a
+          // buffer), told to the agent on every run (visitor-settings-note.ts).
+          ...(visitorSettings.length ? { visitorSettings } : {}),
           // The visitor watches the reply arrive, so the answer is written
           // by a call without tools and streams word by word; see
           // agents/final-answer.ts and stream() below.

@@ -11,6 +11,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository } from 'typeorm';
 
 import { Agent } from '../../entities/agent.entity';
+import { AgentRun, AgentRunStatus } from '../../entities/agent-run.entity';
+import { webChatExtrasProblems } from '../gateways/channels/web-chat-extras';
 import {
   AgentChannel,
   ChannelBranding,
@@ -366,6 +368,7 @@ export class AgentChannelsService {
 
     let configuration: Record<string, any> = this.withoutKeys(input.configuration);
     await this.assertDisclosureSwitch(agent, input.type, configuration);
+    await this.assertWebChatExtras(agent, input.type, configuration);
     // A new desktop or terminal app starts with a bundle id made from its
     // address and opens the agent's first web chat, so the first build
     // needs nothing typed in.
@@ -426,6 +429,7 @@ export class AgentChannelsService {
       // not drop the others. Clearing a field is done by sending it empty.
       const incoming = this.withoutKeys(input.configuration);
       await this.assertDisclosureSwitch(agent, channel.type, incoming);
+      await this.assertWebChatExtras(agent, channel.type, incoming);
       // A key never stays on the row, whatever wrote it there.
       channel.configuration = {
         ...splitChannelSecrets(channel.configuration).publicConfig,
@@ -528,6 +532,33 @@ export class AgentChannelsService {
     }
     if (configuration.aiDisclosure === false && !(await this.entitlements(agent.organizationId)).hasWhiteLabel) {
       throw new BadRequestException(CHANNEL_REFUSALS.DISCLOSURE_REMOVAL_NOT_ENTITLED);
+    }
+  }
+
+  /**
+   * What a web chat shows besides the conversation (web-chat-extras.ts): a
+   * recorded run, its setup, settings visitors may change. Checked when
+   * saved; the recorded run must be a finished run of this agent. Other
+   * channel types do not show them, so they are not kept there.
+   */
+  private async assertWebChatExtras(agent: Agent, type: ChannelType, configuration: Record<string, any>): Promise<void> {
+    const keys = ['recordedRunId', 'showSetup', 'visitorSettings', 'nextStep'];
+    if (type !== ChannelType.WEB) {
+      for (const key of keys) delete configuration[key];
+      return;
+    }
+    const problems = webChatExtrasProblems(configuration);
+    if (problems.length) throw new BadRequestException(`${problems.join('. ')}.`);
+    if (configuration.recordedRunId === '') configuration.recordedRunId = null;
+    const runId = configuration.recordedRunId;
+    if (typeof runId === 'string') {
+      const run = await this.channelRepository.manager
+        .getRepository(AgentRun)
+        .findOne({ where: { id: runId, agentId: agent.id, organizationId: agent.organizationId }, select: { id: true, status: true } });
+      if (!run) throw new BadRequestException("The recorded run must be one of this agent's runs.");
+      if (run.status !== AgentRunStatus.COMPLETED && run.status !== AgentRunStatus.FAILED) {
+        throw new BadRequestException('Pick a run that has finished.');
+      }
     }
   }
 
