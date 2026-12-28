@@ -227,6 +227,46 @@ describe('run 8399e189: credits read from every answer, not the judge\'s memory'
   });
 });
 
+describe('run 8399e189: three kinds of DPA statement, where the judge lists them apart', () => {
+  const panel = fixture['8399e189'];
+  const missingDutch = 'Missing a GDPR-compliant data processing agreement (DPA).';
+  const askDutch = 'Add a GDPR-compliant DPA.';
+  const askNorthgate = 'Add a data processing agreement (DPA) as a schedule — this is a legal requirement under GDPR Article 28 anyway.';
+  const forecastNorthgate = "adding a formal DPA is likely already on their compliance team's list; they may just not have attached it yet.";
+  // (a) found missing, (b) asked for as a schedule, (c) what the other side would do.
+  const listed = [
+    { finding: 'No GDPR data processing agreement in the draft', source: '6.1', raisedBy: [{ name: 'Dutch and EU law', quote: missingDutch }] },
+    { finding: 'Ask for a GDPR DPA as a schedule', source: '6.1', raisedBy: [{ name: 'Northgate side', quote: askNorthgate }] },
+    { finding: 'Northgate likely to accept adding a DPA', source: '6.1', raisedBy: [{ name: 'Northgate side', quote: forecastNorthgate }] },
+  ];
+  const recall = (mainOnForecast: RecallEntry = 'not_raised'): RecallEntry[][] => [
+    ['not_raised', 'not_raised', mainOnForecast],
+    [q(askNorthgate), q(askNorthgate), q(forecastNorthgate)],
+    [q(missingDutch), q(askDutch), 'not_raised'],
+  ];
+
+  it('(a) "missing" counts, and so does (b) an ask to add it, for both reviewers: no "only"', () => {
+    const [missing, ask] = attribute(panel, listed, recall());
+    expect(missing).toMatchObject({ raisedBy: ['Northgate side', 'Dutch and EU law'], quotes: { 'Northgate side': askNorthgate, 'Dutch and EU law': missingDutch } });
+    expect(ask).toMatchObject({ raisedBy: ['Northgate side', 'Dutch and EU law'], quotes: { 'Northgate side': askNorthgate, 'Dutch and EU law': askDutch } });
+    expect(missing.exclusive).toBeUndefined();
+    expect(ask.exclusive).toBeUndefined();
+  });
+
+  it('(c) the forecast never counts as "missing", only as its own finding', () => {
+    // It names the DPA and says "not", but forecasts what the other side has done.
+    expect(creditProblem('No data processing agreement (DPA) in the draft', '6.1', forecastNorthgate, panel.answers[1])).toBe('quote does not say it is missing');
+    expect(creditProblem(listed[0].finding, '6.1', forecastNorthgate, panel.answers[1])).not.toBeNull();
+    const forecast = attribute(panel, listed, recall())[2];
+    expect(forecast).toMatchObject({ raisedBy: ['Northgate side'], quotes: { 'Northgate side': forecastNorthgate } });
+  });
+
+  it('"only" on the forecast row needs every other reviewer checked: yes when both said "not raised", no when one was unsure', () => {
+    expect(attribute(panel, listed, recall())[2].exclusive).toBe(true);
+    expect(attribute(panel, listed, recall('unsure'))[2].exclusive).toBeUndefined();
+  });
+});
+
 describe('runs e7ef9c4f and 11ea349e: the DPA stays Dutch and EU law\'s alone', () => {
   const listed = (dutchQuote: string) => [{ finding: 'Data processing agreement missing', source: '6.1', priority: 'high', raisedBy: [{ name: 'Dutch and EU law', quote: dutchQuote }] }];
 
