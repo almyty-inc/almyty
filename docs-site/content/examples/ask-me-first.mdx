@@ -2,38 +2,53 @@
 
 Your flight lands at 09:20. Your meeting is at 10:00. Will you make it?
 
-With 30 minutes from the airport, yes, with 10 minutes to spare. Change your travel time to 60 minutes and the same flight is 20 minutes too late: the assistant proposes moving the meeting to 10:30 and waits for your OK. It never moves anything itself.
+With 30 minutes from the airport, yes, with 10 minutes to spare. Change your travel time to 60 minutes and the same flight is 20 minutes too late: the assistant proposes moving the meeting to 10:30 and asks for your OK. It never moves anything itself.
 
-![The recorded run first, then the same question under a 60-minute travel time](/screenshots/examples/ask-me-first/00-before-after.png)
+![The recorded run, labelled with its time, and your settings under it](/screenshots/examples/ask-me-first/00-recorded-run.png)
 
 **Try it without an account:** [ask-me-first.staging.almyty.app](https://ask-me-first.staging.almyty.app). The times are made up; the assistant has no calendar or email access.
 
 ## What you are looking at
 
 - **Recorded test run.** The first answer on the page is a real run, saved earlier, labelled with its time and the question it was asked. It is never shown as an answer to you. If that run had failed, the page would show its error.
-- **Your settings.** Travel time from the airport and a buffer before meetings. They are yours: kept for you on this chat, used for every message you send, and still there when you close the page and come back. Another visitor has their own.
-- **A computed check.** The time arithmetic is a small JavaScript tool, `check_arrival_time`, not the model's guess. Every answer shows the arrival time, the minutes to spare or missing, the latest landing that works and, when it does not fit, the earliest meeting time that would.
-- **How it is set up.** One click shows the full setup: the instructions, the model, the tool with its code, what it remembers, and the limits you are under.
+- **Your settings.** Travel time from the airport and a buffer before meetings. They are yours: kept for you on this chat, used for every message you send, and still there when you close the page and come back. Another visitor starts from the defaults.
+- **A computed check.** The time arithmetic is a small JavaScript tool, `check_arrival_time`, not the model's guess. The recorded run shows the tool call with its numbers: arrival time, minutes to spare or missing, the latest landing that works and, when it does not fit, the earliest meeting time that would.
+- **How it is set up.** One click shows the full setup: the instructions, the model, the tool with its code, what it remembers, and the limits you are under. No ids or keys.
 
-![How it is set up: instructions, model, the tool and its code, limits](/screenshots/examples/ask-me-first/01-setup.png)
+![How it is set up: instructions, model, the tool and its code, limits](/screenshots/examples/ask-me-first/03-setup.png)
 
 ## Try it
 
 1. Open the page. Read the recorded run: 09:20 landing, 10:00 meeting, 30 minutes of travel, 10 minutes to spare.
-2. Under **Your settings**, change the travel time to `60` and click **Save and check again**. The same question runs live under your rule: 20 minutes late, and a proposal to move the meeting to 10:30, waiting for your OK.
-3. Ask a new case: `Landing 14:05, meeting at 15:00.` It uses your 60 minutes without being told again: 5 minutes late.
-4. Ask a late enough meeting: `I land at 07:45. First meeting is at 11:30.` No warning: 2 hours 45 minutes to spare.
+2. Under **Your settings**, change the travel time to `60` and click **Save and check again**. The same question runs live under your rule. The recorded answer stays above it as **Before**, and the new answer reads: 20 minutes late, arriving 10:20, "Shall I propose 10:30 instead?" Nothing is moved.
+
+   ![Before: the recorded answer with 30 minutes. After: the same question with your 60 minutes](/screenshots/examples/ask-me-first/01-before-after.png)
+
+3. Ask a new case: `Landing 14:05, meeting at 15:00.` It uses your 60 minutes without being told again: 5 minutes late, and it proposes 15:15.
+4. Ask a meeting that is late enough: `I land at 07:45. First meeting is at 11:30.` No warning: you make it, with 165 minutes to spare.
+
+   ![A new case with the saved rule, and a late meeting with no warning](/screenshots/examples/ask-me-first/02-new-case.png)
+
 5. Close the tab and open the page again. Your 60 minutes are still there.
 
-![A new case with the saved rule, and a late meeting with no warning](/screenshots/examples/ask-me-first/02-new-case.png)
+Each answer cost under a tenth of a cent on Claude Haiku 5.5 when we ran these steps.
+
+The page works on a phone too:
+
+![The try page at phone width](/screenshots/examples/ask-me-first/04-phone.png)
+
+## Keep your changes
+
+After the first answer, **Keep my changes** takes you to sign-up. Create your account, confirm your email (in the tab the email opens, or back in this one) and sign in: you land in your own draft of the agent, and its instructions already say 60 minutes, or whatever you set. Only the template and your numbers come with you; your conversation stays on the try page.
 
 ## Build your own
 
-Open **Agents**, then **Start from a template**, and pick **Ask me first**. almyty makes the `check_arrival_time` tool and the agent in your organization, on the starter model if you have not connected your own. The template's id is `ask-me-first`; over the API:
+Open **Agents**, then **Start from a template**, and pick **Ask me first**. almyty makes the `check_arrival_time` tool and the agent in your organization, on the starter model if you have not connected your own. Over the API, the template id is `ask-me-first`:
 
 ```bash
-curl -X POST https://api.almyty.com/agents/templates/ask-me-first/agents \
-  -H "Authorization: Bearer $ALMYTY_TOKEN" -H "Content-Type: application/json" -d '{}'
+curl -X POST https://api.almyty.com/agents/from-template \
+  -H "Authorization: Bearer $ALMYTY_TOKEN" -H "Content-Type: application/json" \
+  -d '{"templateId": "ask-me-first", "settings": {"travelMinutes": 60}}'
 ```
 
 To publish it the way this page is, add a **Web chat** channel to the agent and set, in the channel's configuration:
